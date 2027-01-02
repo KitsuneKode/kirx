@@ -1,4 +1,5 @@
 """The life of tabs kept in Rex, in private kitties (tests/smoke_kept.sh)."""
+from concurrent.futures import ThreadPoolExecutor
 import glob
 import json
 import os
@@ -97,6 +98,11 @@ class Rig:
             until("the layout was not saved", lambda: saved.exists() and saved.read_text().count("KIRX_KEPT_WAS") == 4, 20)
         self.ok("shells, a split and an agent, and their layout is saved")
 
+        split = next(i for i, w in k.panes().items() if w["tab"] == k.panes()[a]["tab"] and i != a)
+        k.type(split, "echo out-$((1+1))\r")
+        until("no output", lambda: "out-2" in k.text(split, "last_cmd_output"))
+        was = self.shape()
+
         k.stop(signal.SIGKILL)
         pids = [p for t in was for _n, p in t if p] or shells
         time.sleep(.5)
@@ -114,7 +120,25 @@ class Rig:
         by = {self.pid(w): i for i, w in k.panes().items()}
         busy = next(i for p, i in by.items() if b"7777" in b"".join(open(c, "rb").read() for c in glob.glob(f"/proc/{p}/cmdline")) or "marker-42" in k.text(i))
         until(lambda: f"title {k.panes()[busy]['title']}", lambda: "sleep 7777" in k.panes()[busy]["title"])
+        ready = lambda: next((i for i, w in k.panes().items() if w["at_prompt"] and "out-2" in k.text(i, "last_cmd_output")), None)
+        until(lambda: f"no prompt to jump to: {[(w['at_prompt'], k.text(i, 'last_cmd_output')) for i, w in k.panes().items()]}", ready)
+        assert not k.panes()[busy]["at_prompt"], "a shell that runs something is not at its prompt"
         self.ok(f"kitty killed: the same programs in the same tabs, splits, folders and titles, {took:.2f} s after the start")
+
+        # Another kitty beside it: started together, and with the command that opens everything.
+        k.stop(signal.SIGKILL)
+        with ThreadPoolExecutor(2) as both:
+            one, two = both.map(lambda _: lab.kitty(env=self.env), range(2))
+        self.k = k = max((one, two), key=lambda x: len(x.panes()))
+        other = two if k is one else one
+        assert self.settled(5) == kept and len(other.panes()) == 1, (self.shape(), other.panes())
+        other.cli("rex", "restore", "--all", ok=False)
+        time.sleep(1)
+        assert len(other.panes()) == 1 and self.shape() == kept, f"what one kitty shows was opened in another: {other.panes()}"
+        other.rc("close-window", "--match", "all", ok=False)
+        other.proc.wait(10)
+        until("its own shell runs on", lambda: len(lab.blocks()) == 5)
+        self.ok("two kitties started at once: one shows everything, the other a new tab, and nothing is there twice")
 
         n = int(k.rc("launch", "--type=tab"))
         until("the new tab is not kept", lambda: self.pid(k.panes()[n]))

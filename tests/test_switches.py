@@ -166,6 +166,9 @@ class SetTests(unittest.TestCase):
                 self.assertEqual(len(os.listdir(d)), 1, name)
                 self.assertEqual(S.enabled(name, d, {}), not sw.default, name)
                 S.set_switch(d, name, sw.default)
+                # An answer to a question leaves a trace, or kirX would ask again.
+                self.assertEqual(os.listdir(d), [sw.off_file()] if sw.asked else [], name)
+                S.reset(d, [name])
                 self.assertEqual(os.listdir(d), [], name)
 
     def test_set_uses_the_old_file_names(self):

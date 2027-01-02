@@ -4,21 +4,26 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
+import shlex
 import shutil
 import signal
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import threading
 import time
 import unittest
 
-from kept_lab import Lab, until
+from kept_lab import ROOT, Lab, until
 
-ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "python"))
+import kittymux_kept as K  # noqa: E402
+
 CLIENT = ROOT / "native/target/release/kirx-rex-attach"
 
 
@@ -43,12 +48,28 @@ class Pane:
                     break
         return self.out
 
-    def close(self):
+    def write(self, data):
+        os.write(self.fd, data)
+
+    def kill(self):
         try:
             os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
         except (ProcessLookupError, ChildProcessError):
             pass
+
+    def wait(self, limit=4.0):
+        """Its exit code."""
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            self.read(wait=.03)
+            pid, status = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                return os.waitstatus_to_exitcode(status)
+        raise AssertionError("it did not end")
+
+    def close(self):
+        self.kill()
         os.close(self.fd)
 
 
@@ -118,6 +139,21 @@ class WithoutRex(Keep):
         self.runs(path, 1.2)
         self.assertGreater(len(seen), tries)
 
+    def test_a_server_that_lets_nobody_in_costs_no_more(self):
+        """Its queue is full: to connect would take as long as it likes."""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind(str(self.dir / "s"))
+            s.listen(0)
+            queue = [socket.socket(socket.AF_UNIX) for _ in range(3)]
+            for q in queue:
+                self.addCleanup(q.close)
+                q.setblocking(False)
+                try:
+                    q.connect(str(self.dir / "s"))
+                except BlockingIOError:
+                    pass
+            self.runs(self.dir / "s", 1.2)
+
     def test_something_else_on_the_socket(self):
         path, _seen = self.listen(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
         self.runs(path, .6)
@@ -174,6 +210,146 @@ class WithRex(Keep):
         p.read(wait=2)
         self.assertEqual((os.waitpid(p.pid, 0)[1], self.views(), self.lab.blocks()), (0, {}, {}))
 
+    def again(self, p, *more):
+        """Close the pane of `p`, and open what it showed."""
+        (ident, v), = ((i, v) for i, v in self.views().items() if v["VIEWER"] == str(p.pid))
+        p.kill()
+        return self.keep("--was", f"{ident}:{v['PID']}:{v['START']}", *more, "--", "sh", "-c", "echo another-one; sleep 60")
+
+    def test_every_line_is_there_once_however_early_or_late_one_looks(self):
+        count = "import time\nfor i in range(8000):\n    print(f'<{i}>', flush=True); time.sleep(1e-4)\nprint('END', flush=True); time.sleep(60)"
+        flood = "for ((i=0; i<200000; i++)); do echo \"<$i>\"; done; echo END; sleep 60"
+        for name, command, late in (("first", ("python3", "-c", count), 0), ("again", ("python3", "-c", count), .2), ("later", ("python3", "-c", count), .5),
+                                    ("flood", ("bash", "-c", flood), .3)):
+            with self.subTest(name):
+                p = self.keep("--", *command)
+                if late:
+                    p.read(wait=late)
+                    self.assertNotIn(b"END", p.out)
+                    p = self.again(p)
+                lines = [int(n) for n in re.findall(rb"<(\d+)>", p.read(b"END", 15))]
+                self.assertEqual(lines, list(range(len(lines))))
+                self.assertGreaterEqual(len(lines), 8000, p.out[-300:])
+
+    def test_the_program_gets_every_byte_that_was_typed(self):
+        echo = "import os,tty\ntty.setraw(0); os.write(1,b'ready')\nwhile 1: os.write(1,os.read(0,999).hex().encode())"
+        for again in (False, True):
+            p = self.keep("--", "python3", "-c", echo)
+            p.read(b"ready")
+            p = self.again(p) if again else p
+            p.read(wait=.3)
+            for typed in (b"\x1b[1;5R!", b"\x1bPtext\x07!", b"\x1b]0;x\x07y", b"\x1b[I\x1b[O", b"\x1b[200~a\nb\x1b[201~", b"\x1b[?1;2c", "é✓".encode()):
+                with self.subTest(again=again, typed=typed):
+                    p.out = b""
+                    p.write(typed)
+                    self.assertIn(typed.hex().encode(), b"".join(p.read(typed.hex().encode(), 1).split()))
+
+    def test_it_ends_as_its_program_did(self):
+        for again in (False, True):
+            for end, code in (("exit 37", 37), ("kill -TERM $$", 128)):
+                with self.subTest(again=again, end=end):
+                    p = self.keep("--", "bash", "-c", f"echo here; read; {end}")
+                    p.read(b"here")
+                    p = self.again(p) if again else p
+                    p.read(b"here")
+                    p.write(b"\r")
+                    self.assertEqual(p.wait(), code)
+
+    def test_the_shells_marks_and_the_keyboard_come_back(self):
+        """Without them kitty finds no prompt to jump to, and Shift+Enter is Enter."""
+        say = r"printf '\033]133;A\007one> \033]133;C\007ls\nfile\n\033]133;A\007two> \033[>1u'; sleep 60"
+        p = self.keep("--", "sh", "-c", say)
+        p.read(b"two> ")
+        p = self.again(p)
+        out = p.read(b"two> ")
+        self.assertEqual((out.count(b"\x1b]133;A"), b"\x1b[=1;1u" in p.read(wait=.3)), (2, True), out)
+
+    def test_one_terminal_is_in_one_window(self):
+        p = self.keep("--", "sh", "-c", "echo the-one; sleep 60")
+        p.read(b"the-one")
+        (ident, v), = self.views().items()
+        was, pid = ("--was", f"{ident}:{v['PID']}:{v['START']}"), v["PID"]
+        p.kill()
+        two = [self.keep(*was, "--only", "--", "sh", "-c", "echo plain; sleep 60") for _ in range(2)]
+        for q in two:
+            q.read(b"the-one", 1.5)
+        self.assertEqual(sorted(b"the-one" in q.out for q in two), [False, True], [q.out for q in two])
+        for client in (CLIENT, ROOT / "bin/kirx"):                 # `kirx rex attach` by hand, with either client
+            with self.subTest(client=client.name):
+                env = {**self.env, "KIRX_REX_ATTACH": "python"} if client.name == "kirx" else self.env
+                argv = [str(client), *([str(ROOT / "bin/kittymux")] if client == CLIENT else []), "rex", "attach", "-S", self.lab.sock, "--", "block:" + ident]
+                got = subprocess.run(["script", "-qec", shlex.join(argv), "/dev/null"], env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
+                self.assertIn(b"open in another window already", got.stdout)
+        self.assertEqual(self.views()[ident]["PID"], pid)
+
+    def test_a_server_that_goes_silent_half_way_starts_nothing_twice(self):
+        """The terminal is there and waits, and the answer that says so never comes."""
+        log, door = self.lab.home / "ran", self.lab.home / "half"
+        quiet, ends = threading.Event(), []
+        s = socket.socket(socket.AF_UNIX)
+        s.bind(str(door))
+        s.listen()
+
+        def pump(a, b, back):
+            try:
+                while data := a.recv(1 << 16):
+                    if back and b"block_ids" in data:
+                        quiet.set()
+                    if not (back and quiet.is_set()):
+                        b.sendall(data)
+            except OSError:
+                pass
+
+        def serve():
+            try:
+                while True:
+                    a, b = s.accept()[0], socket.socket(socket.AF_UNIX)
+                    ends.extend((a, b))
+                    b.connect(self.lab.sock.removeprefix("unix://"))
+                    for x in ((a, b, False), (b, a, True)):
+                        threading.Thread(target=pump, args=x, daemon=True).start()
+            except OSError:
+                pass
+        threading.Thread(target=serve, daemon=True).start()
+        self.addCleanup(lambda: (s.shutdown(socket.SHUT_RDWR), s.close(), [x.close() for x in ends]))
+        p = self.pane("-S", f"unix://{door}", "--", "sh", "-c", f"echo x >>{log}; echo it-runs; sleep 60")
+        p.read(b"it-runs")
+        self.assertTrue(quiet.is_set())
+        self.assertLess(time.monotonic() - p.t, 1.2)
+        time.sleep(1)
+        self.assertEqual(log.read_text(), "x\n")
+
+    def test_nothing_of_ours_runs_where_nobody_can_see_it(self):
+        where = self.lab.home / "run/kirx/views"
+        where.mkdir(parents=True, mode=0o700)
+        log = self.lab.home / "ran"
+        where.chmod(0o500)                                          # its file cannot be written
+        p = self.keep("--", "sh", "-c", f"echo x >>{log}; echo it-runs; sleep 60")
+        p.read(b"it-runs")
+        self.assertEqual((log.read_text(), Path(f"/proc/{p.pid}/comm").read_text().strip() in ("sh", "sleep")), ("x\n", True))
+        where.chmod(0o700)
+        for note in (self.lab.home / "run/kirx/unwell").glob("*"):
+            note.unlink()
+        q = self.keep("--", "sh", "-c", "echo lost; sleep 60")
+        q.read(b"lost")
+        (ident, v), = self.views().items()
+        (where / ident).unlink()                                    # or it is lost later
+        q.kill()
+        env = {**self.env, "KITTYMUX_SOCKET_DIRS": "x", "KITTYMUX_REX_ENDPOINT": self.lab.sock}
+        found, = K.alone(env)
+        self.assertEqual((found["id"], str(found["pid"])), (ident, v["PID"]))
+        r = self.keep("--was", K.was(found), "--only", "--", "sh")
+        self.assertIn(b"lost", r.read(b"lost"))
+        self.assertEqual(self.views()[ident]["PID"], v["PID"])
+
+    def test_the_environment_is_in_no_file(self):
+        mark = "x" * 20 + "-only-in-memory"
+        p = self.keep("--", "sh", "-c", "echo got-$SECRET_OF_A_TAB; sleep 60", env={"SECRET_OF_A_TAB": mark})
+        self.assertIn(b"got-" + mark.encode(), p.read(mark.encode()))
+        time.sleep(.3)
+        found = [f for f in self.lab.home.rglob("*") if f.is_file() and mark.encode() in f.read_bytes()]
+        self.assertEqual(found, [])
+
     def test_the_viewer_dies_the_program_does_not_and_it_is_shown_again(self):
         p = self.keep("--shell", "--", "/bin/bash", "--norc")
         p.read(b"$ ")
@@ -188,8 +364,8 @@ class WithRex(Keep):
         self.assertIn(b"still-kept", q.read(b"still-kept"))
         r = self.keep("--was", f"{ident}:{v['PID']}:{v['START']}", "--shell", "--", "/bin/bash", "--norc")      # somebody shows it already
         r.read(b"$ ")
-        self.assertEqual((len(self.views()), self.views()[ident]["PID"]), (2, v["PID"]), r.out)
-        self.assertNotIn(b"ended", r.out)                     # nothing did: it is in the other pane
+        self.assertEqual((len(self.views()), self.views()[ident]["VIEWER"]), (1, str(q.pid)), r.out)
+        self.assertIn(b"open in another window", r.out)
         s = self.keep("--was", "0a1b2c3d-0000-4000-8000-000000000001:12:34", "--shell", "--", "/bin/bash", "--norc")
         self.assertIn(b"What ran here has ended.", s.read(b"ended."))
 
@@ -201,21 +377,28 @@ class WithRex(Keep):
         os.waitpid(p.pid, 0)
         was = ("--was", f"{ident}:{v['PID']}:{v['START']}")
         os.killpg(self.lab.server.pid, signal.SIGSTOP)
-        new, old, second = self.keep("--shell", "--", "/bin/sh"), self.keep(*was, "--shell", "--", "/bin/bash", "--norc"), None
+        sh = ("sh", "-c", "echo it-runs; sleep 60")
+        new, old = self.keep("--", *sh), self.keep(*was, "--", *sh)
         try:
-            new.read(b"$ ", 5)
-            self.assertLess(time.monotonic() - new.t, 4)               # a new tab does not wait long, even for a server this young
-            second = self.keep("--shell", "--", "/bin/sh")
-            second.read(b"$ ", 3)
-            self.assertLess(time.monotonic() - second.t, .6)           # nor does the next one at all
-            time.sleep(1)
+            new.read(b"it-runs", 5)
+            old.read(b"Still running.", 5)
+            for p in (new, old):
+                self.assertLess(time.monotonic() - p.t, 1.3)            # no tab waits longer, also one that comes back
+            self.assertNotIn(b"it-runs", old.read(wait=.5))             # its command may be what runs in Rex: a shell, and it says why
         finally:
             os.killpg(self.lab.server.pid, signal.SIGCONT)
-        old.read(b"$ ", 8)                                              # but what runs is waited for
-        self.assertEqual((list(self.views()), self.views()[ident]["VIEWER"]), ([ident], str(old.pid)))
+        time.sleep(.3)
+        self.assertEqual(list(self.views()), [ident])
+        note, = (self.lab.home / "run/kirx/unwell").glob("*")
+        note.unlink()
+        q = self.keep(*was, "--only", "--", *sh)                         # and from the list it can be opened
+        q.read(b"$ ", 3)
+        self.assertEqual(self.views()[ident]["VIEWER"], str(q.pid))
 
     def test_a_pane_that_changes_its_size_as_it_opens_is_drawn_for_the_new_one(self):
         p = self.keep("--shell", "--", "/bin/bash", "--norc")
+        p.read(b"$ ")
+        p = self.again(p)
         p.read(b"\x1b[2J")
         for wait, rows, pictures in ((0, 12, 2), (.8, 9, 2)):       # later the program draws, as in any terminal
             time.sleep(wait)
@@ -243,7 +426,7 @@ class WithRex(Keep):
                 os.write(p.fd, b"pwd; echo $((40+2))-$REX_BLOCK-\r")
                 self.assertIn(str(where).encode(), p.read(b"42-block:" if back else b"42--"))
                 if back:
-                    self.assertEqual(len(self.lab.blocks()), 1)
+                    until(lambda: f"Rex kept an empty shell: {self.lab.blocks()}", lambda: len(self.lab.blocks()) == 1, 10)
 
 
 if __name__ == "__main__":

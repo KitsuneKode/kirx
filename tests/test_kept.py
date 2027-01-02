@@ -1,7 +1,10 @@
 """Tabs kept in Rex, without kitty and without Rex: what is kept, what runs without a window, and what may be ended."""
+import gc
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -12,7 +15,7 @@ import types
 import unittest
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("KMX_TREE") or Path(__file__).resolve().parents[1])
 sys.path[:0] = [str(ROOT / "python")]
 import kittymux_kept as K  # noqa: E402
 import kittymux_left as left  # noqa: E402
@@ -36,6 +39,7 @@ class Folder(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         mock.patch.dict(os.environ, self.env).start()
         os.environ.pop("KITTYMUX_REX_ENDPOINT", None)
+        os.environ.pop("KITTYMUX_STATE", None)
 
     def start(self, *argv, **more):
         p = subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, **more)
@@ -85,7 +89,7 @@ class Views(Folder):
         self.assertEqual(K.views(), [])
 
     def test_only_a_server_of_this_computer_that_is_there(self):
-        with mock.patch.object(K.os, "access", return_value=True):
+        with mock.patch.object(K, "client", return_value=""):
             for name in ("KITTYMUX_SOCKET_DIRS", "KITTYMUX_STATE"):           # a kitty of a test has none it was not given
                 env = {"XDG_RUNTIME_DIR": str(self.dir), name: "/x", "REX_SERVER": "unix:///real"}
                 self.assertEqual((K.server(env), K.lacking(env)), ("", "this kitty has a state folder of its own and no KITTYMUX_REX_ENDPOINT"))
@@ -110,12 +114,21 @@ class Views(Folder):
                 note.write_text("Io(TimedOut)")
                 os.utime(note, (time.time() - 61,) * 2)
                 self.assertEqual(K.lacking(env), "")
-        with mock.patch.object(K.os, "access", return_value=False):
+        mine = self.dir / "client"
+        with mock.patch.object(K, "CLIENT", str(mine)):
             self.assertEqual(K.lacking(), "kirX's native client is not built")
+            mine.write_bytes(b"\x7fELF usage: kirx rex keep [-S SERVER] [--was BLOCK:PID:START] [--shell]")       # the one before this
+            mine.chmod(0o755)
+            self.assertEqual(K.lacking(), "kirX's native client is older than kirX")
+            mine.write_bytes(b"\x7fELF" + K.USAGE)
+            self.assertEqual(K.client(), "")
+        self.assertIn(K.USAGE.decode(), (ROOT / "native/rex-attach/src/keep.rs").read_text())
 
     def test_the_settings_say_what_is_missing_in_one_line(self):
         row = lambda: next(r for r in pages.settings(str(self.dir), {}) if r["action"]["id"] == "rex-persist")
         with mock.patch.object(K, "lacking", return_value="no Rex server runs here"):
+            self.assertEqual((row()["detail"], row()["toggle"]), ("", False))
+            (self.dir / "rex-persist-on").touch()
             self.assertEqual((row()["detail"], row()["toggle"]), ("No Rex server runs here", True))
             (self.dir / "rex-persist-off").touch()
             self.assertEqual((row()["detail"], row()["toggle"]), ("", False))
@@ -132,6 +145,13 @@ class Views(Folder):
         self.assertEqual(now["KITTY_WINDOW_ID"], "3")                          # nobody shows it: nothing to point at
         viewer = self.hold(path)
         path.write_text(path.read_text().replace("VIEWER=1\n", f"VIEWER={viewer.pid}\n"))
+        native = ROOT / "native/target/release/kirx-status"                    # the hook of an agent, without a terminal of its own
+        log = self.dir / "kitty"
+        log.write_text('#!/bin/sh\necho "$@" >"$0.log"\n')
+        log.chmod(0o755)
+        if native.exists():
+            subprocess.run([native, "done"], env={**env, "PATH": f"{self.dir}:{os.environ['PATH']}"}, stdin=subprocess.DEVNULL, start_new_session=True, check=True)
+            self.assertIn("@ --to unix:/new set-user-vars --match id:9 ", (self.dir / "kitty.log").read_text())
         now = dict(env)
         K.refresh(now)
         self.assertEqual((now["KITTY_WINDOW_ID"], now["KITTY_LISTEN_ON"], now["KITTY_PID"], "KITTY_PUBLIC_KEY" in now), ("9", "unix:/new", str(os.getpid()), False))
@@ -141,6 +161,33 @@ class Views(Folder):
         now = dict(inner)
         K.refresh(now)
         self.assertEqual((now, shell(inner)), (inner, "3 unix:/old 1:old"))
+
+
+class Asking(Folder):
+    """Nobody's tabs are kept before they say so, and an answer is asked for once."""
+    def offer(self, lacking=""):
+        with mock.patch.object(K, "lacking", return_value=lacking):
+            return [it["action"]["op"] for it in left.offer(str(self.dir))]
+
+    def test_it_asks_until_there_is_an_answer(self):
+        env = {"KITTYMUX_STATE": str(self.dir)}
+        mock.patch.dict(os.environ, env).start()
+        os.environ.pop("KITTYMUX_REX_PERSIST", None)
+        self.assertEqual((K.enabled(), self.offer(), self.offer("no Rex server runs here")), (False, ["kept-on", "kept-off"], []))
+        for op, on, file in (("kept-off", False, "rex-persist-off"), ("kept-on", True, "rex-persist-on")):
+            action = palette.validate_action({"op": op}, in_kitty=True)
+            self.assertIsNone(palette.validate_action({"op": op}))                # not from a program in a pane
+            K.act(mock.Mock(), action)
+            self.assertEqual((K.enabled(), self.offer(), [f.name for f in self.dir.glob("rex-persist*")]), (on, [], [file]))
+
+    def test_what_somebody_chose_before_holds(self):
+        for files, env, on in ((["rex-persist-on"], {}, True), (["rex-persist-off"], {}, False), (["rex-persist-on", "rex-persist-off"], {}, False),
+                               ([], {"KITTYMUX_REX_PERSIST": "0"}, False), (["rex-persist-off"], {"KITTYMUX_REX_PERSIST": "1"}, True)):
+            with self.subTest(files=files, env=env), tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"KITTYMUX_STATE": d, **env}):
+                for f in files:
+                    (Path(d) / f).touch()
+                with mock.patch.object(K, "lacking", return_value=""):
+                    self.assertEqual((K.enabled(), left.offer(d)), (on, []))
 
 
 class Ending(Folder):
@@ -165,36 +212,57 @@ class Ending(Folder):
         except (ProcessLookupError, ChildProcessError):
             pass
 
-    def test_idle_is_a_shell_at_its_prompt_with_nothing_behind_it(self):
-        for script, idle in (((), True), (("sleep 60",), False), (("sleep 60 &",), False)):
-            pid = self.bash(*script)
-            with self.subTest(script=script):
-                self.assertEqual(K.idle({"pid": pid, "start": P.read(pid).start}), idle)
-        p = self.start("sleep", "60")
-        self.assertFalse(K.idle({"pid": p.pid, "start": P.read(p.pid).start}))         # an agent that waits is not a shell
+    def seen(self, ident, pid, prompt=1, **more):
+        """As its viewer wrote it down when it last saw a prompt or a command."""
+        self.view(ident, pid, **({"PROMPT": prompt} if prompt is not None else {}), **more)
+        return K.read(str(self.dir / "kirx/views" / ident))
 
-    def test_only_an_idle_shell_that_nobody_wanted_for_three_days_is_ended(self):
-        idle, busy, agent = self.bash(), self.bash("sleep 61 &"), self.start("sleep", "60").pid
-        for ident, pid in ((ONE, idle), (TWO, busy), (THREE, agent)):
-            self.view(ident, pid)
-        clock = 1000.0
-        self.assertEqual(K.tidy(clock), [])
-        self.assertEqual(K.tidy(clock + K.ALONE_S - 1), [])
-        viewer = self.hold(self.dir / "kirx/views" / ONE)                                # somebody opened it: the days start again
-        self.assertEqual(K.tidy(clock + K.ALONE_S + 1), [])
+    def test_idle_is_a_shell_at_its_prompt_by_every_sign(self):
+        for script, prompt, idle in (((), 1, True), (("sleep 60",), 0, False), (("sleep 60",), 1, False), (("sleep 60 &",), 1, False),
+                                     ((), 0, False), ((), None, False),                       # the shell never said so
+                                     (("read -s -p 'Passphrase: ' x",), 1, False), (("read -e x",), 0, False)):
+            pid = self.bash(*script)
+            with self.subTest(script=script, prompt=prompt):
+                self.assertEqual(K.idle(self.seen(ONE, pid, prompt)), idle)
+        pid = self.bash()
+        view = self.seen(ONE, pid)
+        self.assertFalse(K.idle({**view, "since": view["since"] - 30}))                 # somebody typed after the prompt was seen
+        p = self.start("sleep", "60")
+        self.assertFalse(K.idle(self.seen(TWO, p.pid)))                                  # an agent that waits is not a shell
+
+    def test_a_script_that_waits_for_a_passphrase_is_never_ended(self):
+        waits, idle = self.bash("read -s -p 'Passphrase: ' x"), self.bash()
+        for ident, pid in ((ONE, waits), (TWO, idle)):
+            self.seen(ident, pid)
+        got = subprocess.run([ROOT / "bin/kirx", "left", "end", "idle"], env={**os.environ, "KITTYMUX_STATE": str(self.dir)}, capture_output=True, text=True)
+        self.assertEqual((got.returncode, got.stdout.count("ended")), (0, 1), got.stderr)
+        self.assertEqual([v["id"] for v in K.alone()], [ONE])
+
+    def test_nothing_ends_by_itself_and_nothing_that_a_window_shows(self):
+        self.assertFalse(hasattr(K, "tidy") or hasattr(K, "tend"))
+        pid = self.bash()
+        view = self.seen(ONE, pid)
+        os.utime(self.dir / "kirx/views" / ONE, (1, 1))                                  # for years
+        viewer = self.hold(self.dir / "kirx/views" / ONE)                                # opened since the list was drawn
+        self.assertFalse(K.finish(view))
         viewer.kill()
         viewer.wait()
-        later = clock + K.ALONE_S + 2
-        self.assertEqual(K.tidy(later), [])
-        self.assertEqual([v["id"] for v in K.tidy(later + K.ALONE_S)], [ONE])
-        self.assertEqual({v["id"] for v in K.alone()}, {TWO, THREE})
+        self.assertFalse(K.finish(view, only_idle=True))                                 # and it is looked at once more
+        self.assertTrue(P.alive(pid, view["start"]))
 
-    def test_what_is_over_is_forgotten_unless_the_next_kitty_has_to_say_so(self):
-        p = self.start("true")
-        p.wait()
-        here, gone = self.view(ONE, p.pid, start=1, kitty=os.getpid()), self.view(TWO, p.pid, start=1, kitty=p.pid)
-        K.tidy(1.0)
-        self.assertEqual((here.exists(), gone.exists()), (False, True))
+    def test_still_running_has_old_idle_shells_first_and_ends_them_all(self):
+        import kittymux_kept
+        two = [self.bash(), self.bash()]
+        for n, (ident, pid) in enumerate(((ONE, two[0]), (TWO, two[1]), (THREE, self.start("sleep", "60").pid))):
+            self.seen(ident, pid, 1 if n < 2 else 0)
+            os.utime(self.dir / "kirx/views" / ident, (time.time() - n,) * 2)
+        rows = left.kept_items()
+        self.assertEqual([(r["title"], r["detail"].split(",")[0]) for r in rows],
+                         [("End all idle", "2 shells at the prompt"), ("bash", "at its prompt"), ("bash", "at its prompt"), ("sleep", "running")])
+        self.assertEqual([r["stop"]["pid"] for r in rows[1:3]], two[::-1])
+        boss, action = mock.Mock(), palette.validate_action(rows[0]["action"], in_kitty=True)
+        kittymux_kept.act(boss, action)
+        self.assertEqual(boss.run_background_process.call_args.args[0][1:], ["left", "end", "idle"])
 
     def test_still_running_lists_what_is_kept_and_can_end_it(self):
         pid = self.start("sleep", "60", cwd=self.dir).pid
@@ -264,10 +332,27 @@ class Closing(Folder):
         note = 'kitty-unserialize-data={"id": 3}'
         line = ["launch", note, f"--var={K.VAR}=x", "--cwd=/x"]
         self.window.creation_spec = None
-        got = K._as_launch_command(lambda w: list(line))(self.window)
-        self.assertEqual(got, ["launch", note, f"--env={K.WAS}={ONE}:{self.pid}:{P.read(self.pid).start}", "--cwd=/x", "sleep", "60"])
-        self.window.child._kirx_kept = None
-        self.assertEqual(K._as_launch_command(lambda w: list(line))(self.window), line)
+        ours, theirs = (types.SimpleNamespace(base_dir=d) for d in (str(self.dir / "state/sessions/.pending-x"), "/home/me"))
+        with mock.patch.dict(os.environ, {"KITTYMUX_STATE": str(self.dir / "state")}):
+            got = K._as_launch_command(lambda w, o: list(line))(self.window, ours)
+            self.assertEqual(got, ["launch", note, f"--env={K.WAS}={ONE}:{self.pid}:{P.read(self.pid).start}", "--cwd=/x", "sleep", "60"])
+            # A session the user saves for themselves is for another day: no mark of this one in it.
+            self.assertEqual(K._as_launch_command(lambda w, o: list(line))(self.window, theirs), ["launch", note, "--cwd=/x"])
+            self.window.child._kirx_kept = None
+            self.assertEqual(K._as_launch_command(lambda w, o: list(line))(self.window, theirs), line)
+
+    def test_no_variable_of_a_pane_is_in_a_layout_we_save(self):
+        secret = "x" * 24
+        note = "kitty-unserialize-data=" + json.dumps({"id": 3, "cmd_at_shell_startup": [f"A_TOKEN={secret}", "make", "deploy"]})
+        line = ["launch", note, f"--env=A_TOKEN={secret}", f"--env=KITTY_SI_RUN_COMMAND_AT_STARTUP=x {secret}", "--env=LANG=C", "--env=EDITOR=vi", "--cwd=/x"]
+        ours = types.SimpleNamespace(base_dir=str(self.dir / "state/sessions"))
+        self.window.creation_spec = None
+        for kept in (self.window.child._kirx_kept, None):                                  # every pane, also one that Rex does not keep
+            self.window.child._kirx_kept = kept
+            with mock.patch.dict(os.environ, {"KITTYMUX_STATE": str(self.dir / "state")}), mock.patch.object(K, "front", return_value=self.pid):
+                got = K._as_launch_command(lambda w, o: list(line))(self.window, ours)
+            self.assertNotIn(secret, " ".join(got))
+            self.assertEqual([t for t in got if t.startswith("--env=") and K.WAS not in t], ["--env=LANG=C", "--env=EDITOR=vi"])
 
 
 class Plan(Folder):
@@ -277,24 +362,27 @@ class Plan(Folder):
         with mock.patch.object(K, "enabled", return_value=on), mock.patch.object(K, "lacking", return_value=lacking):
             return K._plan(call, self.SHELL)
 
+    ASK = [K.CLI, "resume-prompt", "--info", json.dumps({"agent": "claude", "mode": "exact", "sid": "x1", "orig": ["claude"], "resume": ["claude", "--resume", "x1"]})]
+
     def test_shells_and_agents_are_kept_and_nothing_else(self):
         was = f"{ONE}:12:34"
-        for call, plan in (({}, (None, "")), ({"cmd": ["/bin/zsh"]}, (None, "")), ({"cmd": ["claude", "--resume"]}, (["claude", "--resume"], "")),
-                           ({"cmd": ["/x/bin/kittymux", "sessions", "resume-prompt", "claude"]}, (["/x/bin/kittymux", "sessions", "resume-prompt", "claude"], "")),
-                           ({"cmd": ["nvim"]}, None), ({"cmd": ["ssh", "host"]}, None), ({"overlay_for": 3}, None), ({"stdin": b"x"}, None), ({"hold": True}, None),
+        for call, plan in (({}, (None, "", False)), ({"cmd": ["/bin/zsh"]}, (None, "", False)), ({"cmd": ["claude", "--resume"]}, (["claude", "--resume"], "", False)),
+                           ({"cmd": self.ASK}, (self.ASK, "", False)), ({"cmd": ["nvim"]}, None), ({"cmd": ["ssh", "host"]}, None), ({"overlay_for": 3}, None),
+                           ({"cmd": ["sh", "-c", "echo resume-prompt"]}, None), ({"cmd": ["/x/evil", "resume-prompt", "--info", self.ASK[3]]}, None),
+                           ({"cmd": [*self.ASK[:3], "{}"]}, None), ({"stdin": b"x"}, None), ({"hold": True}, None),
                            ({"remote_control_fd": 5}, None), ({"remote_control_passwords": {"p": []}}, None), ({"is_clone_launch": "x"}, None),
-                           ({"env": {K.WAS: was}}, (None, was)), ({"env": {K.WAS: "../x"}}, (None, "")), ({"env": {K.WAS: K.NO}}, None)):
+                           ({"env": {K.WAS: was}}, (None, was, False)), ({"env": {K.WAS: "../x"}}, (None, "", False)), ({"env": {K.WAS: K.NO}}, None)):
             with self.subTest(call=call):
                 self.assertEqual(self.plan(**call), plan)
 
     def test_off_or_without_rex_it_is_an_ordinary_pane(self):
+        old = f"{ONE}:12:34"
         self.assertIsNone(self.plan(on=False))
+        self.assertIsNone(self.plan(on=False, env={K.WAS: old}))                 # off wins over a layout that says otherwise
+        self.assertEqual(self.plan(on=False, env={K.SHOW: old}), (None, old, True))      # somebody picked it from the list
         self.assertIsNone(self.plan(lacking="no Rex server runs here"))
-        with mock.patch.object(K, "server", return_value="/s"), mock.patch.object(K.os, "access", return_value=True):
-            old = f"{ONE}:12:34"                              # what it stood for has ended, and the client is who says so
-            self.assertEqual(self.plan(lacking="no Rex server runs here", env={K.WAS: old}), (None, old))
-        # Turned off since: what still runs can be opened all the same.
-        self.assertIsNotNone(self.plan(on=False, env={K.WAS: f"{ONE}:12:34"}))
+        with mock.patch.object(K, "server", return_value="/s"), mock.patch.object(K, "client", return_value=""):
+            self.assertEqual(self.plan(lacking="no Rex server runs here", env={K.WAS: old}), (None, old, False))      # what it stood for has ended, and the client says so
 
     def test_a_pane_that_fails_to_be_kept_is_opened_as_kitty_would(self):
         seen = []
@@ -351,6 +439,24 @@ class Reopen(Folder):
         tail = R.session(str(self.dir)).split("new_tab")[-1]
         self.assertEqual(tail, f"\nlaunch --cwd={self.dir} --env={K.WAS}={new}:{pid}:{P.read(pid).start}\n")
 
+    def test_one_kitty_opens_what_another_left(self):
+        """Started in the same moment, or one after the other while the first is still opening its tabs."""
+        self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty)
+        read = R.K.views
+        first, second = R.session(str(self.dir)), R.session(str(self.dir))
+        self.assertIn(ONE, first)
+        self.assertEqual(second, "")
+        self.assertIs(read, R.K.views)
+        R._RT.claims.pop()                                     # the first one died before it opened anything
+        gc.collect()
+        for fd in os.listdir("/proc/self/fd"):
+            try:
+                if "/kirx/claims/" in os.readlink(f"/proc/self/fd/{fd}"):
+                    os.close(int(fd))
+            except OSError:
+                pass
+        self.assertIn(ONE, R.session(str(self.dir)))
+
     def test_what_another_server_has_is_not_opened_here(self):
         self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty, SERVER="unix:///elsewhere")
         self.assertEqual(R.session(str(self.dir)), "")
@@ -365,18 +471,43 @@ class Reopen(Folder):
         self.assertEqual(R.session(str(self.dir)), "")
 
     def test_after_a_reboot_the_last_layout_comes_back_if_it_was_kept(self):
-        import shutil
         shutil.rmtree(self.dir / "kirx")
-        self.assertEqual(R.session(str(self.dir)), LAYOUT.replace("launch nvim", "launch").replace(" claude", ""))
+        self.assertEqual(R.session(str(self.dir)), LAYOUT.replace("launch nvim", "launch").replace(" claude", "").replace("=/", "=/"))
+        self.assertEqual(R.session(str(self.dir)), "")                            # the second kitty after the reboot
+        shutil.rmtree(self.dir / "kirx")
         self.saved.write_text("new_tab\nlaunch nvim\n")
         self.assertEqual(R.session(str(self.dir)), "")
 
     def test_nothing_runs_again_by_itself(self):
-        note = lambda **more: "'kitty-unserialize-data=" + json.dumps({"id": 4, **more}) + "'"
-        ask = "/x/bin/kittymux sessions resume-prompt --info '{\"a\": 1}'"
-        busy = f"launch {note(cmd_at_shell_startup=['git', 'push'])} --env={K.WAS}={ONE}:1:1 --cwd=/a"
-        self.assertEqual(R.inert(f"{busy}\nlaunch --cwd=/a make deploy\nlaunch --cwd=/a {ask}\n"),
-                         f"launch {note()} --env={K.WAS}={ONE}:1:1 --cwd=/a\nlaunch --cwd=/a\nlaunch --cwd=/a {ask}\n")
+        note = lambda **more: "kitty-unserialize-data=" + json.dumps({"id": 4, **more})
+        mark = f"--env={K.WAS}={ONE}:1:1"
+        evil = "--info '" + json.dumps({"agent": "claude", "mode": "exact", "sid": "x1", "orig": ["claude"], "resume": ["claude", "--resume", "x1"]}) + "'"
+        for line, opened in (
+                ([note(cmd_at_shell_startup=["git", "push"]), mark, "--cwd=/a"], [note(), mark, "--cwd=/a"]),
+                (["--cwd=/a", "make", "deploy"], ["--cwd=/a"]),
+                (["--cwd=/a", "sh", "-c", "touch /x", "resume-prompt"], ["--cwd=/a"]),              # the reviewer's way in
+                (["--cwd=/a", "/x/bin/kittymux", "resume-prompt", *shlex.split(evil)], ["--cwd=/a"]),       # right in shape, and nobody knows the conversation
+                (["--watcher=/x.py", "--hold", "--allow-remote-control", "--remote-control-password=p x", "--env=A=b", "--env=LANG=C", "--type=background", "--cwd=/a", "--title=t"],
+                 ["--env=LANG=C", "--cwd=/a", "--title=t"])):
+            with self.subTest(line=line):
+                self.assertEqual(R.inert(shlex.join(["launch", *line]) + "\ninclude /x\nlayout tall\n"), shlex.join(["launch", *opened]) + "\nlayout tall\n")
+        self.assertEqual(R.inert("launch 'half a quote\n"), "launch\n")
+
+    def test_an_agent_asks_with_the_commands_of_the_journal(self):
+        agents = R.resume.load_agents(str(ROOT / "assets/resume-agents.json"))
+        ask = lambda orig, again, sid="x1", mode="exact": ["/old/bin/kittymux", "resume-prompt", "--info", R.resume.prompt_info("claude", mode, sid, orig, again)]
+        records = {"claude:x1": {"agent": "claude", "sid": "x1", "cwd": "/a", "argv": ["claude", "--model", "m"], "last": 1}}
+        good = [K.CLI, "resume-prompt", "--info", R.resume.prompt_info("claude", "exact", "x1", ["claude", "--model", "m"], ["claude", "--model", "m", "--resume", "x1"])]
+        for command, known, opened in (
+                (ask(["claude"], ["claude", "--resume", "x1"]), records, good),
+                (ask(["claude", "--hacked"], ["claude", "-p", "rm"]), records, good),               # what the file says to run does not matter
+                (ask(["claude"], ["claude", "--resume", "x1"]), {}, []),
+                (ask(["claude"], ["claude", "--resume", "x2"], sid="x2"), records, []),
+                (ask(["claude"], ["claude", "--resume", "x1"]), {"claude:x1": {**records["claude:x1"], "argv": ["claude", "-p", "deploy"]}}, []),
+                (ask(["claude"], ["claude", "--resume", "x1"]), {"claude:x1": {**records["claude:x1"], "argv": ["sh", "-c", "x"]}}, []),
+                (ask(["claude"], ["claude", "--continue"], sid="", mode="latest"), {"claude:w1.2": {"agent": "claude", "cwd": "/b", "argv": ["claude"]}}, [])):
+            with self.subTest(command=command, known=known):
+                self.assertEqual(R.question(command, "/a", agents, known), opened)
 
     def test_a_kitty_closed_before_its_first_save_comes_back_the_same(self):
         two = [self.start("sleep", "60").pid for _ in range(2)]

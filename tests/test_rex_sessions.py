@@ -205,6 +205,17 @@ class RestoreTests(unittest.TestCase):
         self.assertNotIn("--keep-focus", rc.call_args.args)
         self.assertEqual(save.call_args.args[3], self.last)
 
+    def test_a_kept_pane_that_a_window_shows_is_not_opened_a_second_time(self):
+        import kittymux_kept as K
+        ident = self.first.removeprefix("block:")
+        view = {"id": ident, "pid": 2, "start": 3, "shown": True, "alive": True}
+        with patch.object(RC, "_kitty_ls", return_value=[]), patch.object(RC, "remember_pane"), patch.object(K, "shown", return_value={ident}), \
+                patch.object(K, "of_block", lambda b: view if b == self.first else None), patch.object(RC, "_kitty_rc", return_value=(0, "9")) as rc:
+            got = RC.open_workspace_in_kitty("sock", "cli", self.server, self.view)
+            self.assertEqual((got["opened"], got["failed"]), ([9], []))
+            self.assertIsNone(RC.launch_attached_pane("sock", "cli", self.server, self.sid, self.wid, self.first))
+        self.assertNotIn(self.first, str(rc.call_args_list))
+
     def test_standalone_open_still_records_pane(self):
         with patch.object(RC, "_kitty_rc", return_value=(0, "8")), patch.object(RC, "remember_pane") as save:
             RC.launch_attached_pane("sock", "cli", self.server, self.sid, self.wid, self.first)

@@ -1,5 +1,6 @@
 """A private Rex server, a private screen and private kitties with kirX, for everything that checks tabs kept in Rex. Nothing here talks
 to the user's own server, kitty or display: each has its own home, runtime folder, sockets and state, and `close` ends what was started."""
+import itertools
 import json
 import os
 from pathlib import Path
@@ -44,7 +45,7 @@ class Lab:
         (self.home / "home/.bashrc").write_text(rc)
         (self.home / "home/.zshrc").write_text('PS1="ready> "\nunset HISTFILE\n')
         self.sock = f"unix://{self.home}/rex.sock"
-        self.started, self.server, self.kitties = [], None, []
+        self.started, self.server, self.kitties, self.numbers = [], None, [], itertools.count(1)
         # The server's own environment is poor on purpose: a tab must not depend on it.
         self.base = {k: os.environ[k] for k in ("PATH", "LANG", "USER", "TMPDIR") if k in os.environ}
         self.base["PATH"] = f"{self.home}/bin:{self.base['PATH']}"
@@ -94,7 +95,7 @@ class Lab:
 
     # ── kitty ──
     def kitty(self, *args, conf="", env=None, state="state"):
-        n = len(self.kitties) + 1
+        n = next(self.numbers)
         cfg, run = self.home / f"cfg{n}", self.home / "run"
         cfg.mkdir(mode=0o700)
         for f in [*(ROOT / "python").glob("kittymux_*.py"), ROOT / "python/tab_bar.py", ROOT / "python/window_title_bar.py"]:
@@ -115,7 +116,7 @@ include keys.conf
 """)
         env = {**self.base, "XDG_RUNTIME_DIR": str(run), "XDG_CONFIG_HOME": str(self.home / "home/.config"), "XDG_STATE_HOME": str(self.home / "home/st"),
                "KITTY_CONFIG_DIRECTORY": str(cfg), "KITTY_CACHE_DIRECTORY": str(self.home / "cache"), "KITTYMUX_STATE": str(self.home / state),
-               "KITTYMUX_SOCKET_DIRS": str(run), "KITTYMUX_NOTIFY": "0", "KITTYMUX_JOURNAL": "0", "REX_AUTOSTART": "0", "REX_SERVER": self.sock,
+               "KITTYMUX_SOCKET_DIRS": str(run), "KITTYMUX_NOTIFY": "0", "KITTYMUX_JOURNAL": "0", "KITTYMUX_REX_PERSIST": "1", "REX_AUTOSTART": "0", "REX_SERVER": self.sock,
                "KITTYMUX_REX_ENDPOINT": self.sock, "DISPLAY": self.display, "LIBGL_ALWAYS_SOFTWARE": "1", "__GLX_VENDOR_LIBRARY_NAME": "mesa",
                "KITTYMUX_CLAUDE_HOME": str(self.home / "home/.claude"), **(env or {})}
         k = Kitty(self, env, n, args)
