@@ -356,22 +356,19 @@ impl View {
             std::process::id(),
         );
         // Programs in the terminal know the kitty they were started in. This says which pane shows them now.
-        for name in [
-            "KITTY_WINDOW_ID",
-            "KITTY_PID",
-            "KITTY_LISTEN_ON",
-            "KITTY_PUBLIC_KEY",
-        ] {
-            if let Ok(value) = env::var(name) {
-                text.push_str(&format!("{name}={value}\n"));
-            }
-        }
+        text.push_str(&pane());
         self.file.write_all_at(text.as_bytes(), 0)?;
         Ok(self.file.set_len(text.len() as u64)?)
     }
     /// Is this still the program we showed?
     pub fn shows(&self, process: &Value) -> bool {
-        process["child"]["pid"].as_u64() == Some(self.pid.into()) && self.alive()
+        process["child"]["pid"]
+            .as_u64()
+            .is_some_and(|pid| self.is(pid))
+            && self.alive()
+    }
+    pub fn is(&self, pid: u64) -> bool {
+        pid == u64::from(self.pid)
     }
     /// Tells kitty what this pane shows.
     pub fn name(&self) -> String {
@@ -406,6 +403,41 @@ impl View {
     }
 }
 
+/// The file of a terminal that is shown by hand now: its programs look up where to ask, and that is this pane, or none outside kitty.
+/// LAST_KITTY_PID keeps which kitty had it, and opens it again when that one is gone.
+fn shown_here(old: &str) -> String {
+    let of = |name: &str| {
+        old.lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
+    };
+    let stays = |l: &&str| {
+        !["VIEWER=", "KITTY_", "LAST_"]
+            .iter()
+            .any(|n| l.starts_with(n))
+    };
+    let mut text: String = old.lines().filter(stays).flat_map(|l| [l, "\n"]).collect();
+    text.push_str(&format!("VIEWER={}\n", std::process::id()));
+    let pane = pane();
+    if let Some(kitty) = of("KITTY_PID")
+        .or(of("LAST_KITTY_PID"))
+        .filter(|_| pane.is_empty())
+    {
+        text.push_str(&format!("LAST_KITTY_PID={kitty}\n"));
+    }
+    text + &pane
+}
+/// The pane we are in, as lines of a view file: nothing outside kitty.
+fn pane() -> String {
+    let names = [
+        "KITTY_WINDOW_ID",
+        "KITTY_PID",
+        "KITTY_LISTEN_ON",
+        "KITTY_PUBLIC_KEY",
+    ];
+    let line = |name| Some(format!("{name}={}\n", env::var(name).ok()?));
+    names.into_iter().filter_map(line).collect()
+}
+
 /// `rex attach` of a terminal that is a tab of kitty: for as long as the file is open no window shows it. An error when one does.
 pub fn claim(block: &str) -> Result<Option<fs::File>> {
     let id = block.rsplit(':').next().filter(|b| plain_id(b));
@@ -413,7 +445,16 @@ pub fn claim(block: &str) -> Result<Option<fs::File>> {
         return Ok(None);
     };
     match View::take(block, false) {
-        Ok((file, _)) => Ok(Some(file)),
+        Ok((mut file, _)) => {
+            let mut old = String::new();
+            file.read_to_string(&mut old)?;
+            if old.starts_with("BLOCK=") {
+                let text = shown_here(&old);
+                file.write_all_at(text.as_bytes(), 0)?;
+                file.set_len(text.len() as u64)?;
+            }
+            Ok(Some(file))
+        }
         Err(_) if path.exists() => Err(Error::Protocol(
             "This terminal is open in another window already.",
         )),

@@ -61,6 +61,12 @@ class ResumeArgvTests(unittest.TestCase):
         self.assertEqual(self.r("opencode", ["opencode"], sid=None, mode="latest"), ["opencode", "-c"])
         self.assertEqual(self.r("droid", ["droid"], sid=None, mode="latest"), ["droid", "-r", "--last"])
 
+    def test_one_answer_is_no_conversation_however_it_is_written(self):
+        for argv in (["claude", "-p", "x"], ["claude", "--print"], ["claude", "--print=x"], ["claude", "--model", "m", "-p=x"]):
+            for sid, mode in ((SID, "exact"), (None, "latest")):
+                self.assertIsNone(self.r("claude", argv, sid=sid, mode=mode), argv)
+        self.assertIsNotNone(self.r("claude", ["claude", "--printer=x"]))
+
     def test_each_agents_exact_form_matches_its_own_help(self):
         self.assertEqual(self.r("devin", ["devin"]), ["devin", "-r", SID])
         self.assertEqual(self.r("droid", ["droid"]), ["droid", "-r", SID])

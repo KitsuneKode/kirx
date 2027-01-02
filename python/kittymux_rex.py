@@ -183,6 +183,8 @@ class Model:
         if not valid_session_id(sid):
             return None
         if self.is_kept(sid, session.get("label") if kind == "session_created" else None):
+            if kind == "session_destroyed":
+                self.skip.discard(sid)
             return None
         if kind == "session_created":
             self.labels[sid] = _text(session.get("label")) or "Session"

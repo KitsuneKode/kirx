@@ -50,6 +50,12 @@ PAGES = {
 }
 
 
+def running(row: dict) -> Page:
+    """Still running, with the keys of this row: only what is kept ends with Delete."""
+    page = PAGES["running"]
+    return page if row.get("stop") else page._replace(keys=page.keys.partition("    ")[0])
+
+
 def span(seconds) -> str:
     """4d 19h / 3h 50m / 9m / now."""
     s = M.num(seconds)

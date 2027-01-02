@@ -143,9 +143,10 @@ def kept_items(views: list) -> list:
     import kittymux_ask
     import kittymux_kept as K
     import kittymux_palette as palette
+    from kittymux_place import clean
     out = []
     for v in views:
-        place = K.cwd(v)
+        place = clean(K.cwd(v))
         it = palette._item("Kept running", kittymux_ask.program(K.command(v)), age(v), right=palette.middle(os.path.basename(place.rstrip("/")) or "/", 18),
                            action={"op": "rex-block", "session_id": v["session"], "window_id": v.get("window", ""), "block_id": v["block"]})
         it.update(words=f"{place} rex kept shell agent", help=palette.middle(place, 40), stop={"op": "kept-end", "pid": v["pid"], "start": v["start"], "block": v["block"]})

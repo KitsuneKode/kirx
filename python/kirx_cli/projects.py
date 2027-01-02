@@ -19,6 +19,7 @@ import kittymux_forks as forks
 import kittymux_kept as kept
 import kittymux_launcher as launcher
 import kittymux_modal as modal
+import kittymux_procs as procfs
 import kittymux_projectcard as card
 import kittymux_projects as plans
 import kittymux_rexclient as rexclient
@@ -164,14 +165,17 @@ def _running(sock, tree, *folders):
             agent = agents.agent_in(argvs[pid], said)
             what = agents.product_label(agent) if agent else next(iter(agents.program_names(argvs[pid])), "A program")
             where = f' in a {win["closed"]}{CLOSED}' if win.get("closed") else KEPT if "kept" in win else f' in pane {win["id"]}'
-            found[win["id"], win["pid"], pid, *argvs[pid]] = launcher.clean_text(what, 80) + where
+            found[win["id"], win["pid"], pid, *([win["seen"]] if "seen" in win else argvs[pid])] = launcher.clean_text(what, 80) + where
     return found
 
 
 def _unseen(view):
-    """What is kept in Rex without a pane, as kitty describes a pane."""
-    front = {"pid": kept._group(view), "cmdline": kept.command(view), "cwd": kept.cwd(view)}
-    return {"id": KEPT, "pid": view["pid"], "kept": view, "cwd": os.path.realpath(f"/proc/{view['pid']}/cwd"), "foreground_processes": [front]}
+    """What is kept in Rex without a pane, as kitty describes a pane: also its jobs in the background, which end with it. `seen` is all of that
+    as the question names it, and only that is ended (kittymux_kept.finish)."""
+    seen = kept.now(view)
+    pids = [int(line.split(":", 1)[0]) for line in seen.split("\n")]
+    procs = [{"pid": pid, "cmdline": procfs.command(pid) or n == 0 and kept.command(view) or [], "cwd": os.path.realpath(f"/proc/{pid}/cwd")} for n, pid in enumerate(pids)]
+    return {"id": KEPT, "pid": view["pid"], "kept": view, "seen": seen, "cwd": os.path.realpath(f"/proc/{view['pid']}/cwd"), "foreground_processes": procs}
 
 
 def _stop(look, yes, asked):
@@ -217,8 +221,6 @@ def _close(sock, look, asked):
     left, programs = [], []
     try:
         for win, pid in dict.fromkeys(key[:2] for key in asked):
-            view = next((v for v in kept.alone() if v["pid"] == pid), None) if win == KEPT else None
-            seen = kept.now(view) if view else ""
             now = {key: words for key, words in look().items() if key[:2] == (win, pid)}
             if now.keys() - asked:
                 left += now.values()
@@ -227,7 +229,8 @@ def _close(sock, look, asked):
                 with suppress(ProcessLookupError, TypeError):       # Ended just now, or kitty could not say which it is.
                     programs.append(os.pidfd_open(key[2]))
             if win == KEPT:
-                left += now.values() if now and not (view and kept.finish(view, seen)) else ()
+                view = next((v for v in kept.alone() if v["pid"] == pid), None)
+                left += now.values() if now and not (view and kept.finish(view, next(iter(now))[3])) else ()
             elif now and _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{win} and pid:{pid}"], 5)[0] and not undo.end(sock, win, pid):
                 left += now.values()
         ended = _ended(programs)

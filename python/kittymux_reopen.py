@@ -80,6 +80,7 @@ def tabs(text: str) -> list[list[str]]:
 
 _LINE = re.compile(rf"{K.WAS}=([0-9A-Za-z-]+):")
 _NUMBER = re.compile(rf"{resume.UNSERIALIZE}{{\"id\": (\d+)")
+DONE = b"done"
 _RT = sys.modules.setdefault("_kittymux_reopen_rt", types.SimpleNamespace(claims=[]))      # open files: the claims of this kitty
 
 
@@ -166,7 +167,7 @@ def question(command: list[str], cwd: str, agents: dict, records: dict, said: di
 
 def claim(what: str, env=None) -> bool:
     """This kitty, and no other, opens what `what` left, for as long as it lives. An error when nobody can tell: then nothing is opened."""
-    where = os.path.join((os.environ if env is None else env)["XDG_RUNTIME_DIR"], "kirx", "claims")
+    where = _claims(env)
     try:
         os.makedirs(where, mode=0o700, exist_ok=True)
         fd = os.open(os.path.join(where, what), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -181,6 +182,27 @@ def claim(what: str, env=None) -> bool:
     return True
 
 
+def _claims(env=None) -> str:
+    return os.path.join((os.environ if env is None else env)["XDG_RUNTIME_DIR"], "kirx", "claims")
+
+
+def _done(env=None) -> bool:
+    """Was the last login's layout opened in this one? The kitty that does it writes that down once it has its windows (`opened`), so one
+    that died before leaves it to the next."""
+    try:
+        with open(os.path.join(_claims(env), "start"), "rb") as f:
+            return f.read(len(DONE)) == DONE
+    except OSError:
+        return False
+
+
+def opened() -> None:
+    """This kitty has its windows: what it was the first to open is there."""
+    fd, _RT.first = getattr(_RT, "first", None), None
+    if fd is not None:
+        os.pwrite(fd, DONE, 0)
+
+
 def _first(env=None) -> float:
     """When the first kitty since the computer or the login started did. That one, whatever it was started for, leaves an empty file; what was
     saved before it is the last login's."""
@@ -193,41 +215,58 @@ def _first(env=None) -> float:
         return 0.0
 
 
-def _saved(sdir: str, path: str) -> str:
-    """This layout without what a person had closed in that kitty: a crash came before its time was up, so it runs on, and is in Still running."""
+def _saved(sdir: str, path: str) -> str | None:
+    """This layout without what a person had closed in that kitty: a crash came before its time was up, so it runs on, and is in Still running.
+    None: there is one, and it cannot be read."""
     import kittymux_undo
-    shut = kittymux_undo.shut(sdir, path.rpartition("autosave-")[2].partition(".")[0])
-    return without(kittymux_files.read_text(path, 8 << 20) or "", lambda block, number: (block or number) in shut)
+    shut, text = kittymux_undo.shut(sdir, path.rpartition("autosave-")[2].partition(".")[0]), kittymux_files.read_text(path, 8 << 20) if path else ""
+    return None if text is None else without(text, lambda block, number: (block or number) in shut)
+
+
+def _beside(text: str, more: str) -> str:
+    """Both layouts: the second one's windows after the first one's, which keep the focus."""
+    if "launch" not in more or "launch" not in text:
+        return text if "launch" in text else more
+    more = "\n".join(line for line in more.splitlines() if line != "focus_os_window")
+    return text.rstrip("\n") + "\n\n" + ("" if more.lstrip().startswith("new_os_window") else "new_os_window\n") + more.lstrip("\n") + "\n"
 
 
 def session(sdir: str, env=None) -> str:
     """The session to open now, or "": nothing was left, or another kitty opens it. The first plain kitty of a login also opens the layout of the
-    last one."""
+    last one. When several kitties are gone, each one's layout comes back, the newest first."""
     saved = lambda pid: os.path.join(sdir, "sessions", f"autosave-{pid}.kitty-session")
-    newest = lambda paths: max((p for p in paths if os.path.exists(p)), key=os.path.getmtime, default="")
+    newest = lambda paths: sorted((p for p in paths if os.path.exists(p)), key=os.path.getmtime, reverse=True)
     gone = lambda pid: not os.path.exists(f"/proc/{pid}")
     agents = resume.load_agents(os.path.join(K.ROOT, "assets", "resume-agents.json"),
                                 os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kittymux", "resume.json"))
     import kittymux_journal
     import kittymux_undo
     records = kittymux_journal.load(sdir)
-    text, since = "", _first(env)
-    if not os.path.exists(os.path.join(os.path.dirname(K.folder(env)), "claims", "start")):
+    text, since, read, first = "", _first(env), "", None
+    if not _done(env):
         if not claim("start", env):
             return ""
-        text = _saved(sdir, newest([p for p in glob.glob(saved("*")) if os.path.exists(p) and os.path.getmtime(p) < since]))
-        text = text if f"{K.WAS}=" in text else ""
+        if not _done(env):                                    # another one may have been done with it just before
+            read = next(iter(newest([p for p in glob.glob(saved("*")) if os.path.exists(p) and os.path.getmtime(p) < since])), "")
+            text, first = _saved(sdir, read), _RT.claims[-1]
+            if text is None:                                  # a later kitty may read it
+                os.close(_RT.claims.pop())
+                first = None
+            text = text if f"{K.WAS}=" in (text or "") else ""
+            read = text and read
     left = lambda: [v for v in K.views(env) if not v["shown"] and v["server"] == K.server(env) and v["kitty"] and gone(v["kitty"])]
     ours = {pid for pid in {v["kitty"] for v in left()} if claim(str(pid), env)}
     here = {v["id"]: v for v in left() if v["kitty"] in ours and kittymux_undo.shut(sdir, v["kitty"]).isdisjoint((v["id"], v["env"].get("KITTY_WINDOW_ID")))}
-    if here and not text:
-        text = without(_saved(sdir, newest([saved(v["kitty"]) for v in here.values()])), lambda block, _number: block and block not in here)
+    for path in newest({saved(v["kitty"]) for v in here.values()} - {read}):
+        mine = {v["id"] for v in here.values() if saved(v["kitty"]) == path and f"{K.WAS}={v['id']}:" not in text}
+        text = _beside(text, without(_saved(sdir, path) or "", lambda block, _number: block and block not in mine))
     for v in here.values():                                   # a line cut off in its number still says which one it is
         text = re.sub(rf"(?<={K.WAS}={v['id']}):[:0-9]*", K.was(v).removeprefix(v["id"]), text)
     text = inert(text, agents, records) if "launch" in text else ""
     for v in here.values():
         if f"{K.WAS}={K.was(v)}" not in text and v["alive"]:  # opened after the last save, or its line is damaged
             text += "new_tab\nlaunch " + shlex.join(["--cwd=" + K.cwd(v), f"--env={K.WAS}={K.was(v)}"]) + "\n"
+    _RT.first = first
     return text
 
 

@@ -177,9 +177,12 @@ class WithoutRex(Keep):
             self.assertEqual(self.unwell()[0][0], "Io(ConnectionRefused)")
             s.listen()                                          # it is back within the minute
             s.settimeout(3)
-            threading.Thread(target=lambda: self.runs(self.dir / "s", 1.2), daemon=True).start()
-            s.accept()[0].close()
-            time.sleep(.3)
+            asked = []
+            door = threading.Thread(target=lambda: (asked.append(1), s.accept()[0].close()))
+            door.start()
+            self.runs(self.dir / "s", 1.2)
+            door.join(5)
+            self.assertEqual((asked, door.is_alive()), ([1], False))
 
     def test_a_handover_that_nobody_took_ends_quietly(self):
         got = subprocess.run([CLIENT, "cli", "rex", "shell", str(self.dir / "gone")], env=self.env, capture_output=True, stdin=subprocess.DEVNULL)
@@ -224,8 +227,8 @@ class WithRex(Keep):
     def test_every_line_is_there_once_however_early_or_late_one_looks(self):
         count = "import time\nfor i in range(8000):\n    print(f'<{i}>', flush=True); time.sleep(1e-4)\nprint('END', flush=True); time.sleep(60)"
         flood = "for ((i=0; i<200000; i++)); do echo \"<$i>\"; done; echo END; sleep 60"
-        for name, command, late in (("first", ("python3", "-c", count), 0), ("again", ("python3", "-c", count), .2), ("later", ("python3", "-c", count), .5),
-                                    ("flood", ("bash", "-c", flood), .3)):
+        for name, command, late, many in (("first", ("python3", "-c", count), 0, 8000), ("again", ("python3", "-c", count), .2, 8000), ("later", ("python3", "-c", count), .5, 8000),
+                                          ("flood", ("bash", "-c", flood), .3, 200000)):
             with self.subTest(name):
                 p = self.keep("--", *command)
                 if late:
@@ -233,8 +236,9 @@ class WithRex(Keep):
                     self.assertNotIn(b"END", p.out)
                     p = self.again(p)
                 lines = [int(n) for n in re.findall(rb"<(\d+)>", p.read(b"END", 15))]
-                self.assertEqual(lines, list(range(len(lines))))
-                self.assertGreaterEqual(len(lines), 8000, p.out[-300:])
+                self.assertIn(b"END", p.out, p.out[-300:])
+                first = lines[0]                                         # Rex itself keeps only so many lines of what was printed before one looked
+                self.assertEqual((lines, first == 0 or name == "flood"), (list(range(first, many)), True))
 
     def test_a_program_in_the_middle_of_a_character_or_a_sequence_is_shown_when_it_goes_on(self):
         """Rex gives no picture then. The pane keeps its terminal, says so, and tries again; it never becomes a shell."""
@@ -299,6 +303,94 @@ class WithRex(Keep):
                     p.write(b"\r")
                     self.assertEqual(p.wait(), code)
 
+    def test_it_ends_as_its_program_did_also_while_its_picture_is_taken(self):
+        """A pane that changed its size as it opened asks for a new picture, and so does one whose program leaves the full screen. The program
+        was gone by then, and the pane became a shell."""
+        for name, before, after in (("size", "", ""), ("full screen", r"\033[?1049h", r"\033[?1049l")):
+            with self.subTest(name):
+                go = self.lab.home / name.replace(" ", "-")
+                p = self.keep("--shell", "--", "bash", "-c", f"printf '{before}here'; until [[ -e {go} ]]; do sleep .02; done; printf '{after}'; exit 37")
+                p.read(b"here")
+                p = self.again(p, "--shell")
+                p.read(b"here")
+                v, = (v for v in self.views().values() if v["VIEWER"] == str(p.pid))
+                os.kill(p.pid, signal.SIGSTOP)                                # the viewer hears of all of it at once
+                if name == "size":
+                    fcntl.ioctl(p.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 12, 80, 800, 240))
+                go.touch()
+                until("it lives", lambda: not os.path.exists(f"/proc/{v['PID']}"))
+                time.sleep(.1)
+                os.kill(p.pid, signal.SIGCONT)
+                p.read(b"has ended.", 1)
+                self.assertNotIn(b"has ended.", p.out)
+                self.assertEqual(p.wait(), 37)
+
+    def test_a_program_that_ends_while_it_is_shown_again_ends_its_pane(self):
+        """Rex answered that it runs, and it was gone when the picture was taken."""
+        go, pid = self.lab.home / "go", []
+
+        def late(data, send):
+            if pid and b'"resize"' in data and not go.exists():
+                go.touch()
+                until("it lives", lambda: not os.path.exists(f"/proc/{pid[0]}"))
+                time.sleep(.05)
+            send(data)
+        door = self.between("late", late)
+        p = self.pane("-S", door, "--", "bash", "-c", f"echo here; until [[ -e {go} ]]; do sleep .02; done; exit 37")
+        p.read(b"here")
+        pid += [v["PID"] for v in self.views().values()]
+        p = self.again(p, "--shell")
+        self.assertEqual((p.wait(), go.exists()), (37, True), p.out)
+        self.assertNotIn(b"has ended.", p.out)
+
+    def test_what_is_typed_when_the_line_breaks_arrives_once(self):
+        """In one read with kitty's answer about its colours, which goes to Rex first: that failed, and the words were gone."""
+        broken = threading.Event()
+
+        def cut(data, send):
+            if broken.is_set():
+                broken.clear()
+                for x in self.ends:
+                    x.close()
+                raise OSError
+            send(data)
+        door = self.between("cut", cut)
+        p = self.pane("-S", door, "--", "bash", "-c", "echo ready; while read -r x; do echo \"got-$x-\"; done")
+        p.read(b"ready")
+        p.read(b"\x1b]21;")
+        answer = b"\x1b]21;foreground=rgb:dd/dd/dd;background=rgb:00/01/02;cursor=" + b"".join(b";%d=rgb:0%x/00/00" % (i, i) for i in range(16)) + b"\x1b\\"
+        broken.set()
+        p.write(answer + b"typed\r")
+        self.assertIn(b"got-typed-", p.read(b"got-typed-", 8))
+        self.assertFalse(broken.is_set())
+        p.read(wait=.5)
+        self.assertEqual(p.out.count(b"got-typed-"), 1, p.out)
+
+    def test_who_attaches_by_hand_is_where_its_programs_ask(self):
+        p = self.keep("--", "sh", "-c", "echo the-one; sleep 60", env={"KITTY_WINDOW_ID": "3", "KITTY_PID": "77", "KITTY_LISTEN_ON": "unix:/old"})
+        p.read(b"the-one")
+        (ident, v), = self.views().items()
+        p.kill()
+        pane = {"KITTY_WINDOW_ID": "9", "KITTY_PID": "88", "KITTY_LISTEN_ON": "unix:/new"}
+        for client in ("native", "python"):
+            for here in (pane, {}):
+                with self.subTest(client=client, here=here):
+                    (self.lab.home / "run/kirx/views" / ident).write_text("".join(f"{k}={x}\n" for k, x in v.items()))
+                    env = {**self.env, "KIRX_REX_ATTACH": "python" if client == "python" else "", **here}
+                    pid, fd = pty.fork()
+                    if not pid:
+                        os.execve(ROOT / "bin/kirx", ["kirx", "rex", "attach", "-S", self.lab.sock, "--", "block:" + ident], env)
+                    try:
+                        until("it is not shown", lambda: self.views()[ident]["VIEWER"] != v["VIEWER"])
+                        got = self.views()[ident]
+                        self.assertEqual({k: x for k, x in got.items() if k.startswith(("KITTY_", "LAST_"))}, here or {"LAST_KITTY_PID": "77"})
+                        self.assertEqual([got[k] for k in ("BLOCK", "SESSION", "SERVER", "PID", "START")], [v[k] for k in ("BLOCK", "SESSION", "SERVER", "PID", "START")])
+                        self.assertEqual(K.read(str(self.lab.home / "run/kirx/views" / ident))["viewer"], int(got["VIEWER"]))         # and it still has the lock
+                    finally:
+                        os.kill(pid, signal.SIGKILL)
+                        os.waitpid(pid, 0)
+                        os.close(fd)
+
     def test_the_shells_marks_and_the_keyboard_come_back(self):
         """Without them kitty finds no prompt to jump to, and Shift+Enter is Enter."""
         say = r"printf '\033]133;A\007one> \033]133;C\007ls\nfile\n\033]133;A\007two> \033[>1u'; sleep 60"
@@ -329,6 +421,7 @@ class WithRex(Keep):
     def between(self, name, says):
         """A way to Rex on which `says(data, send)` hands on what the server sends."""
         door, ends = self.lab.home / name, []
+        self.ends = ends
         s = socket.socket(socket.AF_UNIX)
         s.bind(str(door))
         s.listen()

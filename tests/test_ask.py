@@ -114,6 +114,33 @@ class Route(unittest.TestCase):
         _got, shown = self.ask("Quit?", self.boss.handle_quit_confirmation)
         self.assertEqual(shown.call_args.args[2:5], ("Quit kitty?", "nvim and 1 more are still running in 2 tabs.\nThey will be lost.", "Quit"))
 
+    def test_two_windows_that_close_in_one_moment_both_close(self):
+        """All of it lives in Rex, so there is nothing to ask. The second one took the place of the first, which stayed open."""
+        closed = []
+
+        def handle_close_os_window_confirmation(ok, ident):
+            closed.append((ok, ident))
+            if ident == 7:
+                raise RuntimeError("that one is gone already")
+        handle_close_os_window_confirmation.__name__ = Q.WHOLE[0]
+        with patch.object(Q, "_nothing_lost", return_value=True), patch.dict(sys.modules, {"kittymux_timers": MagicMock()}), patch("sys.stderr"):
+            for ident in (7, 8):
+                self.ask("Close?", handle_close_os_window_confirmation, ident)
+            self.assertEqual(closed, [])
+            Q._go_on()
+            Q._go_on()
+        self.assertEqual(closed, [(True, 7), (True, 8)])
+
+    def test_an_agent_that_gave_one_answer_has_no_conversation_to_resume(self):
+        import kittymux_scan as KS
+        _journal, resume = KS._journal_mod()
+        known = resume.load_agents(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "resume-agents.json"))
+        with patch.object(KS, "_journal_agents", return_value=known):
+            for cmd, good in ((["devin"], True), (["devin", "-p", "filler"], False), (["devin", "--print=filler"], False), (["codex"], True), (["codex", "exec", "x"], False)):
+                with self.subTest(cmd=cmd):
+                    child = types.SimpleNamespace(foreground_processes=[{"pid": 0, "cmdline": cmd}])
+                    self.assertEqual(Q.resumable(types.SimpleNamespace(child=child)), good)
+
     def test_a_question_of_ours_keeps_its_default(self):
         said = Q.Ask("End shell everywhere? It stops.", title="End shell everywhere?", line="This stops zsh.", yes="End")
         _got, shown = self.ask(said, lambda ok: None, confirm_on_accept=False)

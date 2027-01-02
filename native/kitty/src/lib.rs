@@ -23,11 +23,35 @@ fn nonempty(key: &str) -> Option<String> {
 }
 
 /// The pane to tell. A program kept in Rex outlives the one it was started in: then the one that shows it now, as its viewer
-/// wrote it down (lib/kept.sh, with the reasons).
+/// wrote it down (lib/kept.sh, with the reasons). None when that is no pane of kitty.
 fn pane() -> Option<(String, String)> {
-    kept().or_else(|| Some((nonempty("KITTY_LISTEN_ON")?, nonempty("KITTY_WINDOW_ID")?)))
+    kept().unwrap_or_else(|| Some((nonempty("KITTY_LISTEN_ON")?, nonempty("KITTY_WINDOW_ID")?)))
 }
-fn kept() -> Option<(String, String)> {
+/// Is this a program of the terminal whose first one is `root`, also in a session of its own, as some agents start their hooks? Not when
+/// the kitty it knows is in between.
+fn below(root: &str, kitty: &str) -> bool {
+    let fields = |pid: &str| -> Option<Vec<String>> {
+        let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
+        let stat = String::from_utf8_lossy(&stat);
+        let rest = stat.rsplit(')').next()?.split_whitespace();
+        Some(rest.take(4).map(str::to_owned).collect())
+    };
+    if fields("self").is_some_and(|f| f.get(3).is_some_and(|sid| sid == root)) {
+        return true;
+    }
+    let mut pid = std::process::id().to_string();
+    while pid != root {
+        if pid == kitty || pid == "0" {
+            return false;
+        }
+        let Some(up) = fields(&pid).and_then(|f| f.get(1).cloned()) else {
+            return false;
+        };
+        pid = up;
+    }
+    true
+}
+fn kept() -> Option<Option<(String, String)>> {
     let block = nonempty("REX_BLOCK")?;
     let id = block.rsplit(':').next()?;
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-';
@@ -47,15 +71,14 @@ fn kept() -> Option<(String, String)> {
             .find_map(|l| l.strip_prefix(name)?.strip_prefix('='))
     };
     let runs = |pid: &str| Path::new("/proc").join(pid).is_dir();
-    let own = fs::read_to_string("/proc/self/stat").ok()?;
-    let session = own.rsplit(')').next()?.split_whitespace().nth(3)?;
-    let ours = line("PID") == Some(session) || !runs(&nonempty("KITTY_PID")?);
+    let kitty = nonempty("KITTY_PID")?;
+    let ours = below(line("PID")?, &kitty) || !runs(&kitty);
     (ours && runs(line("VIEWER")?)).then(|| {
         Some((
             line("KITTY_LISTEN_ON")?.into(),
             line("KITTY_WINDOW_ID")?.into(),
         ))
-    })?
+    })
 }
 
 pub fn deliver(vars: &[(&str, &[u8])], print: bool) {

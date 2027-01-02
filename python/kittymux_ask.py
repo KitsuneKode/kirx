@@ -142,7 +142,10 @@ def resumable(window) -> bool:
         home = os.environ.get("KITTYMUX_CLAUDE_HOME") or os.path.expanduser("~/.claude")
         known = kittymux_scan._journal_agents(R)
         agent = R.identify(known, fg, home)
-        return agent is not None and bool(agent["sid"] or known[agent["agent"]].get("latest") and known[agent["agent"]].get("locator") != "claude-registry")
+        if agent is None or not (agent["sid"] or known[agent["agent"]].get("locator") != "claude-registry"):
+            return False
+        mode, (_name, at) = "exact" if agent["sid"] else "latest", R.agent_of(known, agent["argv"])
+        return R.resume_argv(known[agent["agent"]], agent["argv"], agent["sid"], mode, at) is not None        # `devin -p`: one answer, no conversation
     except Exception:
         return False
 
@@ -209,9 +212,13 @@ def _nothing_lost(boss, callback, args) -> bool:
 
 
 def _go_on(_timer=None) -> None:
-    then, _RT.then = getattr(_RT, "then", None), None
-    if then:
-        then[0](True, *then[1])
+    """Every window that waits: a script can close two in one moment."""
+    then, _RT.then = getattr(_RT, "then", None) or [], []
+    for callback, args in then:
+        try:
+            callback(True, *args)
+        except Exception:
+            _log()
 
 
 def _pane(window):
@@ -491,7 +498,7 @@ def wrap_confirm(original):
             what = getattr(callback, "__name__", "")
             if what in WHOLE and _nothing_lost(boss, callback, args):
                 import kittymux_timers
-                _RT.then = (callback, args)
+                _RT.then = [*(getattr(_RT, "then", None) or ()), (callback, args)]
                 kittymux_timers.add("kittymux_ask", "_go_on", 0, False)      # not now: kitty writes down after this that it is asking
                 return types.SimpleNamespace(id=0)
             said = (msg.title, msg.line) if isinstance(msg, Ask) else about(boss, callback, args)

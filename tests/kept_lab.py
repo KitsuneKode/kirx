@@ -32,6 +32,17 @@ def until(label, good, wait=8.0, step=.02):
     return got
 
 
+def end(p, wait=15):
+    """Stop one that we started, and take its exit status, whatever it does."""
+    if p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(wait)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+
+
 class Lab:
     def __init__(self, size="1100x720", shell="/bin/bash", screen=True):
         self.home = Path(tempfile.mkdtemp(prefix="kept.", dir=os.environ.get("TMPDIR")))
@@ -124,15 +135,8 @@ include keys.conf
         return k
 
     def close(self, keep=False):
-        for k in self.kitties:
-            k.stop()
-        for p in reversed(self.started):
-            if p.poll() is None:
-                p.terminate()
-                try:
-                    p.wait(15)
-                except subprocess.TimeoutExpired:
-                    p.kill()
+        for p in [*(k.proc for k in self.kitties), *reversed(self.started)]:          # one that hangs does not keep the others alive
+            end(p)
         if not keep:
             shutil.rmtree(self.home, ignore_errors=True)
 
@@ -144,7 +148,11 @@ class Kitty:
         self.proc = subprocess.Popen(["kitty", "-o", "linux_display_server=x11", *args], env=env, cwd=env["HOME"],
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(self.log, "w"))
         self.sock = f"unix:{env['XDG_RUNTIME_DIR']}/mykitty-{self.proc.pid}"
-        until(lambda: f"kitty {n} did not start: {self.log.read_text()[-800:]}", lambda: self.rc("ls", ok=False), 30)
+        try:
+            until(lambda: f"kitty {n} did not start: {self.log.read_text()[-800:]}", lambda: self.rc("ls", ok=False), 30)
+        except BaseException:
+            end(self.proc, 3)                          # nobody else knows it yet
+            raise
 
     def rc(self, *args, ok=True, stdin=None):
         got = subprocess.run(["kitten", "@", "--to", self.sock, *args], capture_output=True, text=True, env=self.env, input=stdin, timeout=20)

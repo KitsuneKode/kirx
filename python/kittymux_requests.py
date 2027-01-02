@@ -312,12 +312,14 @@ def _status(*args):
 
 def _pane(directory=None, was=None):
     """(kitty, window) that show this agent. One kept in Rex outlives its pane (kittymux_kept): then it is the new one, once its kitty says what
-    you look at, and `was` until then."""
+    you look at, and `was` until then, while nothing else can be there. Shown outside kitty it has none, and its own prompt is the place."""
     if was and os.getenv("REX_BLOCK"):
         import kittymux_kept
         kittymux_kept.refresh(os.environ)
     now = os.getenv("KITTY_PID", ""), os.getenv("KITTY_WINDOW_ID", "")
-    return now if not was or re.fullmatch(PANE, "w%s.%s" % now) and _fresh(directory / (LOOKING + now[0])) else was
+    if not was or re.fullmatch(PANE, "w%s.%s" % now) and _fresh(directory / (LOOKING + now[0])):
+        return now
+    return now if os.path.exists(f"{PROC}/{was[0]}") else was
 
 
 def run(agent, wait=45):
@@ -369,7 +371,11 @@ def run(agent, wait=45):
                     return
                 choice = _choice(fd, answer, req)
                 there = (pid, wid) if choice else _pane(directory, (pid, wid))
-                if moved := there != (pid, wid) and not _taken(fd, "w%s.%s" % there):
+                moved = there != (pid, wid)
+                if moved and _taken(fd, "w%s.%s" % there):
+                    _remove(fd, request)          # another one waits there, and where this one is shown now is not its pane: the agent asks itself
+                    return
+                if moved:
                     old, (pid, wid) = request, there
                     key = f"w{pid}.{wid}"
                     request, answer, req = key + ".json", key + ".answer", {**req, "key": key}

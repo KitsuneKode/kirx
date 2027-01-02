@@ -199,11 +199,13 @@ class Pane:
     def look(self, everywhere: bool) -> tuple[list[Proc], list[Proc]]:
         """(still to end, still there and spared). `everywhere` also walks the whole process table for the session."""
         pids = {*in_scope(self.scope), *self.known}
-        session = in_session(self.root) if everywhere else ()
-        first = read(self.root)                                 # after the walk: another leader with that number means the session is over
-        if first is None or first.start == self.start:
-            pids.update(session)
+        scoped = set(pids)
+        pids.update(in_session(self.root) if everywhere else ())
         now = family(p for p in pids if self._same(p))
+        # After all of that: the number of a session is free for another one only when nobody is left in it. So one that we know and that is
+        # still there says that it was ours all the time. Without one, whoever has that number may be a stranger.
+        if not any(p.sid == self.root and self._same(pid) for pid, p in self.known.items()):
+            now = {pid: p for pid, p in now.items() if pid in scoped or p.sid != self.root}
         for pid, p in now.items():
             if pid not in self.known:
                 self.known[pid] = p

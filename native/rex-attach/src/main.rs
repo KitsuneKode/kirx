@@ -501,6 +501,14 @@ impl Client {
         Ok(())
     }
 
+    /// Does what came already, and was not looked at, say that the program ended?
+    fn last_words(&mut self, exit: &mut Option<Value>) -> bool {
+        if exit.is_none() && self.data.is_some() {
+            *exit = self.output().ok().flatten();
+        }
+        exit.is_some()
+    }
+
     fn output(&mut self) -> Result<Option<Value>> {
         if let Some(err) = self.broken.take() {
             return Err(err);
@@ -525,17 +533,18 @@ impl Client {
             keys.copies += std::mem::take(&mut filter.copies);
         }
         let (text, take, detach) = keys.feed(bytes, self.owned);
-        if let Some(theme) = keys.theme.take() {
+        let theme = keys.theme.take();
+        if !text.is_empty() {
+            keys.unsent = Some(text); // before anything that can fail
+        }
+        if let Some(theme) = theme {
             match self.terminal("com.superlogical.terminal.set_theme", theme) {
                 Ok(_) | Err(Error::Declined(..)) => (), // it only answers programs that ask for colours
                 Err(err) => return Err(err),
             }
         }
         if take {
-            self.out.tty.keys.unsent = Some(text);
             self.own("take")?;
-        } else if !text.is_empty() {
-            self.out.tty.keys.unsent = Some(text);
         }
         self.send_key()?;
         if detach {
@@ -593,7 +602,8 @@ impl Client {
             // Drain read-ahead on both connections BEFORE sleeping indefinitely.
             let output = self.output();
             if let Some(filter) = &mut self.out.filter {
-                if std::mem::take(&mut filter.left) && std::mem::take(&mut self.blind) {
+                let over = matches!(output, Ok(Some(_))); // then that is all there is to show
+                if !over && std::mem::take(&mut filter.left) && std::mem::take(&mut self.blind) {
                     exit = self.picture()?; // the screen under the program, which Rex could not tell us before
                     continue;
                 }
@@ -691,6 +701,9 @@ impl Client {
             };
             match step {
                 Ok(false) => (),
+                Err(Error::Detach) => return Err(Error::Detach),
+                // Rex takes a terminal away with its program. What came last says how that ended, and nobody comes back from it.
+                _ if self.last_words(&mut exit) => (),
                 Ok(true) => exit = self.recover(false)?,
                 Err(Error::Io(_) | Error::Closed(_)) => {
                     self.control = None;

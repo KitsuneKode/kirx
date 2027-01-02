@@ -129,8 +129,7 @@ def main():
                 opened[how].append(took)
             k.rc("send-text", "--match", f"id:{wid}", "exit\r")
             until("the tab stayed", lambda: wid not in k.panes())
-            while screen.shows(MARK, top):
-                time.sleep(.01)
+            until("the closed tab is still on the screen", lambda: not screen.shows(MARK, top), step=.01)
             time.sleep(.1)
         out["open_ms"] = {h: spread(v) for h, v in opened.items()}
 

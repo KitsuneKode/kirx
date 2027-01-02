@@ -1,5 +1,6 @@
 """Tabs kept in Rex, without kitty and without Rex: what is kept, what runs without a window, and what may be ended."""
 import gc
+import io
 import json
 import os
 import re
@@ -174,10 +175,13 @@ class Requests(Folder):
         self.addCleanup(lambda: (hook.kill(), hook.wait(), hook.stdout.close()))
         hook.stdin.write(json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}))
         hook.stdin.close()
+        return hook, self.held(command)
+
+    def held(self, command):
         for _ in range(100):
             for f in (self.dir / "state/asks").glob("w*.json"):
                 if (held := json.loads(f.read_text()))["what"] == "Run: " + command:
-                    return hook, held
+                    return held
             time.sleep(.05)
         self.fail("no request is held")
 
@@ -260,6 +264,68 @@ class Requests(Folder):
                 self.assertEqual(list(asks.glob("w*")), [])
 
 
+    def test_a_question_is_never_held_where_its_agent_is_not_shown(self):
+        """`rex attach` by hand: in another pane it goes along, and outside kitty there is no pane for it, so the agent asks itself."""
+        asks = self.dir / "state/asks"
+        asks.mkdir(parents=True)
+        (self.dir / "kitty").write_text("#!/bin/sh\n")
+        (self.dir / "kitty").chmod(0o755)
+        hold = f"import os,sys; sys.path.insert(0, {str(ROOT / 'python')!r}); import kittymux_kept as K; f=K.hold('block:'+sys.argv[1]); print(1, flush=True); sys.stdin.read()"
+        for block, here, knows in ((ONE, {"KITTY_PID": str(os.getpid()), "KITTY_WINDOW_ID": "9", "KITTY_LISTEN_ON": "unix:/new"}, True),
+                                   (TWO, {"KITTY_PID": str(os.getpid()), "KITTY_WINDOW_ID": "9", "KITTY_LISTEN_ON": "unix:/new"}, False),     # a kitty without kirX
+                                   (THREE, {}, False)):
+            with self.subTest(here=here, knows=knows):
+                old = self.start("sleep", "60")                                            # the kitty it was in lives, and its pane shows something else
+                (asks / f".looking-{old.pid}").write_text("5")
+                new = asks / f".looking-{os.getpid()}"
+                new.write_text("5") if knows else new.unlink(missing_ok=True)
+                # The agent, which starts its hooks in a session of their own.
+                ask = json.dumps({"tool_name": "Bash", "tool_input": {"command": f"ls {block[-1]}{knows}"}})
+                agent = subprocess.Popen(["sh", "-c", 'read x; printf %s "$0" | setsid "$1" claude; :', ask, ROOT / "bin/mux-ask"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=False,
+                                         start_new_session=True, env={**self.env, "REX_BLOCK": "block:" + block, "KITTY_PID": str(old.pid), "KITTY_WINDOW_ID": "1", "KITTYMUX_STATE": str(self.dir / "state"),
+                                                                      "MUX_ASK_WAIT": "8", "PATH": f"{self.dir}:{os.environ['PATH']}"})
+                self.addCleanup(lambda p=agent: (p.kill(), p.wait(), p.stdout.close()))
+                path = self.view(block, agent.pid, kitty=old.pid, KITTY_WINDOW_ID=3, KITTY_LISTEN_ON="unix:/old")
+                viewer = self.hold(path)
+                path.write_text(path.read_text().replace("VIEWER=1\n", f"VIEWER={viewer.pid}\n"))
+                was = str(old.pid)
+                agent.stdin.write(b"\n")
+                agent.stdin.close()
+                first = self.held(f"ls {block[-1]}{knows}")
+                self.assertEqual(first["key"], f"w{was}.3")
+                viewer.kill()
+                viewer.wait()
+                p = subprocess.Popen([sys.executable, "-c", hold, block], env={**self.env, "PATH": os.environ["PATH"], **here}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                self.addCleanup(lambda p=p: (p.kill(), p.wait(), p.stdin.close(), p.stdout.close()))
+                self.assertEqual(p.stdout.readline(), b"1\n")
+                view = K.read(str(path))
+                self.assertEqual((view["viewer"], view["env"], view["kitty"]), (p.pid, here, int(here.get("KITTY_PID", was))))
+                deadline = time.monotonic() + 4
+                while (held := sorted(f.name for f in asks.glob("w*"))) not in ([f"w{os.getpid()}.9.json"], []):
+                    self.assertLess(time.monotonic(), deadline, held)
+                    time.sleep(.02)
+                self.assertEqual(held, [f"w{os.getpid()}.9.json"] if knows else [])
+                if knows:
+                    self.assertTrue(requests.submit(asks, f"w{os.getpid()}.9", "deny", requests.pending(asks.parent, f"w{os.getpid()}.9")))
+                self.assertEqual(b'"deny"' in agent.stdout.read(), knows)
+
+    def test_what_is_shown_outside_kitty_has_no_pane_to_tell(self):
+        gone, log = self.start("true"), self.dir / "kitty"
+        gone.wait()
+        log.write_text('#!/bin/sh\necho "$@" >>"$0.log"\n')
+        log.chmod(0o755)
+        self.hold(self.view(ONE, self.start("sleep", "60").pid, VIEWER=os.getpid()))
+        path = self.dir / "kirx/views" / ONE
+        path.write_text("".join(line for line in path.read_text().splitlines(True) if not line.startswith("KITTY_")))
+        env = {**self.env, "REX_BLOCK": "block:" + ONE, "KITTY_PID": str(gone.pid), "KITTY_WINDOW_ID": "3", "KITTY_LISTEN_ON": "unix:/old", "PATH": f"{self.dir}:{os.environ['PATH']}"}
+        said = subprocess.run(["bash", "-c", '. lib/kept.sh; echo "<${KITTY_WINDOW_ID-}${KITTY_LISTEN_ON-}${KITTY_PID-}>"'], cwd=ROOT, env=env, capture_output=True, text=True)
+        self.assertEqual(said.stdout, "<>\n")
+        native = ROOT / "native/target/release/kirx-status"
+        if native.exists():
+            subprocess.run([native, "done"], env=env, stdin=subprocess.DEVNULL, start_new_session=True, check=True)
+            self.assertFalse((self.dir / "kitty.log").exists())
+
+
 class Asking(Folder):
     """Nobody's tabs are kept before they say so, and an answer is asked for once."""
     def offer(self, lacking=""):
@@ -302,6 +368,12 @@ class Ending(Folder):
             time.sleep(.15)
         time.sleep(.2)
         return pid
+
+    def until(self, good):
+        end = time.monotonic() + 5
+        while not good():
+            self.assertLess(time.monotonic(), end)
+            time.sleep(.02)
 
     def kill(self, pid):
         try:
@@ -414,7 +486,7 @@ class Ending(Folder):
         view = K.read(str(self.view(ONE, pid)))
         seen = K.now(view)
         os.write(self.fd, b"exec sleep 50\n")
-        time.sleep(.3)
+        self.until(lambda: K.command(view) == ["sleep", "50"])
         self.assertEqual((K.finish(view, seen), K.command(view)), (None, ["sleep", "50"]))
 
     def test_the_question_names_the_jobs_of_a_shell(self):
@@ -427,12 +499,47 @@ class Ending(Folder):
         K.act(boss, action)
         self.assertEqual(boss.confirm.call_args.args[0].line, "It is still running.\nIn the background: sleep, sleep and 1 more.\nAll of it will be lost.")
         os.write(self.fd, b"sleep 45 &\n")
-        time.sleep(.3)
+        self.until(lambda: len(K.said(K.now(view))[1]) == 4)
         self.assertIsNone(K.finish(view, seen))
         self.assertTrue(P.alive(pid, view["start"]))
         now = K.now(view)
         self.assertEqual(K.said(now)[1], ["sleep", "sleep", "cat", "sleep"])
         self.assertTrue(K.finish(view, now))
+
+    def test_the_card_looks_at_one_file_not_at_every_process(self):
+        """It is kitty's own thread that asks."""
+        pid = self.start("sleep", "60").pid
+        path, boss = self.view(ONE, pid), mock.Mock()
+        action = {"op": "kept-end", "pid": pid, "start": P.read(pid).start, "block": "block:" + ONE}
+        with mock.patch.object(K, "_strays", side_effect=AssertionError("it walked")):
+            K.act(boss, action)
+            self.assertEqual(boss.confirm.call_args.args[0].title, "End sleep?")
+            self.hold(path)
+            K.act(boss, action)                                                          # a window shows it by now
+        self.assertEqual(boss.confirm.call_count, 1)
+        with mock.patch.object(K, "_strays", return_value=[]) as walk:
+            K.act(boss, {**action, "block": "block:" + TWO})                             # no file says anything about this one
+            walk.assert_called_once()
+
+    def test_a_folder_with_an_escape_in_its_name_is_shown_without_it(self):
+        where = self.dir / "a\x1b]0;x\x07b"
+        where.mkdir()
+        pid = self.start("sleep", "60", cwd=where).pid
+        self.view(ONE, pid)
+        row, = left.kept_items(K.alone())
+        self.assertTrue(all(c.isprintable() for c in row["help"] + row["right"]), row)
+        from kirx_cli import left as cli
+        with mock.patch.object(cli, "_in_rex", return_value=[]), mock.patch("sys.stdout", io.StringIO()) as said, mock.patch.dict(os.environ, {"KITTYMUX_STATE": str(self.dir), "NO_COLOR": "1"}), \
+                mock.patch.object(cli.kittymux_left, "load", return_value=[{"pid": 1, "name": "x\x1b[2J", "where": "\x1b]0;x\x07w", "t": time.time()}]), mock.patch.object(cli, "c", lambda _code, text: text):
+            cli.left_cmd([])
+        self.assertIn(str(pid), said.getvalue())
+        self.assertTrue(all(c.isprintable() or c == "\n" for c in said.getvalue()), said.getvalue())
+        with mock.patch.object(cli.sys, "stdin", mock.Mock(isatty=lambda: True)), mock.patch("builtins.input", return_value="n") as asked:
+            self.assertIsNone(cli._end(K.alone()[0], ""))
+        self.assertTrue(asked.call_args.args[0].isprintable(), asked.call_args)
+
+    def test_only_what_is_kept_says_that_delete_ends_it(self):
+        self.assertEqual([pages.running(row).keys for row in ({"stop": {"op": "kept-end"}}, {"action": {}}, {})], ["Enter opens it    Delete ends it", "Enter opens it", "Enter opens it"])
 
     def test_all_ends_nothing_that_is_kept(self):
         pid = self.start("sleep", "60").pid
@@ -500,6 +607,9 @@ class Closing(Folder):
         self.assertEqual(K.front(self.window.child), P.read(self.pid).fg)
         self.viewing.return_value = False
         self.assertIsNone(K.of(self.window))
+        self.window.child.child_fd = 5
+        with mock.patch.object(os, "tcgetpgrp", return_value=77):
+            self.assertEqual((K.front(self.window.child), K.root(self.window.child)), (77, self.window.child.pid))      # the shell, not what runs on in Rex
 
     def test_its_window_or_kitty_goes(self):
         self.E.closing([self.window], kept_goes_on=True)
@@ -635,14 +745,18 @@ class Saving(unittest.TestCase):
         import kittymux_scan as KS
         vars(KS._RT).pop("autosave", None)
         self.addCleanup(vars(KS._RT).pop, "autosave", None)
-        did = []
-        with mock.patch.object(K, "here") as here, mock.patch.object(KS, "_autosave_enabled", return_value=True):
+        did, fake = [], types.SimpleNamespace(get_boss=lambda: types.SimpleNamespace(listening_on="unix:/mine"))
+        with mock.patch.object(K, "here") as here, mock.patch.object(KS, "_autosave_enabled", return_value=True), mock.patch.object(KS, "track_child") as child, \
+                mock.patch.object(KS.subprocess, "Popen") as run, mock.patch.dict(sys.modules, {"kitty": types.ModuleType("kitty"), "kitty.fast_data_types": fake}):
             for now, ids in ((0., {"1": ONE}), (3., {"1": ONE}), (4., {"1": TWO}), (5., {"1": THREE}), (6., {"1": THREE}),      # two restarts, one after the other
                              (7., {"1": THREE, "2": ONE}), (9., {"1": THREE, "2": ONE}), (15., {"1": THREE, "2": ONE}),             # a new tab: the usual pace
                              (16., {"2": ONE}), (17., {"2": ONE})):                                                                  # at once too: an ordinary shell took the pane over
                 here.return_value = ids
-                did.append(KS._maybe_autosave(now, {"1", "2"} if "2" in ids else {"1"}) != "idle")
-        self.assertEqual(did, [True, True, True, True, False, False, False, True, True, False])
+                did.append(KS._maybe_autosave(now, {"1", "2"} if "2" in ids else {"1"}))
+        self.assertEqual(did, ["baseline", "started", "started", "started", "idle", "idle", "idle", "started", "started", "idle"])
+        self.assertEqual([c.args for c in child.call_args_list], [(run.return_value,)] * 5)
+        for call in run.call_args_list:
+            self.assertEqual((call.args[0][1:], call.kwargs["env"]["KITTYMUX_TARGET"]), (["sessions", "autosave"], "unix:/mine"))
 
 
 @unittest.skipUnless(shutil.which("kitty"), "needs kitty")

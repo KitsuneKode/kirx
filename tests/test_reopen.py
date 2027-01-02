@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shlex
 import shutil
+import subprocess
 import sys
 import time
 import types
@@ -45,6 +46,8 @@ class Reopen(Folder):
         self.saved = self.dir / f"sessions/autosave-{self.kitty}.kitty-session"
         R.conf(str(self.dir))                                # the first kitty of this login; this one is no plain start
         R.claim("start")                                     # and a plain one came too
+        R._RT.first = R._RT.claims[-1]
+        R.opened()
         self.close_claims()
         self.save(LAYOUT)
 
@@ -132,6 +135,21 @@ class Reopen(Folder):
         self.closed_when_it_died((3, THREE))
         self.assertEqual(R.session(str(self.dir)), AFTER.replace(AFTER[AFTER.index("new_tab two"):AFTER.index("new_tab plain")], ""))
 
+    def test_a_damaged_list_of_what_was_closed_costs_nothing(self):
+        """Another kitty wrote it, and this one reads it while it starts."""
+        import kittymux_undo as U
+        path, good = Path(U.path(str(self.dir), self.kitty)), {"id": 1, "what": "tab", "name": "x", "until": time.time() + 60, "panes": ["7"]}
+        for text, closed, rows in (("[]", set(), 0), ("3", set(), 0), ('{"closed": 3}', set(), 0), ('{"closed": [3, {"panes": 4}]}', set(), 0), ("[" * 100000, set(), 0),
+                                   (json.dumps({"closed": [good, {**good, "panes": [["x"], "8"], "until": "soon"}]}), {"7", "8"}, 1),
+                                   (json.dumps({"closed": [good], "more": "x" * (1 << 21)}), set(), 0)):
+            path.write_text(text)
+            with self.subTest(text=text[:40]):
+                self.assertEqual((U.shut(str(self.dir), self.kitty), len(U.load(str(self.dir), self.kitty))), (closed, rows))
+        path.unlink()
+        os.mkfifo(path)
+        code = f"import sys; sys.path.insert(0, {str(ROOT / 'python')!r}); import kittymux_undo as U; print(U.shut({str(self.dir)!r}, {self.kitty}))"
+        self.assertEqual(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=10).stdout, "set()\n")
+
     def test_without_a_lock_nothing_is_opened_and_it_says_so(self):
         """Two kitties that start together would both open it. What runs is in Still running."""
         import kittymux_layout
@@ -158,6 +176,7 @@ class Reopen(Folder):
         self.reboot()
         self.assertEqual(R.session(str(self.dir)), AFTER)
         self.assertEqual(R.session(str(self.dir)), "")                            # the second kitty after the reboot
+        R.opened()
         self.close_claims()
         self.assertEqual(R.session(str(self.dir)), "")                            # one opened by hand when the first is gone
         self.reboot()
@@ -168,6 +187,55 @@ class Reopen(Folder):
         shutil.rmtree(self.dir / "kirx")
         self.save(LAYOUT, 60)
         self.close_claims()
+
+    def test_a_first_kitty_that_dies_before_it_has_its_tabs_leaves_them_to_the_next(self):
+        self.reboot()
+        self.assertEqual(R.session(str(self.dir)), AFTER)
+        self.close_claims()                                                       # it died there
+        self.assertEqual(R.session(str(self.dir)), AFTER)
+        R.opened()
+        self.close_claims()
+        self.assertEqual(R.session(str(self.dir)), "")
+
+    def test_a_layout_that_cannot_be_read_now_is_not_done_with(self):
+        self.reboot()
+        self.saved.chmod(0)
+        self.assertEqual(R.session(str(self.dir)), "")
+        R.opened()
+        self.saved.chmod(0o600)
+        self.assertEqual(R.session(str(self.dir)), AFTER)
+
+    def test_every_kitty_that_is_gone_gives_its_layout_back(self):
+        """Two crashed together, each with an ordinary pane and a kept one. Only the newest layout came back."""
+        other = self.start("true")
+        other.wait()
+        pids = [self.start("sleep", "60").pid for _ in range(2)]
+        name = lambda n: f"{K.WAS}={(ONE, TWO)[n]}:{pids[n]}:{P.read(pids[n]).start}"
+        for n, (block, kitty) in enumerate(((ONE, self.kitty), (TWO, other.pid))):
+            self.view(block, pids[n], kitty=kitty, KITTY_WINDOW_ID=n + 1)
+        self.save(f"new_tab one\nlaunch --env={name(0)} --cwd=/one\nlaunch --cwd=/plain-one\nfocus_tab 0\nfocus_os_window\n", ago=0)
+        second = self.saved.with_name(f"autosave-{other.pid}.kitty-session")
+        second.write_text(f"new_tab two\nlaunch --env={name(1)} --cwd=/two\nlaunch --cwd=/plain-two\n\nnew_os_window\nnew_tab three\nlaunch --cwd=/three\nfocus_os_window\n")
+        os.utime(second, (time.time() - 60,) * 2)
+        got = R.session(str(self.dir))
+        self.assertEqual([line for line in got.splitlines() if line], [
+            "new_tab one", f"launch --env={name(0)} --cwd=/one", "launch --cwd=/plain-one", "focus_tab 0", "focus_os_window",
+            "new_os_window", "new_tab two", f"launch --env={name(1)} --cwd=/two", "launch --cwd=/plain-two", "new_os_window", "new_tab three", "launch --cwd=/three"])
+
+    def test_the_last_login_and_a_kitty_of_this_one_both_come_back(self):
+        self.reboot()
+        (self.dir / "kirx/views").mkdir(parents=True)
+        os.utime(self.saved, (time.time() - 60,) * 2)
+        R._first()
+        other = self.start("true")
+        other.wait()
+        new = "0a1b2c3d-0000-4000-8000-000000000009"
+        pid = self.start("sleep", "61").pid
+        self.view(new, pid, kitty=other.pid)
+        mine = self.saved.with_name(f"autosave-{other.pid}.kitty-session")
+        mine.write_text(f"new_tab nine\nlaunch --env={K.WAS}={new}:1:1 --cwd=/nine\nlaunch --cwd=/plain\n")
+        os.utime(mine, (time.time() + 5,) * 2)
+        self.assertEqual(R.session(str(self.dir)).split("\n\n")[-1], f"new_os_window\nnew_tab nine\nlaunch --env={K.WAS}={new}:{pid}:{P.read(pid).start} --cwd=/nine\nlaunch --cwd=/plain\n")
 
     def test_after_a_reboot_the_old_number_of_kitty_says_nothing(self):
         """Another program has it by now: any, started before or after."""

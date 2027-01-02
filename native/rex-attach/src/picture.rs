@@ -85,12 +85,16 @@ impl Client {
     /// goes on from exactly that place. Rex does not say where a picture belongs, so it is taken between two marks: a change
     /// of colours leaves one in the stream, and a program does not notice. With nothing between them, the picture belongs there.
     pub fn picture(&mut self) -> Result<Option<Value>> {
-        let process = self.terminal("com.superlogical.terminal.process", json!({}))?;
-        let view = self.kept.as_mut().unwrap();
-        if !view.shows(&process) {
-            return Err(Error::Gone);
+        let process = match self.terminal("com.superlogical.terminal.process", json!({})) {
+            Err(err @ Error::Declined(..)) => {
+                return self.ended_as(&Value::Null).map(Some).ok_or(err); // its terminal went with it
+            }
+            process => process?,
+        };
+        if !self.kept.as_ref().unwrap().shows(&process) {
+            return self.ended_as(&process).map(Some).ok_or(Error::Gone);
         }
-        view.write()?;
+        self.kept.as_mut().unwrap().write()?;
         if let Some(mut old) = self.data.take() {
             old.close();
         }
@@ -109,11 +113,28 @@ impl Client {
             messages: Vec::new(),
             scanned: 0,
         };
+        let next = match self.taken(&mut ws, &mut raw, until) {
+            Ok(next) => next,
+            // It ended in the middle of this, and its terminal went with it.
+            Err(err) => {
+                let _ = self.quiet(&mut ws, &mut raw);
+                return raw
+                    .first("child_exited")
+                    .map(|m| Some(m.2.clone()))
+                    .ok_or(err);
+            }
+        };
+        self.stream = output::Stream::at(welcome.nonce, next as u64);
+        self.welcome = Some(welcome);
+        self.data = Some(ws);
+        let exit = self.stream.feed(&raw.bytes[next..], &mut self.out)?;
+        Ok(exit.or(process.get("last_exit").filter(|v| !v.is_null()).cloned()))
+    }
+    /// The picture itself. Where the stream goes on.
+    fn taken(&mut self, ws: &mut Ws, raw: &mut Raw, until: Instant) -> Result<usize> {
         // The picture has no title in it, and the program will not send it again.
         let title = self.terminal("com.superlogical.terminal.title", json!({}));
-        self.collect(&mut ws, &mut raw, until, |raw| {
-            raw.first("resize").is_some()
-        })?;
+        self.collect(ws, raw, until, |raw| raw.first("resize").is_some())?;
         let theme = raw.messages.iter().rev().find(|m| m.2["type"] == "theme");
         let mut theme = theme.map_or(json!({}), |m| m.2.clone());
         theme.as_object_mut().unwrap().remove("type");
@@ -125,7 +146,7 @@ impl Client {
         for round in 0.. {
             let marked = self.owned && self.colours(&mark);
             if !marked {
-                self.quiet(&mut ws, &mut raw)?;
+                self.quiet(ws, raw)?;
             }
             let before = raw.bytes.len();
             let screen = self.terminal(
@@ -142,13 +163,13 @@ impl Client {
                     let a = themes.find(|m| rows(&m.2["palette"]).iter().any(|c| c == MARK))?;
                     Some((a.0, a.1, themes.next()?.0))
                 };
-                self.collect(&mut ws, &mut raw, until, |raw| pair(raw).is_some())?;
-                let (start, from, to) = pair(&raw).unwrap();
+                self.collect(ws, raw, until, |raw| pair(raw).is_some())?;
+                let (start, from, to) = pair(raw).unwrap();
                 seen = raw.messages.iter().position(|m| m.0 == to).unwrap() + 1;
                 (start, from, from == to)
             } else {
                 // Somebody else decides its colours. A terminal that is held and silent will do.
-                self.quiet(&mut ws, &mut raw)?;
+                self.quiet(ws, raw)?;
                 let silent = before == raw.bytes.len();
                 (before, before, frozen.is_some() && silent)
             };
@@ -186,13 +207,30 @@ impl Client {
             let marks = about.and_then(|rows| vt::marked(&content, &rows));
             self.out
                 .program(marks.as_ref().unwrap_or(&content).as_bytes())?;
-            self.stream = output::Stream::at(welcome.nonce, next as u64);
-            self.welcome = Some(welcome);
-            self.data = Some(ws);
-            let exit = self.stream.feed(&raw.bytes[next..], &mut self.out)?;
-            return Ok(exit.or(process.get("last_exit").filter(|v| !v.is_null()).cloned()));
+            return Ok(next);
         }
         unreachable!()
+    }
+    /// How our program ended, when it only just did: the stream we have tells it, or Rex does. Nothing when Rex itself started again,
+    /// with another program in its place.
+    fn ended_as(&mut self, process: &Value) -> Option<Value> {
+        let pid = process["child"]["pid"].as_u64();
+        if pid.is_some_and(|pid| !self.kept.as_ref().unwrap().is(pid)) {
+            return None;
+        }
+        let until = Instant::now() + Duration::from_millis(300);
+        while self.data.is_some() {
+            match self.output() {
+                Ok(Some(exit)) => return Some(exit),
+                Ok(None) => (),
+                Err(_) => break,
+            }
+            let fd = self.data.as_ref()?.fd();
+            if self.readable(fd, until).is_err() || self.data.as_mut()?.read().is_err() {
+                break;
+            }
+        }
+        process.get("last_exit").filter(|v| !v.is_null()).cloned()
     }
     fn colours(&mut self, theme: &Value) -> bool {
         self.terminal("com.superlogical.terminal.set_theme", theme.clone())

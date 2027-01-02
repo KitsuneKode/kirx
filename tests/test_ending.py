@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -353,8 +354,22 @@ class Live(unittest.TestCase):
         read, asked = P.read, []
         with patch.object(P, "read", lambda pid: asked.append(pid) if pid == snap["root"] and not asked else read(pid)):
             self.assertEqual(P.Pane(old).look(True), ([], []))
+        # And gone again when it is read after the walk: what it left behind is still not ours.
+        with patch.object(P, "read", lambda pid: None if pid == snap["root"] else read(pid)):
+            self.assertEqual(P.Pane(old).look(True), ([], []))
         self.assertEqual(self.gone(names["a"]), [False])
 
+    def test_what_its_leader_left_behind_is_still_ended(self):
+        """One that we know holds the number of the session, so all that have it are ours, also one that began after the close."""
+        snap, names = self.open("(trap '' HUP TERM; exec sleep 600) & say a $!\n(trap '' HUP TERM; exec sleep 601) & say b $!")
+        snap["procs"] = [p for p in snap["procs"] if p[0] != names["b"]]
+        snap["scope"] = ""
+        read = P.read
+        with patch.object(P, "read", lambda pid: None if pid == snap["root"] else read(pid)):
+            ending, spared = P.Pane(snap).look(True)
+        self.assertEqual({p.pid for p in ending + spared}, {names["a"], names["b"]})
+
+    @unittest.skipUnless(shutil.which("unshare"), "needs unshare")
     def test_a_number_used_again_between_the_signals_is_not_killed(self):
         """In a process table of its own, where a number can be given again at will: the pane's program ends at TERM, and a stranger gets its
         number at once. Neither TERM nor KILL may reach the stranger."""

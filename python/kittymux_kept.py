@@ -31,7 +31,9 @@ PACE = (2.0, 10.0)                   # the layout is saved this long after a cha
 USAGE = b"[--was BLOCK:PID:START] [--only]"                  # in the client's help: an older one cannot do all of this
 CLI = os.path.join(ROOT, "bin", "kittymux")
 MOST = 1 << 16                       # a view file has ten short lines
+ENVIRON = 1 << 20                    # of what a program was started with: a huge environment is not read to its end
 CHANGED = 3                          # what `kirx left end --seen` says when something else runs there by now
+PANE = ("KITTY_WINDOW_ID", "KITTY_PID", "KITTY_LISTEN_ON", "KITTY_PUBLIC_KEY")
 _ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 _WAS = re.compile(r"([0-9A-Za-z-]{1,64}):(\d{1,10}):(\d{1,20})")
 
@@ -160,7 +162,7 @@ def read(path: str) -> dict | None:
         with _open(path) as f:
             holder, rows = _holder(f), dict(line.split("=", 1) for line in f.read().splitlines() if "=" in line)
             out = {"id": os.path.basename(path), "pid": int(rows["PID"]), "start": int(rows["START"]), "viewer": holder or 0, "shown": holder is not None,
-                   "block": rows["BLOCK"], "session": rows["SESSION"], "server": rows["SERVER"], "kitty": int(rows.get("KITTY_PID") or 0),
+                   "block": rows["BLOCK"], "session": rows["SESSION"], "server": rows["SERVER"], "kitty": int(rows.get("KITTY_PID") or rows.get("LAST_KITTY_PID") or 0),
                    "env": {k: v for k, v in rows.items() if k.startswith("KITTY_")}, "since": os.fstat(f.fileno()).st_mtime}
     except (OSError, ValueError, KeyError):
         return None
@@ -205,7 +207,7 @@ def _strays(env, known: set, theirs: dict) -> list[dict]:
             if p is None or not rex.setdefault(p.ppid, (q := P.read(p.ppid)) is not None and q.name.startswith("rex")):
                 continue
             with open(f"/proc/{pid}/environ", "rb") as f:
-                own = dict(v.split(b"=", 1) for v in f.read().split(b"\0") if v.startswith((b"KIRX_KEPT=", b"REX_BLOCK=", b"XDG_RUNTIME_DIR=")))
+                own = dict(v.split(b"=", 1) for v in f.read(ENVIRON).split(b"\0") if v.startswith((b"KIRX_KEPT=", b"REX_BLOCK=", b"XDG_RUNTIME_DIR=")))
             block = own[b"REX_BLOCK"].decode()
             if block not in theirs and own.get(b"XDG_RUNTIME_DIR") != here:          # a server of somebody else's test
                 continue
@@ -266,6 +268,7 @@ def hold(block: str, env=None):
     try:
         f = _open(os.path.join(folder(env), ident), "r+")
         fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        _shown_here(f)
     except FileNotFoundError:
         return None
     except OSError:
@@ -276,15 +279,44 @@ def hold(block: str, env=None):
     return f
 
 
+def _shown_here(f) -> None:
+    """Its programs look up in this file where to ask: that is the caller's pane now, or none outside kitty. LAST_KITTY_PID keeps which kitty
+    had it, and opens it again when that one is gone."""
+    old = f.read().splitlines()
+    if not old or not old[0].startswith("BLOCK="):
+        return
+    rows, here = dict(line.split("=", 1) for line in old if "=" in line), dict(os.environ)
+    refresh(here)
+    pane = [f"{k}={here[k]}" for k in PANE if k in here]
+    last = rows.get("KITTY_PID") or rows.get("LAST_KITTY_PID")
+    text = "\n".join([*(line for line in old if not line.startswith(("VIEWER=", "KITTY_", "LAST_"))), f"VIEWER={os.getpid()}",
+                      *(pane or ([f"LAST_KITTY_PID={last}"] if last else []))]) + "\n"
+    f.seek(0)
+    f.write(text)
+    f.truncate()                         # which writes out what is waiting first
+
+
+def _below(root: int, kitty: str) -> bool:
+    """Is this a program of the terminal whose first one is `root`, also in a session of its own, as some agents start their hooks? Not when
+    the kitty it knows is in between."""
+    import kittymux_procs as P
+    if os.getsid(0) == root:
+        return True
+    pid = os.getpid()
+    while pid > 1 and pid != root and str(pid) != kitty and (p := P.read(pid)) is not None:
+        pid = p.ppid
+    return pid == root
+
+
 def refresh(env) -> None:
     """A program outlives the pane it was started in, and its KITTY_ variables name that old pane. Point `env` at the one that shows it now.
-    Only for a program of that terminal: a kitty started from one hands REX_BLOCK on to all its panes. lib/kept.sh does the same."""
+    Only for a program of that terminal: a kitty started from one hands REX_BLOCK on to all its panes. lib/kept.sh and native/kitty do the same."""
     ident = env.get("REX_BLOCK", "").rsplit(":", 1)[-1]
     if not env.get("KITTY_PID") or not _ID.fullmatch(ident) or not folder(env):
         return
     view = read(os.path.join(folder(env), ident))
-    if view and view["shown"] and (os.getsid(0) == view["pid"] or not os.path.exists(f"/proc/{env['KITTY_PID']}")):
-        for name in ("KITTY_WINDOW_ID", "KITTY_PID", "KITTY_LISTEN_ON", "KITTY_PUBLIC_KEY"):
+    if view and view["shown"] and (_below(view["pid"], env["KITTY_PID"]) or not os.path.exists(f"/proc/{env['KITTY_PID']}")):
+        for name in PANE:
             env.pop(name, None)
         env.update(view["env"])
 
@@ -574,7 +606,7 @@ def _viewing(child) -> bool:
 def _program(child):
     """The first program of a kept pane as it is now, or None: an ordinary pane, or one that is only opening."""
     view = getattr(child, "_kirx_kept", None)
-    if view is None:
+    if view is None or not _viewing(child):                                  # as in `of`: an ordinary shell took the pane over
         return None
     import kittymux_procs as P
     p = P.read(view["pid"])
@@ -734,8 +766,12 @@ def act(boss, action: dict) -> None:
         import kittymux_switches
         kittymux_switches.set_switch(kittymux_switches.state_dir(), "rex-persist", action["op"] == "kept-on")
         return
-    view = next((v for v in alone(theirs={action.get("block"): ("", "")}) if v["pid"] == action.get("pid") and v["start"] == action.get("start")), None)
-    if view is None:
+    same = lambda v: v["alive"] and (v["pid"], v["start"]) == (action.get("pid"), action.get("start"))          # noqa: E731
+    ident = str(action.get("block")).rsplit(":", 1)[-1]
+    view = read(os.path.join(folder(), ident)) if _ID.fullmatch(ident) and folder() else None
+    if view is None or not same(view):                                       # no file of it: only then a look at every process, on kitty's own time
+        view = next((v for v in alone(theirs={action.get("block"): ("", "")}) if same(v)), None)
+    if view is None or view["shown"]:
         return
     seen = now(view)
 

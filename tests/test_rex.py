@@ -22,6 +22,17 @@ SESSION = VIEW["session_id"]
 BLOCK = VIEW["windows"][0]["layers"][0]["blocks"][0]["block_id"]
 
 
+class Kept(unittest.TestCase):
+    def test_a_session_of_kept_tabs_is_forgotten_when_it_ends(self):
+        """Its id stayed in the list for as long as kitty ran."""
+        model, other = R.Model("local", kept="kirX"), SESSION[:-1] + ("0" if SESSION[-1] != "0" else "1")
+        say = lambda kind, **payload: model.event(json.dumps({"type": kind, "payload": payload}))       # noqa: E731
+        self.assertIsNone(say("session_created", session={"session_id": other, "label": "kirX"}))
+        self.assertEqual((model.is_kept(other, None), len(model.skip)), (True, 1))
+        self.assertIsNone(say("session_destroyed", session_id=other))
+        self.assertEqual((model.skip, model.labels), (set(), {}))
+
+
 class DiscoverTests(unittest.TestCase):
     def test_a_window_can_be_kept_apart_from_your_rex_sessions(self):
         with patch("kittymux_rex.shutil.which", return_value="/usr/bin/rex"):
