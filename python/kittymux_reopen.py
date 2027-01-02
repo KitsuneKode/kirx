@@ -3,20 +3,27 @@
 The layout comes from the autosave of the kitty that showed them last; each pane in it names its terminal, and the pane's program
 (`kirx rex keep --was`) shows that terminal if it still runs, and otherwise starts what the line says: a shell in the same folder, or the
 question whether to resume the agent's conversation. kitty opens the file as its own `startup_session`, so the tabs are there with
-the window. Nothing is opened twice: a terminal that a window shows is not in the file, and who starts kitty for something of their own
-(a command, a folder, a class, a session) gets that and no more."""
+the window.
+
+The saved file is only read, never trusted: each line is built again from the few words known here, so a file cannot make kitty run
+anything. Nothing is opened twice: one kitty claims what another one left before it reads it, and holds that for as long as it lives. Who
+starts kitty for something of their own (a command, a folder, a class, a session) gets that and no more."""
 from __future__ import annotations
 
+import fcntl
 import glob
 import json
 import os
 import re
 import shlex
+import shutil
+import sys
 import threading
 import time
+import types
 
 import kittymux_kept as K
-import kittymux_resume
+import kittymux_resume as resume
 
 NAME = ".kitty-session"              # kitty names a session after its file: this one has no name, so the tabs belong to none
 OWN = ("-d", "--directory", "--working-directory", "--session", "--hold", "--class", "--app-id", "--name", "--title", "-T", "--detach", "--version", "--help")
@@ -63,6 +70,7 @@ def tabs(text: str) -> list[list[str]]:
 
 
 _LINE = re.compile(rf"{K.WAS}=([0-9A-Za-z-]+):")
+_RT = sys.modules.setdefault("_kittymux_reopen_rt", types.SimpleNamespace(claims=[]))      # open files: the claims of this kitty
 
 
 def without(text: str, gone) -> str:
@@ -76,48 +84,105 @@ def without(text: str, gone) -> str:
     return "\n".join(out) + "\n"
 
 
-def inert(text: str) -> str:
-    """The layout without what would run again by itself. Nobody asked for that: a build or a `git push` that was going on must not start
-    once more because kitty did, nor `claude -p`. A shell opens in the same folder. An agent asks first (resume-prompt), and what still runs
-    in Rex is shown whatever its line says."""
+PLACE = {"new_tab", "new_os_window", "layout", "enabled_layouts", "set_layout_state", "focus", "focus_tab", "focus_os_window", "title", "cd",
+         "resize_window", "os_window_size", "os_window_position", "os_window_class", "os_window_name", "os_window_title", "os_window_state"}
+LOOK = re.compile(r"--(?:title|color|spacing)=.*|--type=overlay(?:-main)?|--var=(?!kittymux_)[^=]+=.*|--cwd=/.*", re.S)
+
+
+def inert(text: str, agents: dict | None = None, records: dict | None = None) -> str:
+    """The layout without anything that would run. Nobody asked for that: a build or a `git push` that was going on must not start once more
+    because kitty did, nor `claude -p`. Each line is put together from the words that only say where a pane is and how it looks. Its
+    program is a shell in the same folder, or the question whether to resume an agent that the journal knows; what still runs in Rex is
+    shown whatever its line says."""
     out = []
     for line in text.splitlines():
-        if line.startswith("#"):
-            continue
-        if line.startswith("launch"):
-            words = shlex.split(line)
-            for i, word in enumerate(words):
-                if word.startswith(kittymux_resume.UNSERIALIZE):
-                    note = json.loads(word.removeprefix(kittymux_resume.UNSERIALIZE))
-                    note.pop("cmd_at_shell_startup", None)
-                    words[i] = kittymux_resume.UNSERIALIZE + json.dumps(note)
-            start = kittymux_resume._command_start(words)
-            if "resume-prompt" not in words[start:start + 4]:
-                del words[start:]
-            line = shlex.join(words)
-        out.append(line)
+        word = line.split(" ", 1)[0]
+        if word == "launch":
+            try:
+                out.append(shlex.join(_launch(shlex.split(line), agents or {}, records or {})))
+            except ValueError:
+                out.append("launch")
+        elif word in PLACE or not line:
+            out.append(line)
     return "\n".join(out) + "\n"
 
 
+def _launch(words: list[str], agents: dict, records: dict) -> list[str]:
+    start = resume._command_start(words)
+    ask = question(words[start:], next((w[6:] for w in words[1:start] if w.startswith("--cwd=")), ""), agents, records)
+    new = ["launch"]
+    for word in words[1:start]:
+        name, _, value = word.removeprefix("--env=").partition("=")
+        if word.startswith(resume.UNSERIALIZE):                  # kitty's number of the pane, which the layout's state refers to
+            number = json.loads(word.removeprefix(resume.UNSERIALIZE)).get("id")
+            new += [resume.UNSERIALIZE + json.dumps({"id": number})] if type(number) is int else []
+        elif word.startswith("--env="):
+            new += [word] if name == K.WAS and K._WAS.fullmatch(value) or K.SAFE.fullmatch(name) else []
+        elif LOOK.fullmatch(word) or ask and word.startswith(("--var=kittymux_agent=", "--var=kittymux_resume=", "--var=kittymux_sid=")):
+            new.append(word)
+    return new + ask
+
+
+def question(command: list[str], cwd: str, agents: dict, records: dict) -> list[str]:
+    """`kirx resume-prompt` for a saved line that has it, or []. The file says which conversation; its commands come from our own journal."""
+    info = resume.parse_info(command[3]) if len(command) == 4 and command[1:3] == ["resume-prompt", "--info"] else None
+    if info is None:
+        return []
+    name, sid = info["agent"], info["sid"]
+    if info["mode"] == "exact":
+        known = records.get(f"{name}:{sid}") if sid else None
+    else:
+        here = [r for r in records.values() if r["agent"] == name and r.get("cwd") == cwd and not r.get("sid")]
+        known = max(here, key=lambda r: r.get("last", 0), default=None)
+    argv = (known or {}).get("argv")
+    hit = resume.agent_of(agents, argv) if isinstance(argv, list) else None
+    if hit is None or hit[0] != name:
+        return []
+    again = resume.resume_argv(agents[name], argv, sid or None, info["mode"], hit[1])
+    asked = again and resume.prompt_info(name, info["mode"], sid, argv, again)
+    return [K.CLI, "resume-prompt", "--info", asked] if asked and resume.parse_info(asked) else []
+
+
+def claim(what: str, env=None) -> bool:
+    """This kitty, and no other, opens what `what` left, for as long as it lives."""
+    where = os.path.join((os.environ if env is None else env)["XDG_RUNTIME_DIR"], "kirx", "claims")
+    os.makedirs(where, mode=0o700, exist_ok=True)
+    fd = os.open(os.path.join(where, what), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return False
+    _RT.claims.append(fd)
+    return True
+
+
 def session(sdir: str, env=None) -> str:
-    """The session to open now, or "": nothing was left."""
-    files = glob.glob(os.path.join(sdir, "sessions", "autosave-*.kitty-session"))
+    """The session to open now, or "": nothing was left, or another kitty opens it."""
+    saved = lambda pid: os.path.join(sdir, "sessions", f"autosave-{pid}.kitty-session")
     newest = lambda paths: max((p for p in paths if os.path.exists(p)), key=os.path.getmtime, default="")
+    gone = lambda pid: not os.path.exists(f"/proc/{pid}")
+    kitty_of = lambda path: os.path.basename(path).removeprefix("autosave-").split(".")[0]
+    agents = resume.load_agents(os.path.join(K.ROOT, "assets", "resume-agents.json"),
+                                os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kittymux", "resume.json"))
+    import kittymux_journal
+    records = kittymux_journal.load(sdir)
     if not os.path.isdir(K.folder(env)):                      # the first kitty since the computer or the login started
-        path = newest(files)
-        text = _read(path)
-        return inert(text) if f"{K.WAS}=" in text else ""
-    left = [v for v in K.views(env) if not v["shown"] and v["server"] == K.server(env) and not os.path.exists(f"/proc/{v['kitty']}")]
-    if not left:
+        if not claim("start", env):
+            return ""
+        text = _read(newest([p for p in glob.glob(saved("*")) if gone(kitty_of(p))]))
+        return inert(text, agents, records) if f"{K.WAS}=" in text else ""
+    left = lambda: [v for v in K.views(env) if not v["shown"] and v["server"] == K.server(env) and v["kitty"] and gone(v["kitty"])]
+    ours = {pid for pid in {v["kitty"] for v in left()} if claim(str(pid), env)}
+    here = {v["id"]: v for v in left() if v["kitty"] in ours}
+    if not here:
         return ""
-    here = {v["id"] for v in left}
-    saved = {os.path.join(sdir, "sessions", f"autosave-{v['kitty']}.kitty-session") for v in left}
-    text = _read(newest(saved))
+    text = _read(newest([saved(v["kitty"]) for v in here.values()]))
     text = without(text, lambda block: block and block not in here) if text else ""
-    for v in left:
+    for v in here.values():
         if v["id"] not in text and v["alive"]:                # opened after the last save
-            text += "new_tab\nlaunch " + shlex.join(["--cwd=" + K.cwd(v), f"--env={K.WAS}={K.was(v)}", *K.agent(v)]) + "\n"
-    return inert(text) if "launch" in text else ""
+            text += "new_tab\nlaunch " + shlex.join(["--cwd=" + K.cwd(v), f"--env={K.WAS}={K.was(v)}"]) + "\n"
+    return inert(text, agents, records) if "launch" in text else ""
 
 
 def _read(path: str) -> str:
@@ -144,7 +209,10 @@ def conf(sdir: str, env=None) -> str:
     text = session(sdir, env)
     if not text:
         return ""
-    path = os.path.join(env["XDG_RUNTIME_DIR"], "kirx", NAME)
+    for old in glob.glob(os.path.join(env["XDG_RUNTIME_DIR"], "kirx", "open-*")):
+        if not os.path.exists("/proc/" + old.rsplit("-", 1)[1]):
+            shutil.rmtree(old, ignore_errors=True)
+    path = os.path.join(env["XDG_RUNTIME_DIR"], "kirx", f"open-{os.getpid()}", NAME)
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as f:
         f.write(text)

@@ -28,7 +28,7 @@ import kittymux_rex as R
 import kittymux_theme as T
 import kittymux_ui as U
 
-GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Ports", "Left running", "Floating", "Sessions", "Reopen", "New agent", "Actions")
+GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Keep tabs running when kitty closes?", "Ports", "Left running", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New agent...` is the first Action
 
@@ -567,6 +567,8 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         return None
     op = obj.get("op")
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
+    if in_kitty and op in ("kept-idle", "kept-on", "kept-off"):
+        return {"op": op}
     if in_kitty and op == "kept-end":
         pid, start = obj.get("pid"), obj.get("start")
         return {"op": op, "pid": pid, "start": start} if type(pid) is int and type(start) is int and pid > 1 else None

@@ -877,6 +877,9 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
                          bias: int = 50, agent: str = "", restoring: bool = False) -> int | None:
     """Launch one kitty tab/split/float attached to a Rex terminal block with Rex metadata user_vars."""
     cmd, kept = ["launch"], kittymux_kept.of_block(block_id)
+    if kept is not None and kept["shown"]:
+        print("kirx rex: that terminal is open in another window already", file=sys.stderr)
+        return None
     if restoring:
         cmd.append("--keep-focus")
     if agent:
@@ -890,7 +893,7 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
         if anchor_kitty_id is not None:
             cmd += ["--match", f"window_id:{anchor_kitty_id}", "--next-to", f"id:{anchor_kitty_id}"]
     if kept is not None:                          # one of ours comes back as the ordinary pane it was
-        cmd += [f"--env={kittymux_kept.WAS}={kittymux_kept.was(kept)}", f"--cwd={kittymux_kept.cwd(kept)}"]
+        cmd += [f"--env={kittymux_kept.SHOW}={kittymux_kept.was(kept)}", f"--cwd={kittymux_kept.cwd(kept)}"]
     else:
         cmd += [f"--title={pane_title}", "--var", f"{VAR_SESSION}={session_id}", "--var", f"{VAR_WINDOW}={window_id}",
                 "--var", f"{VAR_BLOCK}={block_id}", "--var", f"{VAR_SERVER}={server}",
@@ -906,11 +909,13 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
 
 def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *, agent: str = "",
                             state_dir: str | None = None, restoring: bool = False) -> dict:
-    """Materialize a Rex session's full window/split layout inside kitty (idempotent for already-attached blocks)."""
+    """Materialize a Rex session's full window/split layout inside kitty (idempotent for already-attached blocks). A kept pane that any
+    window shows stays there: one terminal is never on the screen twice."""
     ls_data = _kitty_ls(sock)
     existing = _local_kitty_rex_map(ls_data, server, view.get("session_id"))
     plan = plan_workspace(view, existing)
     block_to_kitty = dict(existing)
+    elsewhere = {"block:" + b for b in kittymux_kept.shown()} - set(existing)
     opened: list[int] = []
     reused: list[int] = []
     failed: list[str] = []
@@ -920,6 +925,8 @@ def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *
         tab_first_kitty: int | None = None
         win_focus_kitty: int | None = None
         for pane in wp.panes:
+            if pane.block_id in elsewhere:
+                continue
             if pane.reuse_kitty_id is not None:
                 kid = pane.reuse_kitty_id
                 reused.append(kid)

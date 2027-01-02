@@ -205,7 +205,7 @@ def read_palette() -> tuple:
         away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time(), data)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         away = None  # a broken inbox must not hide the palette
-    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data) + kittymux_left.items(_STATE_DIR), rows, away)
+    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data) + kittymux_left.items(_STATE_DIR) + kittymux_left.offer(_STATE_DIR), rows, away)
 
 
 def read_activity() -> tuple:

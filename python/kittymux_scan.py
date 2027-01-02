@@ -922,7 +922,6 @@ def scan_all(timer_id=None) -> None:
         if age_due:
             vars(_RT)["age_refresh"] = now
             _prune_mutes(live, muted=muted)
-            sys.modules["kittymux_kept"].tend(now)
         _maybe_autosave(now, live)
         _journal_tick(boss, live, time.time())
         for table in (_RT.notified, vars(_RT).get("alerted", {})):
@@ -1072,6 +1071,7 @@ def _quit_capture(boss, window, data) -> None:
         opts = default_save_as_session_opts()
         opts.use_foreground_process = True
         opts.match = ""
+        opts.base_dir = os.path.join(state_dir(), "sessions")      # one of ours: no variables of a pane in it (kittymux_kept)
         captured_ns = time.time_ns()
         chunks, size = [], 0
         for line in boss.serialize_state_as_session(ser_opts=opts):

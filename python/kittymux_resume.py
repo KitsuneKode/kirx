@@ -70,7 +70,7 @@ def resume_argv(d: dict, argv: list[str], session_id: str | None, mode: str, idx
     if not argv or mode not in ("exact", "latest"):
         return None
     template = d.get(mode)
-    if not template:
+    if not template or not set(d.get("once", ())).isdisjoint(argv[idx + 1:]):      # `claude -p`: one answer, not a conversation to go back to
         return None
     if mode == "exact":
         if not session_id or not _SAFE_ID.match(session_id):

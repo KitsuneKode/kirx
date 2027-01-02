@@ -97,19 +97,36 @@ def items(sdir: str) -> list:
     return out
 
 
+def offer(sdir: str) -> list:
+    """kirX asks once whether tabs go on when kitty closes: while Rex is there to keep them, and nobody has said yes or no."""
+    import kittymux_kept as K
+    import kittymux_palette as palette
+    import kittymux_switches
+    if not kittymux_switches.unanswered("rex-persist", sdir) or K.lacking():
+        return []
+    group = "Keep tabs running when kitty closes?"
+    return [dict(palette._item(group, title, detail, action={"op": op}), words="rex persist keep") for title, detail, op in (
+        ("Keep running", "from the next tab on", "kept-on"), ("Not now", "Settings has it too", "kept-off"))]
+
+
 def kept_items() -> list:
-    """What runs in Rex without a window: Enter opens it where it was, Delete ends it."""
+    """What runs in Rex without a window: Enter opens it where it was, Delete ends it. Old shells at their prompt come first, and all of
+    them can go at once; nothing is ended by itself."""
     import kittymux_ask
     import kittymux_kept as K
     import kittymux_palette as palette
-    out = []
-    for v in sorted(K.alone(), key=K.idle):
+    from kittymux_activity import _age
+    now, out = time.time(), []
+    rows = sorted(((not K.idle(v), v["since"], v) for v in K.alone()), key=lambda r: r[:2])
+    for busy, since, v in rows:
         place = K.cwd(v)
-        it = palette._item("Kept running", kittymux_ask.program(K.command(v)), "at its prompt" if K.idle(v) else "running",
+        it = palette._item("Kept running", kittymux_ask.program(K.command(v)), "running" if busy else f"at its prompt, {_age(max(0, now - since))}",
                            right=palette.middle(os.path.basename(place.rstrip("/")) or "/", 18),
                            action={"op": "rex-block", "session_id": v["session"], "window_id": "", "block_id": v["block"]})
         it.update(words=f"{place} rex kept shell agent", help=palette.middle(place, 40), stop={"op": "kept-end", "pid": v["pid"], "start": v["start"]})
         out.append(it)
+    if n := sum(not busy for busy, _since, _v in rows):
+        out.insert(0, palette._item("Kept running", "End all idle", f"{n} shell{'s' if n != 1 else ''} at the prompt", action={"op": "kept-idle"}))
     return out
 
 

@@ -1,6 +1,7 @@
 {
-  "_about": "How to reopen each agent's conversation. exact/latest are argument lists appended to the flags the agent was started with ({id} = the session id); strip* are flags removed first so the new one is not doubled. `form: subcommand` means `<agent> [flags] resume <id>`. `probe` is what `kittymux sessions check` looks for in the installed CLI's own --help before it enables the agent here. verified:true = checked against that CLI's --help on the author's machine; verified:false = from public documentation, only enabled where the probe passes. Add or override agents in ~/.config/kittymux/resume.json (same shape). latest_scope: whether the agent's own help says its 'continue the latest session' is limited to the current directory (directory) or does not say (unstated: then it is only used when it is the single window of that agent).",
+  "_about": "How to reopen each agent's conversation. exact/latest are argument lists appended to the flags the agent was started with ({id} = the session id); strip* are flags removed first so the new one is not doubled; once: with one of these flags it gives one answer and ends, so there is nothing to reopen. `form: subcommand` means `<agent> [flags] resume <id>`. `probe` is what `kittymux sessions check` looks for in the installed CLI's own --help before it enables the agent here. verified:true = checked against that CLI's --help on the author's machine; verified:false = from public documentation, only enabled where the probe passes. Add or override agents in ~/.config/kittymux/resume.json (same shape). latest_scope: whether the agent's own help says its 'continue the latest session' is limited to the current directory (directory) or does not say (unstated: then it is only used when it is the single window of that agent).",
   "claude": {
+    "once": ["-p", "--print"],
     "verified": true,
     "locator": "claude-registry",
     "exact": [
@@ -63,6 +64,7 @@
     "latest_scope": "directory"
   },
   "devin": {
+    "once": ["-p", "--print"],
     "verified": true,
     "helpers": [
       "acp",
@@ -175,6 +177,7 @@
     "dir_latest": "opencode-list"
   },
   "cursor-agent": {
+    "once": ["-p", "--print", "--single"],
     "verified": true,
     "names": [
       "cursor"
@@ -212,6 +215,7 @@
     "dir_latest": "cursor-chats"
   },
   "gemini": {
+    "once": ["-p", "--prompt"],
     "verified": false,
     "helpers": [
       "mcp"
@@ -234,6 +238,7 @@
     "latest_scope": "unstated"
   },
   "amp": {
+    "once": ["-x", "--execute"],
     "verified": false,
     "form": "subcommand",
     "helpers": [
@@ -257,6 +262,7 @@
     "latest_scope": "unstated"
   },
   "grok": {
+    "once": ["-p", "--print", "--single"],
     "verified": true,
     "helpers": [
       "agent",
@@ -314,6 +320,7 @@
     }
   },
   "agy": {
+    "once": ["-p", "--print"],
     "verified": true,
     "names": [
       "antigravity"

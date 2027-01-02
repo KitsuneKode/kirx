@@ -687,6 +687,11 @@ class Attachment:
         try:
             if self.target is None:
                 sid, bid = resolve_block(self.control, query)
+                import kittymux_kept
+                try:
+                    self.claim = kittymux_kept.hold(bid)
+                except OSError:
+                    raise ProtocolError("This terminal is open in another window already.") from None
                 self.target = {"session_id": sid, "block_id": bid}
             else:
                 self.control.call("session.attach", {"session_id": self.target["session_id"]})

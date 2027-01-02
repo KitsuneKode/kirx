@@ -16,20 +16,22 @@ import re
 import struct
 import sys
 import time
-import types
 
 WAS = "KIRX_KEPT_WAS"                # in a saved layout: the terminal this pane showed, as <block>:<pid>:<start>
 SESSION = "kirX"                     # the Rex session they are in
 TICKS = os.sysconf("SC_CLK_TCK")
 NO = "no"                            # in its place: this one pane stays an ordinary one
+SHOW = "KIRX_KEPT_SHOW"              # the same for one that somebody picked from a list: it is shown even while the setting is off
 VAR = "kittymux_kept"                # the same, as a variable of the pane
 LINUX = sys.platform.startswith("linux") and os.path.exists("/proc/self/stat")
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 CLIENT = os.path.join(ROOT, "native", "target", "release", "kirx-rex-attach")
 PACE = (2.0, 10.0)                   # the layout is saved this long after a change, this far apart: the next kitty opens it by itself
-ALONE_S = 3 * 86400                  # an idle shell nobody has looked at for this long is ended
-TEND_S = 3600
+USAGE = b"[--was BLOCK:PID:START] [--only]"                  # in the client's help: an older one cannot do all of this
+SAFE = re.compile(r"LANG|LANGUAGE|LC_[A-Z]+|TZ|EDITOR|VISUAL|NO_COLOR|FORCE_COLOR|CLICOLOR|COLORTERM|CLAUDE_CONFIG_DIR|CODEX_HOME")
+# the only variables of a pane that a saved layout may hold: anything else may be a secret
 CLI = os.path.join(ROOT, "bin", "kittymux")
+QUIET_S = 10                         # the kernel writes down the use of a terminal to 8 seconds
 _ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 _WAS = re.compile(r"([0-9A-Za-z-]{1,64}):(\d{1,10}):(\d{1,20})")
 
@@ -58,8 +60,10 @@ def lacking(env=None) -> str:
     srv = server(env)
     if not LINUX:
         return "only on Linux"
-    if env.get("KIRX_REX_ATTACH") == "python" or not os.access(CLIENT, os.X_OK):
-        return "kirX's native client is not built"
+    if env.get("KIRX_REX_ATTACH") == "python":
+        return "KIRX_REX_ATTACH asks for the other client"
+    if why := client():
+        return why
     if not env.get("XDG_RUNTIME_DIR"):
         return "no private runtime folder"
     if srv.partition("://")[0] not in (srv, "unix"):
@@ -73,6 +77,22 @@ def lacking(env=None) -> str:
     except OSError:
         return "no Rex server runs here"
     return _unwell(srv, env)
+
+
+def client() -> str:
+    """What is wrong with the native client, or "". It is built apart from these files, so it may be an older one."""
+    global _CLIENT
+    try:
+        st = os.stat(CLIENT)
+        if _CLIENT[0] != (st.st_mtime_ns, st.st_size):
+            with open(CLIENT, "rb") as f:
+                _CLIENT = (st.st_mtime_ns, st.st_size), USAGE in f.read(1 << 25) and os.access(CLIENT, os.X_OK)
+        return "" if _CLIENT[1] else "kirX's native client is older than kirX"
+    except OSError:
+        return "kirX's native client is not built"
+
+
+_CLIENT: tuple = (None, False)
 
 
 def _unwell(srv: str, env) -> str:
@@ -106,19 +126,27 @@ def folder(env=None) -> str:
 
 
 def read(path: str) -> dict | None:
-    """One view file, or None when it is not one of ours. `shown`: a viewer has it open. `alive`: its program runs."""
+    """One view file, or None when it is not one of ours. `shown`: a viewer has it open. `alive`: its program runs. `prompt`: the last thing
+    the viewer saw was a shell's prompt."""
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as f:
+            return _parse(f, path)
+    except OSError:
+        return None
+
+
+def _parse(f, path: str) -> dict | None:
     import fcntl
     import kittymux_procs as P
     try:
-        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as f:
-            if os.fstat(f.fileno()).st_uid != os.getuid():
-                return None
-            lock = fcntl.fcntl(f, fcntl.F_GETLK, struct.pack("hhqqi4x", fcntl.F_RDLCK, 0, 0, 0, 0))
-            rows = dict(line.split("=", 1) for line in f.read(8192).splitlines() if "=" in line)
-            since = os.fstat(f.fileno()).st_mtime
+        if os.fstat(f.fileno()).st_uid != os.getuid():
+            return None
+        lock = fcntl.fcntl(f, fcntl.F_GETLK, struct.pack("hhqqi4x", fcntl.F_RDLCK, 0, 0, 0, 0))
+        rows = dict(line.split("=", 1) for line in f.read(8192).splitlines() if "=" in line)
         out = {"id": os.path.basename(path), "pid": int(rows["PID"]), "start": int(rows["START"]), "viewer": int(rows["VIEWER"]),
                "block": rows["BLOCK"], "session": rows["SESSION"], "server": rows["SERVER"], "kitty": int(rows.get("KITTY_PID") or 0),
-               "env": {k: v for k, v in rows.items() if k.startswith("KITTY_")}, "since": since, "shown": struct.unpack("hhqqi4x", lock)[0] != fcntl.F_UNLCK}
+               "env": {k: v for k, v in rows.items() if k.startswith("KITTY_")}, "since": os.fstat(f.fileno()).st_mtime,
+               "prompt": rows.get("PROMPT") == "1", "shown": struct.unpack("hhqqi4x", lock)[0] != fcntl.F_UNLCK}
     except (OSError, ValueError, KeyError):
         return None
     out["alive"] = P.alive(out["pid"], out["start"])
@@ -136,7 +164,36 @@ def views(env=None) -> list[dict]:
 
 def alone(env=None) -> list[dict]:
     """What runs without a window."""
-    return [v for v in views(env) if v["alive"] and not v["shown"]]
+    known = views(env)
+    return [v for v in known if v["alive"] and not v["shown"]] + _strays(env, {v["id"] for v in known})
+
+
+def _strays(env, known: set) -> list[dict]:
+    """What we started and have no file of, because it was lost: a program knows by its environment that it is one of ours."""
+    import kittymux_procs as P
+    out, rex, here = [], {}, ((os.environ if env is None else env).get("XDG_RUNTIME_DIR") or "").encode()
+    if not here:
+        return out
+    for pid in (int(n) for n in os.listdir("/proc") if n.isdigit()):
+        try:
+            if os.stat(f"/proc/{pid}").st_uid != os.getuid():
+                continue
+            p = P.read(pid)
+            if p is None or not rex.setdefault(p.ppid, (q := P.read(p.ppid)) is not None and q.name.startswith("rex")):
+                continue
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                own = dict(v.split(b"=", 1) for v in f.read().split(b"\0") if v.startswith((b"KIRX_KEPT=", b"REX_BLOCK=", b"XDG_RUNTIME_DIR=")))
+            if own.get(b"XDG_RUNTIME_DIR") != here:          # a server of somebody else's test
+                continue
+            session, block = own[b"KIRX_KEPT"].decode(), own[b"REX_BLOCK"].decode()
+            born = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME) + p.start / TICKS
+        except (OSError, KeyError, ValueError):
+            continue
+        ident = block.rsplit(":", 1)[-1]
+        if _ID.fullmatch(ident) and ident not in known:
+            out.append({"id": ident, "pid": pid, "start": p.start, "viewer": 0, "block": block, "session": session, "server": server(env), "kitty": 0,
+                        "env": {}, "since": born, "prompt": False, "shown": False, "alive": True})
+    return out
 
 
 def was(view: dict) -> str:
@@ -149,10 +206,28 @@ def shown(env=None) -> set:
 
 
 def of_block(block: str, env=None) -> dict | None:
-    """The view of a Rex block when it is one of these and no window shows it."""
+    """The view of a Rex block when it is one of these and its program runs. Whoever wants to open it looks at `shown` first."""
     ident = str(block).rsplit(":", 1)[-1]
-    view = read(os.path.join(folder(env), ident)) if _ID.fullmatch(ident) and folder(env) else None
-    return view if view and view["alive"] and not view["shown"] else None
+    if not _ID.fullmatch(ident) or not folder(env):
+        return None
+    view = read(os.path.join(folder(env), ident)) or next((v for v in _strays(env, set()) if v["id"] == ident), None)
+    return view if view and view["alive"] else None
+
+
+def hold(block: str, env=None):
+    """Show this block in the caller, which keeps what this returns. None: it is not a kept one. OSError: a window shows it already."""
+    import fcntl
+    ident = str(block).rsplit(":", 1)[-1]
+    path = os.path.join(folder(env), ident)
+    if not _ID.fullmatch(ident) or not folder(env) or not os.path.isfile(path):
+        return None
+    f = open(os.open(path, os.O_RDWR | os.O_NOFOLLOW), "r+", encoding="utf-8")
+    try:
+        fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        raise
+    return f
 
 
 def refresh(env) -> None:
@@ -194,93 +269,54 @@ def agent(view: dict) -> list[str]:
 
 
 def idle(view: dict) -> bool:
-    """A shell at its prompt with nothing behind it: no child at all, so no job, no agent, nothing stopped."""
+    """A shell that waits at its prompt, by every sign there is: it told the viewer so, it sleeps in the foreground without a child, it edits
+    the line itself (for a `read` the terminal does), and nothing was typed or printed since. One sign missing, and it is not idle: then a
+    person decides."""
+    import termios
     import kittymux_procs as P
     p, run = P.read(view["pid"]), P.command(view["pid"])
-    return (p is not None and p.start == view["start"] and p.state == "S" and p.fg == p.pgrp and bool(run)
-            and os.path.basename(run[0]).lstrip("-") in P.SHELLS and not P.children(p.pid))
+    if not (view["prompt"] and p is not None and p.start == view["start"] and p.state == "S" and p.fg == p.pgrp and run
+            and os.path.basename(run[0]).lstrip("-") in P.SHELLS and not P.children(p.pid)):
+        return False
+    try:
+        fd = os.open(f"/proc/{p.pid}/fd/0", os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            used = os.fstat(fd)
+            return not termios.tcgetattr(fd)[3] & termios.ICANON and max(used.st_atime, used.st_mtime) < view["since"] + QUIET_S
+        finally:
+            os.close(fd)
+    except (OSError, termios.error):
+        return False
 
 
-def finish(view: dict) -> bool:
-    """End one for good, with what it started, as closing its pane would (kittymux_ending). True when it is gone."""
+def finish(view: dict, only_idle: bool = False) -> bool:
+    """End one for good, with what it started, as closing its pane would (kittymux_ending). True when it is gone. Nothing is ended that a
+    window shows: no viewer can open it while this has its file. `only_idle`: and only if it is still idle, looked at once more."""
+    import fcntl
     import kittymux_ending
     import kittymux_procs as P
-    snap = P.snapshot(view["pid"], 0)
-    hang_up(view)
-    if snap is not None and snap["start"] == view["start"]:
-        kittymux_ending.end([snap], time.monotonic())
-    return not P.alive(view["pid"], view["start"])
-
-
-def leftovers(env=None) -> list[tuple]:
-    """(session, block, view) for each shell Rex put in place of a kept terminal when it started again: it begins with the server, holds
-    nothing, nobody typed in it, and no pane has it. Rex does that for every terminal it had, and nobody would ever see them."""
-    import kittymux_procs as P
-    import kittymux_rexattach as RA
-    out, ctrl, now = [], RA.RexControl(RA.Endpoint.parse(server(env))), time.time()
+    path = os.path.join(folder(), view["id"])
     try:
-        ours = {v["id"] for v in views(env) if v["alive"] or v["shown"]}
-        for s in ctrl.call("session.list", {}).get("sessions") or []:
-            if s.get("label") != SESSION:
-                continue
-            ctrl.call("session.attach", {"session_id": s["session_id"]})
-            for b in ctrl.call("session.list_blocks", {"session_id": s["session_id"]}).get("blocks") or []:
-                target = {"session_id": s["session_id"], "block_id": b["block_id"]}
-                if b.get("creator_name") != RA.TERMINAL_CREATOR or b["block_id"].rsplit(":", 1)[-1] in ours:
-                    continue
-                pid = (ctrl.call(f"{RA.TERMINAL_CREATOR}.process", {**target, "args": {}}).get("child") or {}).get("pid")
-                p = P.read(pid) if type(pid) is int else None
-                parent = P.read(p.ppid) if p is not None else None
-                if parent is None or not idle({"pid": p.pid, "start": p.start}) or p.start - parent.start > 60 * TICKS:
-                    continue
-                read_last = os.stat(f"/proc/{p.pid}/fd/0").st_atime
-                if read_last - (now - time.clock_gettime(time.CLOCK_BOOTTIME) + p.start / TICKS) < 15:
-                    ctrl.call("block.close", target)
-                    out.append(target)
-    finally:
-        ctrl.ws.close(graceful=True)
-    return out
-
-
-def tidy(now: float, env=None, limit: float = ALONE_S) -> list[dict]:
-    """End the idle shells that had no window for `limit` seconds of a running computer, and drop the files of what is over.
-    `now` is the monotonic clock, which neither a sleep nor a wrong date moves. Returns what was ended."""
-    import fcntl
-    import json
-    path = os.path.join(os.path.dirname(folder(env)), "alone.json")
-    try:
-        ledger = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "r+", encoding="utf-8")
+        held = open(os.open(path, os.O_RDWR | os.O_NOFOLLOW), "r+", encoding="utf-8")
     except OSError:
-        return []
-    with ledger:
-        fcntl.flock(ledger, fcntl.LOCK_EX)
-        try:
-            since = {str(k): float(v) for k, v in json.load(ledger).items()}
-        except (ValueError, TypeError, AttributeError):
-            since = {}
-        keep, ended = {}, []
-        for v in views(env):
-            if v["shown"]:
-                continue
-            if not v["alive"]:
-                if os.path.exists(f"/proc/{v['kitty']}"):        # else the next kitty says what became of it
-                    forget(v, env)
-                continue
-            if not idle(v):
-                continue
-            first = since.get(was(v), now)
-            if now - first >= limit and finish(v):
-                ended.append(v)
-            else:
-                keep[was(v)] = first
-        ledger.seek(0)
-        ledger.truncate()
-        json.dump(keep, ledger)
+        held = None                                                          # one without a file
     try:
-        ended += leftovers(env) if not lacking(env) else []
-    except Exception:                                            # Rex said no, or went away: the next hour will do
-        pass
-    return ended
+        if held is not None:
+            try:
+                fcntl.lockf(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return False
+            view = _parse(held, path) or view
+        if only_idle and not idle(view):
+            return False
+        snap = P.snapshot(view["pid"], 0)
+        hang_up(view)
+        if snap is not None and snap["start"] == view["start"]:
+            kittymux_ending.end([snap], time.monotonic())
+        return not P.alive(view["pid"], view["start"])
+    finally:
+        if held is not None:
+            held.close()
 
 
 def forget(view: dict, env=None) -> None:
@@ -307,27 +343,35 @@ def enabled() -> bool:
     return os.environ.get("KITTYMUX_PANEL") != "1" and kittymux_switches.enabled("rex-persist")
 
 
-def _plan(args: dict, default: list[str]) -> tuple[list[str] | None, str] | None:
-    """(the agent's command, or None for the shell; the terminal it was before) for a `Tab.new_window` call that Rex can keep, else None."""
+def asks(cmd) -> bool:
+    """Is this our question whether to resume an agent, exactly as we write it?"""
+    import kittymux_resume
+    return len(cmd) == 4 and list(cmd[:3]) == [CLI, "resume-prompt", "--info"] and kittymux_resume.parse_info(cmd[3]) is not None
+
+
+def _plan(args: dict, default: list[str]) -> tuple[list[str] | None, str, bool] | None:
+    """(the agent's command, or None for the shell; the terminal it was before; whether to open only that) for a `Tab.new_window` call that
+    Rex can keep, else None."""
     if (args.get("overlay_for") is not None or args.get("overlay_behind") or args.get("stdin") or args.get("dock") or args.get("hold")
             or args.get("hold_after_ssh") or args.get("pass_fds") or args.get("remote_control_fd", -1) != -1 or args.get("is_clone_launch")
             or args.get("remote_control_passwords")):
         return None                                  # a card, a pager, a pipe, a pane that answers for itself
-    cmd = args.get("cmd")
+    env, cmd = args.get("env") or {}, args.get("cmd")
+    picked, old = str(env.get(SHOW) or ""), str(env.get(WAS) or "")
+    only = bool(_WAS.fullmatch(picked))
+    if old == NO or not (only or enabled()):         # off is off, whatever a saved layout says
+        return None
+    old = picked if only else old if _WAS.fullmatch(old) else ""
     if cmd is not None and list(cmd) == default:
         cmd = None
     if cmd is not None:
         import kittymux_agents
-        if "resume-prompt" not in cmd[:4] and not kittymux_agents.agent_in(cmd):
+        if not asks(cmd) and not kittymux_agents.agent_in(cmd):
             return None
         cmd = list(cmd)
-    old = (args.get("env") or {}).get(WAS, "")
-    old = old if old == NO or _WAS.fullmatch(old) else ""
-    if old == NO or not (old or enabled()):
+    if lacking() and not (old and server() and not client()):      # with one, the client opens an ordinary pane and says what ended
         return None
-    if lacking() and not (old and server() and os.access(CLIENT, os.X_OK)):      # with one, the client opens an ordinary pane and says what ended
-        return None
-    return cmd, old
+    return cmd, old, only
 
 
 def _shell(default: list[str], env: dict) -> tuple[list[str], dict]:
@@ -358,11 +402,11 @@ def _new_window(original):
                 call["cmd"] = list(tab.args.args)
             default = list(resolved_shell(get_options()))
             plan = _plan(call, default)
-            if (call.get("env") or {}).get(WAS) is not None:
-                call["env"] = {k: v for k, v in call["env"].items() if k != WAS}
+            if not {WAS, SHOW}.isdisjoint(call.get("env") or {}):
+                call["env"] = {k: v for k, v in call["env"].items() if k not in (WAS, SHOW)}
                 args, kwargs = (), call
             if plan:
-                command, old = plan
+                command, old, only = plan
                 env, run = dict(call.get("env") or {}), command
                 startup = call.get("startup_command_via_shell_integration")
                 if startup:
@@ -371,7 +415,7 @@ def _new_window(original):
                 if command is None:
                     run, more = _shell(default, env)
                     env.update(more)
-                run = [CLIENT, CLI, "rex", "keep", "-S", server(), *(["--was", old] if old else []), *(["--shell"] if command is None else []), "--", *run]
+                run = [CLIENT, CLI, "rex", "keep", "-S", server(), *(["--was", old] if old else []), *(["--only"] if only else []), *(["--shell"] if command is None else []), "--", *run]
                 args, kwargs = (), {**call, "use_shell": False, "cmd": run, "env": env, "startup_command_via_shell_integration": ()}
         except Exception:
             _log()
@@ -537,23 +581,64 @@ def Kept():
     return KeptChild
 
 
+def saving(path: str) -> bool:
+    """Is this kirX's own folder of saved layouts?"""
+    import kittymux_switches
+    return bool(path) and (os.path.abspath(path) + "/").startswith(os.path.join(os.path.abspath(kittymux_switches.state_dir()), "sessions") + "/")
+
+
 def _as_launch_command(original):
-    def as_launch_command(window, *args, **kwargs):
-        line = original(window, *args, **kwargs)
-        view = of(window)
-        if line and view is not None:
-            line = [t for t in line if not t.startswith((f"--var={VAR}=", f"--env={WAS}="))]
+    """What a saved layout says about a pane. kitty writes the variables it was started with into it, and the last command line: neither
+    belongs in a file of ours. And a kept pane says which terminal it shows, and what runs there now."""
+    def as_launch_command(window, ser_opts, *args, **kwargs):
+        line = original(window, ser_opts, *args, **kwargs)
+        view, ours = of(window), saving(getattr(ser_opts, "base_dir", "") or "")
+        if not line or not (ours or view is not None):
+            return line
+        line = [t for t in line if not t.startswith(f"--var={VAR}=") and (not t.startswith("--env=") or SAFE.fullmatch(t[6:].split("=", 1)[0]))]
+        _startup(line, window, view)
+        if view is not None and ours:
+            spec = window.creation_spec
+            cmd, now = list(spec.cmd or ()) if spec else [], agent(view)
+            if cmd and line[-len(cmd):] == cmd and not (asks(cmd) and "resume-prompt" in now):
+                del line[-len(cmd):]
+            if "resume-prompt" not in now:
+                line += now
             # kitty reads its own note about the pane only as the first word
             line.insert(1 + (len(line) > 1 and not line[1].startswith("-")), f"--env={WAS}={was(view)}")
-            spec = window.creation_spec
-            if not (spec and spec.cmd):                          # opened again as it was: the line must say what it is
-                line += agent(view)
         return line
     return as_launch_command
 
 
+def _startup(line: list[str], window, view: dict | None) -> None:
+    """kitty's note of what ran in the shell, which may begin with `TOKEN=… `: an agent by its process, and that line only without one."""
+    import json
+    import kittymux_agents
+    import kittymux_procs as P
+    from kittymux_resume import UNSERIALIZE
+    at = next((i for i, t in enumerate(line) if t.startswith(UNSERIALIZE)), None)
+    note = json.loads(line[at].removeprefix(UNSERIALIZE)) if at is not None else {}
+    said = note.get("cmd_at_shell_startup")
+    if not said:
+        return
+    now = P.command(front(window.child))
+    said = said if isinstance(said, list) else [str(said)]
+    if now and kittymux_agents.agent_in(now):
+        note["cmd_at_shell_startup"] = now
+    elif view is not None or any("=" in t for t in said[:1]) or os.path.basename(said[0]) in ("env", "export"):
+        del note["cmd_at_shell_startup"]
+    line[at] = UNSERIALIZE + json.dumps(note)
+
+
 def act(boss, action: dict) -> None:
-    """The card's "kept-end": end what runs without a window. Anything but an idle shell is asked about first."""
+    """The card's "kept-": end what runs without a window. Anything but an idle shell is asked about first. And its question, answered."""
+    if action.get("op") in ("kept-on", "kept-off"):
+        import kittymux_switches
+        kittymux_switches.set_switch(kittymux_switches.state_dir(), "rex-persist", action["op"] == "kept-on")
+        return
+    if action.get("op") == "kept-idle":
+        boss.run_background_process([CLI, "left", "end", "idle"])
+        return
     view = next((v for v in alone() if v["pid"] == action.get("pid") and v["start"] == action.get("start")), None)
     if view is None:
         return
@@ -567,24 +652,6 @@ def act(boss, action: dict) -> None:
     from kittymux_ask import Ask, program
     title, line = f"End {program(command(view))}?", "It is still running.\nIt will be lost."
     boss.confirm(Ask(f"{title} {line}", title, line, "End"), end, window=boss.active_window, title=title, confirm_on_accept=False)
-
-
-_RT = sys.modules.setdefault("_kittymux_kept_rt", types.SimpleNamespace(due=0.0))
-
-
-def tend(now: float) -> None:
-    """A minute after the start and then once an hour: a helper ends what nobody came back to."""
-    try:
-        _RT.due = _RT.due or now + 60
-        if now >= _RT.due:
-            _RT.due = now + TEND_S
-            if os.path.isdir(folder()) and server():
-                import subprocess
-                import kittymux_scan
-                kittymux_scan.track_child(subprocess.Popen([CLI, "left", "tidy"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                                           stderr=subprocess.DEVNULL, start_new_session=True))
-    except Exception:
-        _log()
 
 
 def install() -> None:
