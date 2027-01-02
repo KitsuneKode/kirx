@@ -133,6 +133,21 @@ class Painting(unittest.TestCase):
                     self.assertGreaterEqual(pt.text(2, 15, text.encode(errors="replace").decode() if dp.PAINTER == "cairo" else text, 12, 0xFFFFFF, width=room), 0)
 
 
+    def test_a_fade_moves_with_its_text(self):
+        """Find draws its results on a canvas that is moved by the card's shadow."""
+        def drawn(moved):
+            surf = dp.Surface(140, 30)
+            cr = dp.Canvas(surf)
+            cr.translate(moved, 0)
+            pt = dp.Painter(cr, 1, self.pal, dp.Resources())
+            x = 40 - moved
+            pt.show(pt.layout("a long name that runs out", 12), x, 5, 0xFFFFFF, fade=(x + 10, x + 50))
+            surf.flush()
+            return bytes(surf.get_data())
+        self.assertTrue(any(drawn(0)))
+        self.assertEqual(drawn(0), drawn(20))
+
+
 class Choice(unittest.TestCase):
     def test_the_setting(self):
         with tempfile.TemporaryDirectory() as d:
@@ -240,7 +255,7 @@ class Library(unittest.TestCase):
 import zlib, kittymux_paintrust as r
 for size in (11, 12, 13, 14, 15):
     s = r.surface(40, 40)
-    lo = r.line(None, "\u0378", size, 400, "sans-serif", None, False, 0.0, False)
+    lo = r.line(None, "\u0378", size, 400, "sans-serif", None, False, False)
     r.show(r.canvas(s), lo, 4, 4, (1, 1, 1))
     print(size, r.size(None, lo), zlib.crc32(s.get_data()))
 """, tree=self.tree, FONTCONFIG_FILE=str(conf)))
@@ -257,7 +272,7 @@ import kittymux_paint as p, kittymux_barpx as b
 for family in (b.UI, p.UI_FONT, p.MONO_FONT):
     for weight in (400, 500, 600):
         for text in ("a", "かな", "한국", "مرحبا", "שלום", "देव", "ไทย", "漢", "\u0378"):
-            p._back.line(None, text, 13, weight, family, None, False, 0, False)
+            p._back.line(None, text, 13, weight, family, None, False, False)
 """, "rust", self.tree), (0, ""))
 
     def test_refused_picture_allocation(self):
@@ -281,7 +296,7 @@ def draw():
     return B.render(G.group([G.Row(1, "Task", "web", mark="claude", active=True)]), th.from_colors(dict(background=0, foreground=0xffffff)), width=240, height=140).png
 def handle(): return p._back._lib._handle
 lib, first, picture = {str(self.lib)!r}, handle(), draw()
-old = p._back.line(None, "kept", 13, 400, "sans-serif", None, False, 0.0, False)
+old = p._back.line(None, "kept", 13, 400, "sans-serif", None, False, False)
 assert r.reload_all()["failed"] == {{}}
 assert handle() == first, "the same file is loaded once"
 shutil.copy(lib, lib + ".new"); os.replace(lib + ".new", lib)
@@ -298,6 +313,53 @@ print("fine")
 """, tree=self.tree)
         self.assertEqual(out, (0, "fine"))
 
+    def test_a_new_build_that_finds_no_fonts_does_not_replace_the_one_that_draws(self):
+        names = sorted(set(re.findall(r'"(kp_\w+|encode)"', (PY / "kittymux_paintrust.py").read_text(encoding="utf-8"))) - {"kp_line"})
+        empty = self.compile("".join(f"int {n}(void) {{ return 0; }}" for n in names)
+                             + f"unsigned kp_abi(void) {{ return {self.abi()}; }} void *kp_line(void) {{ return 0; }}")
+        out = python(f"""
+import os, sys
+sys.modules["cairo"] = None
+import kittymux_paint as p, kittymux_reload as r
+first = p._back._lib._handle
+os.replace({str(empty)!r}, {str(self.lib)!r})
+for _ in range(2):                            # the second one finds whatever the first one left behind
+    report = r.reload_all()
+    assert "no fonts" in report["failed"]["kittymux_paintrust"], report
+    assert p._back._lib._handle == first and p.PAINTER == "rust"
+    assert p._back.line(None, "kept", 13, 400, "sans-serif", None, False, False).size[0] > 5
+print("fine")
+""", tree=self.tree)
+        self.assertEqual(out, (0, "fine"))
+
+    def abi(self):
+        return re.search(r"^ABI = (\d+)", (PY / "kittymux_paintrust.py").read_text(encoding="utf-8"), re.M)[1]
+
+    def test_cairo_asked_for_by_name_in_a_kitty_without_it_is_text_until_it_is_taken_back(self):
+        """`kirx settings painter cairo` has no second choice. Keeping the old module would keep the Rust picture, and say nothing."""
+        out = python("""
+import os, sys
+sys.modules["cairo"] = None
+import kittymux_paint, kittymux_barpx, kittymux_cardpx, kittymux_reload as r, kittymux_pxbar
+bar = sys.modules["kittymux_pxbar"]
+def text():
+    for name in ("kittymux_paint", "kittymux_barpx", "kittymux_cardpx"):
+        try: __import__(name)
+        except ImportError: continue
+        return False
+    return True
+assert not text()
+os.environ["KITTYMUX_PAINTER"] = "cairo"
+for _ in range(2):
+    report = r.reload_all()
+    assert text(), report
+assert sys.modules["kittymux_pxbar"] is bar, "what only asks for a picture stays"
+os.environ["KITTYMUX_PAINTER"] = "rust"
+assert not r.reload_all()["failed"] and not text()
+print("fine")
+""", tree=self.tree)
+        self.assertEqual(out, (0, "fine"))
+
     def test_what_it_refuses_is_a_python_error(self):
         code = """
 import kittymux_paintrust as r
@@ -307,7 +369,7 @@ def refused(f, *a):
     raise SystemExit(f"{f} took {a}")
 assert "70000 x 2" in refused(r.surface, 70000, 2)
 assert refused(r.surface, 9000, 9000)
-assert refused(r.line, None, "a", float("nan"), 400, "sans-serif", None, False, 0.0, False)
+assert refused(r.line, None, "a", float("nan"), 400, "sans-serif", None, False, False)
 s = r.surface(9, 9); c = r.canvas(s)
 c.set_source_surface(s); assert refused(c.paint)
 c.move_to(0, float("nan")); c.line_to(3, 3); assert refused(c.fill)

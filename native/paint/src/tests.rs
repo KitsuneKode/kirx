@@ -62,8 +62,8 @@ impl Drop for Picture {
 
 struct Text(*mut Line, f32, f32);
 impl Text {
-    /// `style`: size, weight, width, middle, tabular, track.
-    fn set(text: &str, style: [f32; 6]) -> Option<Self> {
+    /// `style`: size, weight, width, middle, tabular.
+    fn set(text: &str, style: [f32; 5]) -> Option<Self> {
         let mut size = [0.0f32; 2];
         let l = unsafe {
             kp_line(
@@ -78,7 +78,7 @@ impl Text {
         (!l.is_null()).then_some(Self(l, size[0], size[1]))
     }
     fn plain(text: &str) -> Self {
-        Self::set(text, [13.0, 400.0, -1.0, 0.0, 0.0, 0.0]).unwrap_or_else(|| panic!("{}", why()))
+        Self::set(text, [13.0, 400.0, -1.0, 0.0, 0.0]).unwrap_or_else(|| panic!("{}", why()))
     }
     fn glyphs(&self) -> &[text::Placed] {
         unsafe { &(*self.0).glyphs }
@@ -111,10 +111,9 @@ fn sizes_that_cannot_be_drawn_are_refused() {
         assert!(kp_canvas(w, h, 0).is_null(), "{w} x {h}");
     }
     for size in [0.0, -1.0, 1e9, f32::NAN, f32::INFINITY] {
-        assert!(Text::set("a", [size, 400.0, -1.0, 0.0, 0.0, 0.0]).is_none());
+        assert!(Text::set("a", [size, 400.0, -1.0, 0.0, 0.0]).is_none());
     }
-    assert!(Text::set("a", [13.0, 400.0, f32::INFINITY, 0.0, 0.0, 0.0]).is_none());
-    assert!(Text::set("a", [13.0, 400.0, -1.0, 0.0, 0.0, f32::NAN]).is_none());
+    assert!(Text::set("a", [13.0, 400.0, f32::INFINITY, 0.0, 0.0]).is_none());
 }
 
 #[test]
@@ -145,7 +144,7 @@ fn arguments_that_are_not_there_are_refused() {
             2,
             FAMILY.as_ptr(),
             5,
-            [13.0f32; 6].as_ptr(),
+            [13.0f32; 5].as_ptr(),
             [0.0f32; 2].as_mut_ptr()
         )
         .is_null());
@@ -261,11 +260,7 @@ fn a_character_no_font_has_is_a_box() {
 #[test]
 fn a_box_takes_no_room_from_the_words_beside_it() {
     let _one = locked(&ONE_AT_A_TIME);
-    let end = |text: &str| {
-        Text::set(text, [13.0, 400.0, -1.0, 0.0, 0.0, 0.0])
-            .unwrap()
-            .1
-    };
+    let end = |text: &str| Text::set(text, [13.0, 400.0, -1.0, 0.0, 0.0]).unwrap().1;
     let l = Text::plain(&format!("{NOBODYS} x"));
     let boxed = l.glyphs()[1].x; // where the space starts
     assert_eq!(boxed.fract(), 0.0, "a box is whole pixels wide");
@@ -279,7 +274,7 @@ fn a_box_takes_no_room_from_the_words_beside_it() {
     assert!(end("\u{EFFFF}") > end(&NOBODYS.to_string()));
     for size in [1.0, 5.0, 13.0, 40.0, 200.0] {
         let p = Picture::new(300, 300);
-        let one = Text::set("\u{EFFFF}", [size, 400.0, -1.0, 0.0, 0.0, 0.0]).unwrap();
+        let one = Text::set("\u{EFFFF}", [size, 400.0, -1.0, 0.0, 0.0]).unwrap();
         assert!(p.text(&one, 1.0, 1.0, &[]) && p.inked() > 0, "{size}");
     }
 }
@@ -311,12 +306,12 @@ fn text_is_cut_to_its_room() {
     let long = "feature/sidebar-rows-keep-their-width";
     for middle in [0.0, 1.0] {
         for room in [1.0, 20.0, 60.0, 90.5, 130.0] {
-            let l = Text::set(long, [13.0, 400.0, room, middle, 0.0, 0.0]).unwrap();
+            let l = Text::set(long, [13.0, 400.0, room, middle, 0.0]).unwrap();
             assert!(l.1 <= room.ceil().max(20.0), "{room}: {}", l.1);
         }
     }
     let plain = Text::plain(long);
-    let roomy = Text::set(long, [13.0, 400.0, plain.1, 0.0, 0.0, 0.0]).unwrap();
+    let roomy = Text::set(long, [13.0, 400.0, plain.1, 0.0, 0.0]).unwrap();
     assert_eq!(roomy.glyphs().len(), plain.glyphs().len());
     assert_eq!(Text::plain("").1, 0.0);
     assert!(
@@ -326,15 +321,10 @@ fn text_is_cut_to_its_room() {
 }
 
 #[test]
-fn figures_line_up_and_tracking_adds_up() {
+fn figures_line_up() {
     let _one = locked(&ONE_AT_A_TIME);
-    let width = |t: &str, tabular, track| {
-        Text::set(t, [13.0, 500.0, -1.0, 0.0, tabular, track])
-            .unwrap()
-            .1
-    };
-    assert_eq!(width("1111", 1.0, 0.0), width("0000", 1.0, 0.0));
-    assert_eq!(width("abcd", 0.0, 4.0), width("abcd", 0.0, 0.0) + 12.0);
+    let width = |t: &str| Text::set(t, [13.0, 500.0, -1.0, 0.0, 1.0]).unwrap().1;
+    assert_eq!(width("1111"), width("0000"));
 }
 
 #[test]
@@ -416,7 +406,6 @@ fn fuzz(count: u32) -> Duration {
             room,
             next(2) as f32,
             next(2) as f32,
-            [0.0, 0.5][next(2) as usize],
         ];
         let (x, y) = (next(400) as f32 - 50.3, next(60) as f32 - 10.0);
         let clip = [5.0, 2.0, 5.0 + next(300) as f32, 38.0];
@@ -443,7 +432,7 @@ fn any_title_is_drawn() {
 }
 
 #[test]
-#[ignore = "many random titles: about a minute in a release build"]
+#[ignore = "20,000 random titles: about 12 seconds in a release build"]
 fn fuzz_titles() {
     let _one = locked(&ONE_AT_A_TIME);
     eprintln!("the slowest in {:?}", fuzz(20_000));

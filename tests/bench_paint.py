@@ -28,13 +28,15 @@ def sample() -> dict:
     first = sys.argv[2]
     import paint_scenes as scenes
     bare = private()
-    draws = {"card": lambda n: scenes.card("dark", 1.33, str(n) if n else ""), "sidebar": lambda n: scenes.sidebar("dark", 1.33, n),
-             "headers": lambda n: scenes.Ink(1.33, n)}
+    kept = {}                                                # fonts, lines and marks, as kitty and the card keep them between redraws
+    draws = {"card": lambda n: scenes.card("dark", 1.33, str(n) if n else "", resources=kept["card"]),
+             "sidebar": lambda n: scenes.sidebar("dark", 1.33, n, resources=kept["sidebar"]), "headers": lambda n: scenes.Ink(1.33, n, kept["headers"])}
     for module in ("kittymux_barpx", "kittymux_cardpx", "kittymux_cards"):
         __import__(module)
     import kittymux_paint as dp
     if not hasattr(dp, "Coverage"):                          # a checkout from before the painters had a seam
         dp.Coverage, dp.Canvas = (lambda w, h: dp.cairo.ImageSurface(dp.cairo.FORMAT_A8, w, h)), dp.cairo.Context
+    kept.update((name, dp.Resources()) for name in draws)
     out = {"imports": (time.monotonic() - born) * 1000}
 
     def timed(name, n):

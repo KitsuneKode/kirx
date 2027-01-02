@@ -126,7 +126,7 @@ EOF
 echo "kirX trial — $(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo checkout) at $ROOT"
 command -v slangc >/dev/null || say "note: slangc (shader-slang) is not installed: no soft outline around the pane you are in"
 fc-list 2>/dev/null | grep -i kittymux >/dev/null || say "note: the kittymux icon font is not installed (install.sh does it): the text sidebar shows boxes for the agents' marks"
-PYTHONPATH=$ROOT/python python3 -c "import kittymux_paint" 2>/dev/null \
+KITTYMUX_STATE="$T/state" PYTHONPATH=$ROOT/python python3 -c "import kittymux_paint" 2>/dev/null \
   || say "note: neither cairo with pango and librsvg nor kirX's own painter (native/paint) is here: the sidebar and the card are drawn in text"
 
 rc=0

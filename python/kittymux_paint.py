@@ -44,7 +44,13 @@ def _choose(want: str):
     raise ImportError("; ".join(missing))
 
 
-_back, WHY = _choose(kittymux_switches.painter()[0])
+GONE = False               # kittymux_reload: this module says it must not stay in use
+try:
+    _back, WHY = _choose(kittymux_switches.painter()[0])
+except ImportError:
+    # A library that is broken for a moment leaves the picture that is there. Cairo asked for by name, where it is not, is a choice of text.
+    GONE = kittymux_switches.painter()[0] == "cairo"
+    raise
 PAINTER = _back.NAME
 Surface, Coverage, Canvas = _back.surface, _back.coverage, _back.canvas
 SOURCE, ROUND_CAP, ROUND_JOIN = _back.SOURCE, _back.ROUND_CAP, _back.ROUND_JOIN      # set_operator, set_line_cap, set_line_join
@@ -187,11 +193,11 @@ class Painter:
         self.resources = resources or Resources()
 
     # text ------------------------------------------------------------------------------------------------------------
-    def layout(self, text, size, weight=REGULAR, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False):
+    def layout(self, text, size, weight=REGULAR, family=UI_FONT, width=None, tnum=False, mid=False):
         """A line of text, set once and kept. `mid`: cut in the middle, so that a branch keeps its end."""
-        key = (text, size, weight, family, width, tnum, track, mid, self.s)
+        key = (text, size, weight, family, width, tnum, mid, self.s)
         return self.resources.get(self.resources.layouts, key, lambda: _back.line(
-            self.cr, text, size * self.s, weight, family, None if width is None else max(1, width) * self.s, tnum, track * self.s, mid))
+            self.cr, text, size * self.s, weight, family, None if width is None else max(1, width) * self.s, tnum, mid))
 
     def size(self, line) -> tuple[int, int]:
         """A line's width and height, device pixels."""

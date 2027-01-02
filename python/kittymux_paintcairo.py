@@ -63,15 +63,13 @@ def _font(family: str, weight: int, px: float):
     return fd
 
 
-def line(cr, text: str, px: float, weight: int, family: str, width: float | None, tnum: bool, track: float, mid: bool):
-    """One line of text, set: `px`, `width` and `track` in device pixels. Longer than `width` it ends in "…", or has it in the middle."""
+def line(cr, text: str, px: float, weight: int, family: str, width: float | None, tnum: bool, mid: bool):
+    """One line of text, set: `px` and `width` in device pixels. Longer than `width` it ends in "…", or has it in the middle."""
     lo = PangoCairo.create_layout(cr)
     lo.set_font_description(_font(family, weight, px))
     attrs = Pango.AttrList()
     if tnum:
         attrs.insert(Pango.attr_font_features_new("tnum"))
-    if track:
-        attrs.insert(Pango.attr_letter_spacing_new(int(track * Pango.SCALE)))
     lo.set_attributes(attrs)
     lo.set_text(text, -1)
     if width is not None:

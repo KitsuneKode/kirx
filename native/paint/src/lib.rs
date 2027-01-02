@@ -25,7 +25,7 @@ use std::{
 };
 use text::{Line, Shape, Style};
 
-pub const ABI: u32 = 2;
+pub const ABI: u32 = 3;
 const GLYPHS_MAX: usize = 4096;
 const FLOATS_MAX: usize = 1 << 16;
 const TEXT_MAX: usize = 1 << 20;
@@ -429,7 +429,7 @@ pub unsafe extern "C" fn kp_line(
 ) -> *mut Line {
     guard(std::ptr::null_mut(), |state| {
         let (text, families) = (string(text, n)?, string(families, fn_)?);
-        let s = given(style, 6, 6)?;
+        let s = given(style, 5, 5)?;
         if size.is_null() || !size.is_aligned() {
             return Err(Error("nowhere to put the size"));
         }
@@ -440,7 +440,6 @@ pub unsafe extern "C" fn kp_line(
             width: (s[2] >= 0.0).then_some(s[2]),
             middle: s[3] != 0.0,
             tabular: s[4] != 0.0,
-            track: s[5],
         };
         if state.fonts.is_none() {
             state.fonts = Some(fonts::Fonts::open()?);
