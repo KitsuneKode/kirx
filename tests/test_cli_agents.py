@@ -143,6 +143,21 @@ class InboxCliTests(unittest.TestCase):
         self.assertIn("done", lines[0])                                     # newest first
         self.assertIn("needs your permission", lines[1])
 
+    def test_watch_forgets_ids_after_compaction(self):
+        # Reusing a discarded ID proves it was forgotten. Retained IDs print only once.
+        logs = iter([[{"id": i}] for i in (0, 1, 1, 2, 1)])
+        clock = iter(range(1, 6))
+        def load(_):
+            try:
+                return next(logs)
+            except StopIteration:
+                raise KeyboardInterrupt
+        with mock.patch.object(self.I, "load", load), mock.patch.object(self.m.time, "sleep"), \
+                mock.patch.object(self.m.os, "stat", side_effect=lambda _: mock.Mock(st_mtime=next(clock))):
+            rc, text = self.out(["watch"])
+        self.assertEqual(rc, 0)
+        self.assertEqual([json.loads(line)["id"] for line in text.splitlines()], [1, 2, 1])
+
     def test_empty_inbox_says_so(self):
         self.assertIn("inbox is empty", self.out([])[1])
 

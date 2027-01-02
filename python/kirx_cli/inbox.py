@@ -101,10 +101,11 @@ def inbox(argv: list[str]) -> int:
                     mtime = 0.0
                 if mtime != last:
                     last = mtime
-                    for e in kittymux_inbox.load(sdir):
+                    retained = kittymux_inbox.load(sdir)
+                    for e in retained:
                         if e["id"] not in seen:
-                            seen.add(e["id"])
                             print(json.dumps(e, sort_keys=True), flush=True)
+                    seen = {e["id"] for e in retained}
                 time.sleep(0.5)
         except KeyboardInterrupt:
             return 0
