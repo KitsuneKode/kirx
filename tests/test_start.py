@@ -1,4 +1,5 @@
 """A new window is whole in its first frame (kittymux_start): when built shaders are trusted, and what happens when they are not."""
+import importlib.util
 import os
 import subprocess
 import sys
@@ -93,7 +94,7 @@ class RememberTests(StartCase):
         self.neighbour = self.file(Path(self.sdir, "pack", "a.slang"))
         self.compiler = self.file(Path(self.sdir, "slangc"))
         self.cached = [self.file(built / n) for n in
-                       ("slangc.version", "end/inputs.key", "glsl/end.vert.glsl", "glsl/end.frag.glsl", "glsl/end.glsl.json")]
+                       ("slangc.version", "end/inputs.key", "glsl/end.vert.glsl", "glsl/end.frag.glsl", "glsl/end.glsl.json", "end/info.json", "lib/ct.key")]
         self.names = (str(self.shader),)
         self.conf = f"custom_shaders {self.shader}\n"
         ST.remember(self.names, self.sdir)
@@ -123,6 +124,9 @@ class RememberTests(StartCase):
         self.cached[3].unlink()
         self.assertFalse(ST.ready(self.names, self.sdir))
         self.file(self.cached[3])
+        memo = Path(self.sdir, ST.MEMO)
+        memo.write_text(memo.read_text()[:-1] + " " * 5000 + "}")       # valid, but far longer than any we write
+        self.assertFalse(ST.ready(self.names, self.sdir))
         for note in ("", "[]", '{"key": 1}', '{"version": ["x"]}'):
             Path(self.sdir, ST.MEMO).write_text(note)
             self.assertFalse(ST.ready(self.names, self.sdir), note)
@@ -189,6 +193,15 @@ class ImportTests(unittest.TestCase):
             "import asyncio; from gi import _ossighelper as helper",
             "assert getattr(helper, 'asyncio', asyncio).Task is asyncio.Task",
             "assert asyncio.run(asyncio.sleep(0, 'works')) == 'works'"))
+        for name in ("cairo", "gi"):
+            if importlib.util.find_spec(name) is None:
+                self.skipTest(f"{name} is not installed")
+        try:
+            import gi
+            gi.require_version("PangoCairo", "1.0")
+            gi.require_version("Rsvg", "2.0")
+        except ValueError as e:
+            self.skipTest(str(e))
         subprocess.run([sys.executable, "-c", code], check=True, cwd=Path(__file__).resolve().parents[1])
 
 

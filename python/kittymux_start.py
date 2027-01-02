@@ -48,7 +48,7 @@ def _key(names) -> str:
     parts = [str_version, command, _stamp(shutil.which(command[0]) or command[0]), list(names)]
     for folder in sorted({os.path.dirname(name) for name in names}):
         parts += [_stamp(entry.path) for entry in sorted(os.scandir(folder), key=lambda e: e.name) if entry.is_file()]
-    for name in ("slangc.version", "end/inputs.key", "glsl/end.vert.glsl", "glsl/end.frag.glsl", "glsl/end.glsl.json"):
+    for name in ("slangc.version", "end/inputs.key", "glsl/end.vert.glsl", "glsl/end.frag.glsl", "glsl/end.glsl.json", "end/info.json", "lib/ct.key"):
         parts.append(_stamp(os.path.join(built, name)))
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
@@ -57,7 +57,7 @@ def ready(names, sdir: str) -> bool:
     """Can kitty switch these shaders on without waiting for anything? If so it is also told the compiler's version."""
     try:
         with open(os.path.join(sdir, MEMO), encoding="utf-8") as f:
-            memo = json.load(f)
+            memo = json.loads(f.read(4096))                      # ours is 200 bytes; a longer one is damaged, and cut off here
         version = memo["version"]
         if not isinstance(version, str) or not version or memo["key"] != _key(names):
             return False

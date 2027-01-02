@@ -186,19 +186,24 @@ def painter(way: str) -> str:
 
 
 def main() -> int:
+    if ROUNDS < 1:
+        sys.exit("FAIL: KMX_ROUNDS must be at least 1")
     setup()
-    bad = 0
+    bad = tried = 0
     for name, run, ways in (("kitty", terminal, ("quit", "terminated", "hung up", "last pane")),
                             ("the card", card, ("Escape", "terminated", "terminal gone")),
                             ("a process that drew", painter, ("by itself", "on an error", "holding on"))):
         for way in ways:
             if ONLY and ONLY not in f"{name}: {way}":
                 continue
+            tried += 1
             seen = collections.Counter(run(way) for _ in range(ROUNDS))
             ok = set(seen) <= WANT.get(way, {"exit 0"})
             bad += not ok
             print("  ok  " if ok else "  FAIL", f"{name}: {way}{' (control, must abort)' if way == 'holding on' else ''}:",
                   ", ".join(f"{k} x{v}" for k, v in seen.items()), flush=True)
+    if not tried:
+        sys.exit(f"FAIL: KMX_ONLY={ONLY!r} names no case")
     print("FAIL: something that draws does not end cleanly" if bad else "PASS: every process that draws a picture ends without a crash")
     return bool(bad)
 
