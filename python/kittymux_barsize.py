@@ -470,11 +470,22 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
     return False
 
 
+def _ensure_fresh_hits(tm) -> None:
+    if getattr(tm, "_kirx_hits_dirty", False):
+        tm._kirx_hits_dirty = False
+        try:
+            tm.update_tab_bar_data()
+        except Exception:
+            _debug_exc()
+
+
 def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
     """True when the event was ours: the collapse/expand button (acts on release, like a button),
     or a left press on the bar's inner edge, which starts a resize drag."""
     from kitty.fast_data_types import get_boss
     from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT, GLFW_PRESS, GLFW_RELEASE, redirect_mouse_handling
+    if action in (GLFW_PRESS, GLFW_RELEASE):
+        _ensure_fresh_hits(tm)
     # A slide from a card onto the sidebar ends here (mouse.c gives the bar priority).
     if button == GLFW_MOUSE_BUTTON_LEFT and action == GLFW_RELEASE and getattr(tm, "_kirx_press", None):
         from kitty.fast_data_types import set_window_being_dragged
@@ -922,7 +933,6 @@ def _install_pxbar_ellipsis() -> None:
 
 
 def _install_pxbar_visibility() -> None:
-    """Wrap TabManager.layout_tab_bar: kitty calls it whenever the bar appears or disappears."""
     def make(original):
         def wrapped(self, *args, **kwargs):
             try:
@@ -937,9 +947,19 @@ def _install_pxbar_visibility() -> None:
                 _debug_exc()
             return result
         return wrapped
+
+    def dirty(original):
+        def wrapped(self, *args, **kwargs):
+            res = original(self, *args, **kwargs)
+            self._kirx_hits_dirty = True
+            return res
+        return wrapped
     try:
         from kitty.tabs import TabManager
         _hook(TabManager, "layout_tab_bar", make)
+        for name in ("remove", "move_tab", "swap_tabs", "apply_tab_ordering"):
+            if hasattr(TabManager, name):
+                _hook(TabManager, name, dirty)
     except Exception:
         _debug_exc()
 

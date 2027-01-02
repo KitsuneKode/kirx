@@ -18,6 +18,37 @@ def rail_cells(cell, scale, margin=0):
     return max(2, min(wanted, limit))
 
 
+def _rail_cells_for(tm, opts):
+    """Exact cell count for the 48 px rail on kitty 0.51.1, else None."""
+    from kitty.constants import version
+    from kitty.fast_data_types import LEFT_EDGE, pt_to_px, viewport_for_window
+    if (tuple(version)[:3] != (0, 51, 1) or opts.tab_title_max_length != L.COMPACT_WIDTH
+            or opts.tab_bar_edge != LEFT_EDGE or opts.tab_bar_style != "custom"):
+        return None
+    osw = tm.os_window_id
+    central, bar, _, _, cell, _ = viewport_for_window(osw)
+    if not cell or not central.left:
+        return None
+    import kittymux_switches
+    if not kittymux_switches.enabled("pxbar"):
+        return None
+    return rail_cells(cell, pt_to_px(72, osw) / 96, central.left - bar.width), bar.width, cell
+
+
+def _set_options(opts, boss, cells=None):
+    from kitty.constants import is_wayland
+    from kitty.fast_data_types import set_options
+    if cells is None:
+        set_options(opts, is_wayland(), boss.args.debug_rendering, boss.args.debug_font_fallback)
+        return
+    saved = opts.tab_bar_style, opts.tab_separator
+    opts.tab_bar_style, opts.tab_separator = "separator", " " * (cells - 2)
+    try:
+        set_options(opts, is_wayland(), boss.args.debug_rendering, boss.args.debug_font_fallback)
+    finally:
+        opts.tab_bar_style, opts.tab_separator = saved
+
+
 def fit_rail(tm):
     """Before TabBar.layout, including a font change and a fresh config.
 
@@ -26,45 +57,29 @@ def fit_rail(tm):
     for that conversion only, keeping kitty's Python renderer and the
     saved title limit intact. Never reload options from inside layout.
     """
-    from kitty.constants import is_wayland, version
-    from kitty.fast_data_types import LEFT_EDGE, get_boss, get_options, pt_to_px, set_options, viewport_for_window
+    from kitty.fast_data_types import get_boss, get_options
 
     peek = sys.modules.get("kittymux_peek")
     if peek:
         peek.cancel()
     opts = get_options()
-    if (tuple(version)[:3] != (0, 51, 1) or opts.tab_title_max_length != L.COMPACT_WIDTH
-            or opts.tab_bar_edge != LEFT_EDGE or opts.tab_bar_style != "custom"):
+    spec = _rail_cells_for(tm, opts)
+    if not spec or spec[1] == spec[0] * spec[2]:
         return
-    osw = tm.os_window_id
-    central, bar, _, _, cell, _ = viewport_for_window(osw)
-    if not cell or not central.left:
-        return
-    import kittymux_switches
-    if not kittymux_switches.enabled("pxbar"):
-        return
-    cells = rail_cells(cell, pt_to_px(72, osw) / 96, central.left - bar.width)
-    if bar.width == cells * cell:
-        return
-    args = get_boss().args
-    native = copy.copy(opts)
-    native.tab_bar_style, native.tab_separator = "separator", " " * (cells - 2)
-    try:
-        set_options(native, is_wayland(), args.debug_rendering, args.debug_font_fallback)
-    finally:
-        native.tab_bar_style, native.tab_separator = opts.tab_bar_style, opts.tab_separator
+    _set_options(copy.copy(opts), get_boss(), spec[0])
 
 
 def apply_width(boss, n: int, final: bool = True, minimum=None) -> None:
-    from kitty.constants import is_wayland
-    from kitty.fast_data_types import get_options, mark_os_window_dirty, set_options, wakeup_main_loop
+    from kitty.fast_data_types import get_options, mark_os_window_dirty, wakeup_main_loop
 
     opts = copy.copy(get_options())
     opts.tab_title_max_length = n
     if minimum is not None:
         opts.tab_bar_min_tabs = minimum
-    set_options(opts, is_wayland(), boss.args.debug_rendering, boss.args.debug_font_fallback)
-    for tm in boss.all_tab_managers:
+    tms = list(boss.all_tab_managers)
+    spec = _rail_cells_for(tms[0], opts) if n == L.COMPACT_WIDTH and tms else None
+    _set_options(opts, boss, spec[0] if spec else None)
+    for tm in tms:
         # Native viewport geometry reads the process option. Only the title
         # formatter reads draw_data. apply_options would reload tab_bar.py
         # and publish once with the OLD bar geometry.
@@ -73,11 +88,13 @@ def apply_width(boss, n: int, final: bool = True, minimum=None) -> None:
             bar.draw_data = bar.draw_data._replace(max_tab_title_length=n)
         else:
             bar.apply_options()  # older bar without the named width field
+        owner_before = getattr(tm, "_kirx_owner", None)
         tm.layout_tab_bar()
         tm.update_tab_bar_data()
+        # Publishing a card scene (or resetting it) already fitted that tab.
+        fitted = {id(t) for t in (owner_before, getattr(tm, "_kirx_owner", None)) if t is not None}
         for tab in tm:
-            # Publishing a card scene already fitted the visible tab.
-            if tab is getattr(tm, "_kirx_owner", None):
+            if id(tab) in fitted:
                 continue
             if final or tab is tm.active_tab:
                 tab.relayout()

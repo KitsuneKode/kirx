@@ -265,6 +265,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
             def encode(surface, opaque):
                 return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
     rail = right < RAIL_MAX * scale
+    raw_rows = {r.tab_id: r for g in groups for r in g.rows if r}
     groups = kittymux_groups.drawn(groups, activity=activity, rail=rail)
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
     active = next((r.tab_id for r in rows if r and r.active), 0)
@@ -274,6 +275,9 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
+        w["rows"] = raw_rows
+        if tm is not None:
+            tm._kirx_hits_dirty = False
         return False
     import kittymux_barpx as bp
     t0 = time.perf_counter()
@@ -298,7 +302,9 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     _S.last_ms = (time.perf_counter() - t0) * 1000
     inset = scene[1].margin if scene else 0
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
-                              "right": right, "shown": pic.shown, "total": pic.total}
+                              "right": right, "shown": pic.shown, "total": pic.total, "rows": raw_rows}
+    if tm is not None:
+        tm._kirx_hits_dirty = False
     try:
         import kittymux_peek
         kittymux_peek.observe(os_window_id, rail)
@@ -561,7 +567,8 @@ def close_tab(boss, tab_id: int, again: str = "click ×") -> None:
         if not kittymux_switches.enabled("closeguard"):
             boss.close_tab(tab)
             return
-        wins = list(tab)
+        known = getattr(boss, "window_id_map", None)
+        wins = [w for w in tab if known is None or known.get(w.id) is w]
         states = guard.window_states(wins, closing=True)
         busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
         if guard.decide("tab", tab.id, busy) == "close":

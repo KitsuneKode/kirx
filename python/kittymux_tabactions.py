@@ -68,7 +68,13 @@ def run(boss, action: str, tab_id: int, state_dir: str | None = None, kitty_pid:
         return False
     if action == "close":
         import kittymux_pxbar
-        kittymux_pxbar.close_tab(boss, tab_id, again="right-click it and choose Close")
+        live = {id(w) for w in _live_windows(boss, tab)}
+        dying = [w for w in tab if id(w) not in live and hasattr(w, "actions_on_removal")]
+        if dying:
+            dying[0].actions_on_removal.append(
+                lambda _w: kittymux_pxbar.close_tab(boss, tab_id, again="right-click it and choose Close"))
+        else:
+            kittymux_pxbar.close_tab(boss, tab_id, again="right-click it and choose Close")
         return True
     if action == "mute":
         if state_dir is None:

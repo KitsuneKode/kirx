@@ -112,6 +112,17 @@ class CardOverItsOwnTabTest(unittest.TestCase):
         self.assertEqual([c for c in boss.calls if c[0] == "combine"],
                          [("combine", "launch --location=vsplit --cwd=current", 51), ("combine", "set_tab_title", 51)])
 
+    def test_close_waits_for_the_dying_card_to_be_removed_from_the_active_tab(self):
+        boss, tab = self.tab_with_card()
+        card = tab[2]
+        card.actions_on_removal = []
+        with patch("kittymux_pxbar.close_tab") as close:
+            self.assertTrue(A.run(boss, "close", 5))
+            close.assert_not_called()
+            self.assertEqual(len(card.actions_on_removal), 1)
+            card.actions_on_removal[0](card)
+        close.assert_called_once_with(boss, 5, again="right-click it and choose Close")
+
 
 if __name__ == "__main__":
     unittest.main()

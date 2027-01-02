@@ -210,7 +210,7 @@ class Preview:
         self.ids = osw, tab, wid
         self.origin = None
         try:
-            screen = Screen(None, 1, 1, 0, *cell, wid)
+            self.screen = screen = Screen(None, 1, 1, 0, *cell, wid)
             data = standard_b64encode(png)
             head = b"a=T,N=1,f=100,q=2,C=1,i=1,z=1,c=1,r=1"
             for i in range(0, len(data), 4096):
@@ -239,9 +239,25 @@ class Preview:
             set_window_render_data(w.os_window_id, w.tab_id, w.id, w.screen, *g[:4], *values, *g.compensatory)
 
     def finish(self):
+        if not self.ids:
+            return
+        ids, self.ids = self.ids, None
+        origin, self.origin = self.origin, None
+        self.screen = None
         from kitty.fast_data_types import mark_os_window_dirty, remove_window, wakeup_main_loop
-        remove_window(*self.ids)
-        if self.origin:
-            self.spaces(self.geometry.spaces)
-        mark_os_window_dirty(self.ids[0])
-        wakeup_main_loop()
+        try:
+            remove_window(*ids)
+        except Exception:
+            pass
+        if origin:
+            self.origin = origin
+            try:
+                self.spaces(self.geometry.spaces)
+            except Exception:
+                pass
+            self.origin = None
+        try:
+            mark_os_window_dirty(ids[0])
+            wakeup_main_loop()
+        except Exception:
+            pass

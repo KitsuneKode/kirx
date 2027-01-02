@@ -160,12 +160,11 @@ def sidebar(rows, hosts, attached, *, expanded=frozenset(), activity=False):
 def drawn(groups, *, activity=False, rail=False) -> tuple:
     """The groups with only what the sidebar shows of each row. A working agent's step changes twice a second and an age every
     minute; only the activity order says them, so in the others they must not make a new picture."""
-    if activity and not rail:
-        return tuple(groups)
-
     def row(r):
+        if activity and not rail:
+            return replace(r, speaker="", message="", since=0)
         said = r.meta if r.state in SPOKEN and not r.muted and not rail else ""
-        return replace(r, meta=said, meta_tone=r.meta_tone if said else "", age="")
+        return replace(r, meta=said, meta_tone=r.meta_tone if said else "", age="", speaker="", message="", since=0)
     return tuple(replace(g, rows=tuple(map(row, g.rows))) for g in groups)
 
 

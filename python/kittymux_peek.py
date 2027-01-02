@@ -6,6 +6,8 @@ import types
 
 _RT = sys.modules.setdefault("_kittymux_peek_rt", types.SimpleNamespace(windows={}))
 DELAY = .350
+SWITCH_DELAY = .040
+WARM_S = .300
 WIDTH = 246
 GAP = 12
 INSET = 12
@@ -27,19 +29,20 @@ def observe(osw, enabled):
         return
     states = _RT.windows
     for dead in states.keys() - get_boss().os_window_map.keys():
-        states.pop(dead)
+        dismiss(states.pop(dead))
     if not enabled:
         if osw in states:
             dismiss(states[osw])
             states[osw].enabled = False
         return
+    install()
     if osw not in states:
         import ctypes as ct
-        install()
         lib = ct.PyDLL(glfw_path("wayland" if is_wayland() else "x11"), mode=os.RTLD_NOLOAD)
         handle = handle_for_window_id(osw)
         state = states[osw] = types.SimpleNamespace(
-            osw=osw, callbacks=[], enabled=False, timer=None, row=0, layer=None, pressed=False)
+            osw=osw, callbacks=[], enabled=False, timer=None, row=0, layer=None,
+            pressed=0, focused=True, warm_until=0.0)
 
         def chain(name, *args):
             setter = getattr(lib, "glfwSet" + name + "Callback")
@@ -49,8 +52,9 @@ def observe(osw, enabled):
             @signature
             def callback(window, *values):
                 try:
-                    if state.enabled:
-                        event(state, name, values)
+                    mod = sys.modules.get(__name__)
+                    if state.enabled and mod is not None:
+                        mod.event(state, name, values)
                 finally:
                     if previous:
                         previous(window, *values)
@@ -65,10 +69,12 @@ def observe(osw, enabled):
         chain("Scroll", ct.c_void_p)
         chain("WindowFocus", ct.c_int)
     state = states[osw]
-    if state.row:
-        dismiss(state)
+    for attr, default in (("pressed", 0), ("focused", True), ("warm_until", 0.0)):
+        if not hasattr(state, attr):
+            setattr(state, attr, default)
+    dismiss(state)
     if not state.enabled:
-        state.pressed = False
+        state.pressed = 0
     size = get_os_window_size(osw)
     state.ratio = tuple(size["framebuffer_" + k] / max(1, size[k]) for k in ("width", "height"))
     import kittymux_pxbar as px
@@ -80,6 +86,7 @@ def install():
     """Dismiss before a normal key dispatch or a structural change. The
     original method always gets its arguments and decides what to do."""
     from kitty.boss import Boss
+    from kitty.tabs import Tab, TabManager
     from kitty.window import Window
     from kittymux_barsize import _hook
 
@@ -96,22 +103,26 @@ def install():
 
     _hook(Boss, "dispatch_possible_special_key", before)
     _hook(Window, "__init__", before)
-    cancel()
+    _hook(TabManager, "remove", before)
+    _hook(TabManager, "set_active_tab", before)
+    _hook(Tab, "remove_window", before)
 
 
 def cancel():
     for state in tuple(_RT.windows.values()):
-        if state.row:
+        if state.row or state.timer is not None or state.layer is not None:
             dismiss(state)
 
 
-def dismiss(state):
-    from kitty.fast_data_types import remove_timer
+def dismiss(state, *, keep_warm=False):
     state.row = 0
+    if not keep_warm:
+        state.warm_until = 0.0
     if state.timer is not None:
+        from kitty.fast_data_types import remove_timer
         timer, state.timer = state.timer, None
         remove_timer(timer)
-    if state.layer:
+    if state.layer is not None:
         layer, state.layer = state.layer, None
         layer.finish()
 
@@ -119,29 +130,36 @@ def dismiss(state):
 def event(state, kind, values):
     if kind != "CursorPos":
         if kind == "MouseButton":
-            state.pressed = bool(values[1])
+            btn = int(values[0])
+            pressed = int(state.pressed or 0)
+            state.pressed = (pressed | (1 << btn)) if values[1] else (pressed & ~(1 << btn))
         elif kind == "WindowFocus":
-            state.pressed = False
-        if state.row:
+            state.focused = bool(values[0])
+            if not state.focused:
+                state.pressed = 0
+        dismiss(state)
+        return
+    if not getattr(state, "focused", True) or state.pressed:
+        if state.row or state.timer is not None or state.layer is not None:
             dismiss(state)
         return
-    if state.pressed or (not state.row and values[0] * state.ratio[0] >= state.width):
+    x, y = values[0] * state.ratio[0], values[1] * state.ratio[1]
+    if not (state.row or state.timer is not None or state.layer is not None) and (x < 0 or x >= state.width or y < 0):
         return
     import kittymux_pxbar as px
-    x, y = values[0] * state.ratio[0], values[1] * state.ratio[1]
     band = px.band_at(state.osw, x, y)
     tid = band.tab_id if band and band.kind == "tab" else 0
     if tid == state.row:
         return
-    immediate = bool(state.layer)
-    dismiss(state)
+    now = time.monotonic()
+    warm = state.layer is not None or now < getattr(state, "warm_until", 0.0)
+    dismiss(state, keep_warm=bool(tid and warm))
     if tid:
         state.row = tid
-        if immediate:
-            show(state)
-        else:
-            import kittymux_timers
-            state.timer = kittymux_timers.add(__name__, "ready", DELAY, False)
+        if warm:
+            state.warm_until = now + WARM_S
+        import kittymux_timers
+        state.timer = kittymux_timers.add(__name__, "ready", SWITCH_DELAY if warm else DELAY, False)
 
 
 def ready(timer):
@@ -163,6 +181,11 @@ def pane_info(window):
 
 
 def show(state):
+    if not getattr(state, "focused", True) or state.pressed or not state.row:
+        return
+    if state.layer is not None:
+        layer, state.layer = state.layer, None
+        layer.finish()
     from kitty.fast_data_types import get_boss, viewport_for_window
     import kittymux_above as above
     import kittymux_pxbar as px
@@ -177,7 +200,7 @@ def show(state):
     if not origin or origin.overlay_parent is not None or getattr(origin, "_kirx_above", False):
         return
     groups, pal, _, _, scale = picture["sig"][:5]
-    row = next((r for g in groups for r in g.rows if r.tab_id == state.row), None)
+    row = (picture.get("rows") or {}).get(state.row) or next((r for g in groups for r in g.rows if r.tab_id == state.row), None)
     band = next((h for h in picture["hits"] if h.tab_id == state.row), None)
     if not row or not band:
         return
@@ -205,6 +228,7 @@ def show(state):
     png, h = render(row, panes, panes[index][0], label, detail, pal, width, vh - 2 * GAP, scale, px._resources())
     _, top = above.position(vw, vh, width, h, (left, band.y0))
     state.layer = above.Preview(origin, png, (left, top, width, h), (cw, ch), vw)
+    state.warm_until = time.monotonic() + WARM_S
 
 
 def render(row, panes, app, label, detail, pal, width, limit, scale, resources):

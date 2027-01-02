@@ -16,10 +16,18 @@ BADGE = 6
 COUNT = 9
 
 
+def _tile_px(scale, width_px):
+    """Device-pixel tile side with the same parity as `width_px` so margins match to the pixel."""
+    px = max(1, round(TILE * scale))
+    if px % 2 != width_px % 2:
+        px += -1 if px > TILE * scale else 1
+    return px
+
+
 def controls(pt, width, height, pal, hits, activity, needs, alpha):
     import kittymux_barpx as bar
 
-    cx = width / 2
+    cx = pt.cr.get_target().get_width() / (2 * pt.s)
     half = BUTTON / 2
     footer = height - FOOTER
     buttons = [("collapse", bar.HEADER_H / 2, bar._sidebar_icon)]
@@ -47,15 +55,21 @@ def controls(pt, width, height, pal, hits, activity, needs, alpha):
     return footer
 
 
-def item(pt, row, width, y, pal, alpha):
+def item(pt, row, width, y, lo, hi, pal, alpha):
     import kittymux_barpx as bar
 
-    cx = width / 2
-    w = min(SURFACE, width - 2 * margin(width * pt.s, pt.s) / pt.s)
+    s = pt.s
+    width_px = pt.cr.get_target().get_width()
+    cx = width_px / (2 * s)
+    edge = margin(width_px, s) / s
+    w = min(SURFACE, width - 2 * edge)
     if row.active:
         bar._surface(pt, cx - w / 2, y, w, ROW, pal.bar, alpha)
-    x, top = cx - TILE / 2, y + PAD
-    pt.tile(x, top, row.mark, TILE)
+    px = _tile_px(s, width_px)
+    x_px = (width_px - px) // 2
+    y_px = lo + (hi - lo - px) // 2
+    x, top, side = x_px / s, y_px / s, px / s
+    pt.tile(x, top, row.mark, side)
     # Cut the badge out of the logo. SOURCE restores the same translucency
     # as the surrounding row instead of painting a second layer on glass.
     def cutout(bx, by, half):
@@ -68,14 +82,21 @@ def item(pt, row, width, y, pal, alpha):
     if row.stack:
         n = str(1 + len(row.stack))
         tw = pt.text_w(n, COUNT, family=bar.UI, weight=bar.SEMIBOLD)
-        bx, by = x, top + TILE - 2
+        bx, by = x, top + side - 2
         cutout(bx, by, max(BADGE, tw / 2 + 2))
         pt.text(bx - tw / 2, by, n, COUNT, pal.text, family=bar.UI, weight=bar.SEMIBOLD)
     if not row.muted and row.state in (*bar.SPOKEN, "done", "working", "unread"):
-        bx, by = x + TILE - 1, top + 2
-        cutout(bx, by, bar.STEP if row.state == "working" else BADGE)
+        half = 6.5 if row.state == "working" else BADGE
+        bx = min(x + side - 1, width - edge - half)
+        by = top + 2
+        cutout(bx, by, half)
         if row.state == "done":
-            pt.dot(bx, by, 3.5, pal.ok)
+            bar._stroke(pt, pal.ok, 1.6, ((bx - 2.6, by + 0.2), (bx - 0.6, by + 2.4), (bx + 2.8, by - 2.2)))
+        elif row.state == "working":
+            for i in (-1, 0, 1):
+                pt.dot(bx + i * 3.5, by, 1.2, pal.muted)
+        elif row.state == "unread":
+            pt.dot(bx, by, 2.5, pal.muted, ring=True)
         else:
             bar.state_mark(pt, bx, by, row, pal)
 
@@ -83,7 +104,7 @@ def item(pt, row, width, y, pal, alpha):
 def render(pt, groups, pal, width, height, hits, start, alpha, activity):
     import kittymux_barpx as bar
 
-    cx, cr, s = width / 2, pt.cr, pt.s
+    cx, cr, s = pt.cr.get_target().get_width() / (2 * pt.s), pt.cr, pt.s
     bottom = controls(pt, width, height, pal, hits, activity, bar.G.needs_you(groups), alpha)
     entries = [(g, r) for g in groups for r in (g.rows or (None,))]
     total = len(entries)
@@ -109,7 +130,7 @@ def render(pt, groups, pal, width, height, hits, start, alpha, activity):
             hits.append(bar.Hit("group", lo, hi, project=group.project))
         else:
             with bar._dimmed(cr, group.offline, lo, width * s, hi - lo):
-                item(pt, row, width, y, pal, alpha)
+                item(pt, row, width, y, lo, hi, pal, alpha)
             tab_i = bar._row_hit(cr, hits, row, pal, tab_i, lo, hi)
         shown += 1
         previous = group
