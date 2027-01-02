@@ -4,7 +4,7 @@
 
 | Source | Path | Shown by kirX? |
 |---|---|---|
-| **kirX** ("needs you", "hit a limit", "finished") | the scanner reads the agent's screen → `bin/mux-notify` → `notify-send` | yes — the one notification per event |
+| **kirX** ("needs you", "hit a limit", "finished") | the scanner reads the agent's screen → `bin/mux-notify` → D-Bus (legacy fallback via `notify-send`) | yes — the one notification per event |
 | **The agent itself** (Claude Code's "waiting for your input", Codex, Devin…) | the agent writes an OSC 9 / 99 / 777 escape → kitty turns it into a desktop notification | **dropped** by `filter_notification` in `kittymux.conf` |
 | **kitty's own** (`notify_on_cmd_finish`, config reload) | kitty itself | untouched (kitty's logo, kitty's click-to-focus) |
 | **Any other program** in a terminal (a build tool, a script) | OSC escapes | untouched unless its *title* starts with an agent name |
@@ -78,10 +78,10 @@ available — the agent's own notification first. The rules above (who may pop u
   or a popup is not a completion), after ≥ 15 s of work, once. A hook `done`/idle-`waiting` counts only while it is < 30 s old: window
   user variables outlive the agent that set them, and a leftover one used to make a busy Codex look finished the moment its
   status line blinked.
-- **Rate limits.** One notification per window per 10 s, and a global cap of 5 per 10 s, so output that flips many
-  windows in one kitty instance cannot flood the desktop. The burst budget is shared across that instance's panes,
+- **Rate limits.** Duplicate inbox reports merge. A notice that replaces the pane's own is free. New notices are limited to 2 per pane and 5 per kitty in 10 s, so neither one noisy pane nor output that flips many
+  windows can flood the desktop or spend another pane's notice. The burst budget is shared across that instance's panes,
   not across independent kitty processes. A first-seen window never notifies or rings the bell (startup cannot replay history).
-- **Bounded processes.** Each notification helper lives at most 30 s, in its own session; at most ~15 per kitty instance can exist.
+- **Bounded processes.** One helper serves all notices of a kitty and ends 5 seconds after the last one went. A notice that needs you stays in the desktop's list until you answer, look, or the agent moves on; any other is withdrawn 30 seconds after its latest replacement. kirX asks the desktop to end the popup after 20 seconds, and for a notice that needs you not to end it at all (timeout 0). Only the D-Bus connection that gave an ID receives a replacement or close request. The helper forgets the ID on dismissal. No notification ID is saved to disk.
 - **Private mode.** The body can contain what is on your screen (a command, a path), and some daemons keep a
   history or show notifications on the lock screen. `touch ~/.local/state/kittymux/notify-private` (or
   `KITTYMUX_NOTIFY_PRIVATE=1`) reduces every notification to "<agent> needs you" with a generic line.
