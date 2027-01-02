@@ -381,6 +381,28 @@ print("fine")
 
 
 class Compared(unittest.TestCase):
+    def test_exact_text_widths_agree_and_callers_keep_integer_boxes(self):
+        code = """
+import kittymux_paint as dp, kittymux_tabhover as th, kittymux_cardpx as cp, kittymux_theme as theme
+pal = theme.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
+for scale in (1.0, 1.33):
+    surf = dp.Surface(200, 60)
+    pt = dp.Painter(dp.Canvas(surf), scale, pal)
+    lines, w, h = th._label(pt, "Redesign the pricing page", 180 * scale)
+    assert isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0, (w, h)
+    mw = cp.menu_width([{"title": "Rename…", "right": "ctrl+shift+e", "group": "Actions", "detail": "", "checked": False}], scale, pal, None)
+    assert isinstance(mw, int) and mw >= cp.MIN_CARD_W, mw
+    for text in ("infra", "web", "api", "site", "Esc Close"):
+        sw, sh = pt.size(pt.layout(text, 11.5, family=dp.UI_FONT, tnum=True))
+        assert isinstance(sw, (int, float)) and isinstance(sh, int) and sw > 0 and sh > 0
+print("ok")
+"""
+        for painter in ("cairo", "rust"):
+            rc, out = python(code, painter)
+            if rc != 0 and not CI and ("no painter" in out or "cannot be loaded" in out or "is not there" in out):
+                self.skipTest(out)
+            self.assertEqual((rc, out), (0, "ok"), painter)
+
     def test_both_painters_draw_the_same(self):
         try:
             import numpy  # noqa: F401
