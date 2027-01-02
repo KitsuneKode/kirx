@@ -131,11 +131,16 @@ impl Client {
         let (ctrl, token) = Control::open(&self.endpoint, ws, &self.token)?;
         self.control = Some(ctrl);
         self.token = token;
+        self.adopt(query)
+    }
+    /// The terminal at the other end of a new control connection: size, ports and status.
+    pub fn adopt(&mut self, query: Option<&str>) -> Result<()> {
         if let Some(query) = query {
             let (sid, bid) = self.resolve(query)?;
             if !sid.is_string() || !bid.is_string() {
                 return Err(Error::Protocol("invalid terminal target"));
             }
+            self._claim = crate::keep::claim(bid.as_str().unwrap())?;
             self.target = json!({"session_id":sid,"block_id":bid});
         } else {
             self.call(

@@ -1,4 +1,5 @@
 //! Bracketed paste, doubled detach, and terminal replies split across reads.
+use memchr::memmem::find;
 use regex_lite::Regex;
 use std::{
     sync::OnceLock,
@@ -19,25 +20,6 @@ pub fn from_a_person(text: &str) -> bool {
     !replies().replace_all(text, "").is_empty()
 }
 
-/// What kitty answers to a question that the Rex server has already answered itself. A program must not hear both: the second
-/// answer would arrive after it stopped listening, and end up as text at the prompt. Focus is no answer, and what only
-/// kitty knows (notifications, pointer shapes, several cursors, the clipboard by OSC 52) passes.
-fn echoes() -> &'static Regex {
-    static ECHOES: OnceLock<Regex> = OnceLock::new();
-    ECHOES.get_or_init(|| {
-        Regex::new(concat!(
-            r"\x1b(?:\[(?:\d+;\d+R|[?>=][\d;:]*[cRnu]|\??[\d;]*\$y|[\d;]+[nt])",
-            r"|(?:\](?:4|10|11|12|21|5522);|P|_)[^\x07\x1b]*(?:\x07|\x1b\\))"
-        ))
-        .unwrap()
-    })
-}
-/// The start of a sequence whose end has not been read yet. A lone ESC is the key.
-fn unfinished() -> &'static Regex {
-    static UNFINISHED: OnceLock<Regex> = OnceLock::new();
-    UNFINISHED
-        .get_or_init(|| Regex::new(r"\x1b(?:\[[?>=]?[\d;:]*\$?|[\]P_][^\x07\x1b]*\x1b?)$").unwrap())
-}
 /// Asks kitty for the colours the server needs to answer for it. The answer never reaches the program.
 pub const COLORS: &str = "\x1b]21;foreground=?;background=?;cursor=?;0=?;1=?;2=?;3=?;4=?;5=?;6=?;7=?;8=?;9=?;10=?;11=?;12=?;13=?;14=?;15=?\x1b\\";
 
@@ -74,6 +56,10 @@ pub struct Input {
     pub plain: bool,
     /// Kitty's colours, once it has said them.
     pub theme: Option<serde_json::Value>,
+    /// How long its answer to COLORS is waited for.
+    pub asked: Option<Instant>,
+    /// Clipboard writes of the program that Rex has confirmed already, and kitty will too.
+    pub copies: u32,
     tail: Vec<u8>,
     utf: Vec<u8>,
     pending: Vec<u8>,
@@ -140,50 +126,57 @@ impl Input {
         }
         false
     }
-    /// An ordinary tab's input: everything a person does, at once.
+    /// An ordinary tab's input: every byte as it is, at once. Only kitty's answer to what we asked, and its word on a copy
+    /// that Rex has confirmed, are ours. Rex takes text only, so a byte that is none becomes U+FFFD.
     fn keep(&mut self, bytes: &[u8]) -> String {
         let late = bytes.is_empty();
         self.utf.extend_from_slice(bytes);
-        let whole = match std::str::from_utf8(&self.utf) {
-            Err(e) if e.error_len().is_none() && !late => e.valid_up_to(),
-            _ => self.utf.len(),
-        };
-        self.held
-            .push_str(&String::from_utf8_lossy(&self.utf[..whole]));
+        self.flush = None;
+        self.asked = self.asked.filter(|t| Instant::now() < *t);
+        let mut whole = self.utf.len();
+        for (head, mine) in [
+            ("\x1b]21;", self.asked.is_some()),
+            ("\x1b]5522;", self.copies > 0),
+        ] {
+            let Some(at) = find(&self.utf, head.as_bytes()).filter(|_| mine) else {
+                let mut n = (2..head.len()).rev();
+                let part = n.find(|n| self.utf.ends_with(&head.as_bytes()[..*n]));
+                if let Some(n) = part.filter(|_| mine && !late) {
+                    whole = whole.min(self.utf.len() - n);
+                }
+                continue;
+            };
+            let body = &self.utf[at + head.len()..];
+            let end = memchr::memchr2(7, 27, body).filter(|n| body[*n] == 7 || n + 1 < body.len());
+            let Some(end) = end.map(|n| at + head.len() + n) else {
+                whole = if late { whole } else { whole.min(at) };
+                continue;
+            };
+            let end = (end + if self.utf[end] == 7 { 1 } else { 2 }).min(self.utf.len());
+            let answer = String::from_utf8_lossy(&self.utf[at..end]).into_owned();
+            let ours = if head.contains("21") {
+                self.theme = theme(&answer).or(self.theme.take());
+                theme(&answer).is_some() && self.asked.take().is_some()
+            } else {
+                answer.contains("type=write")
+            };
+            if ours {
+                self.copies -= u32::from(!head.contains("21"));
+                self.utf.drain(at..end);
+                whole = self.utf.len();
+            }
+        }
+        if let Err(e) = std::str::from_utf8(&self.utf[..whole]) {
+            if e.error_len().is_none() && !late {
+                whole = e.valid_up_to();
+            }
+        }
+        let text = String::from_utf8_lossy(&self.utf[..whole]).into_owned();
         self.utf.drain(..whole);
-        let text = std::mem::take(&mut self.held);
-        let mut out = String::with_capacity(text.len());
-        let mut rest = text.as_str();
-        loop {
-            let (edge, next) = if self.paste {
-                ("\x1b[201~", false)
-            } else {
-                ("\x1b[200~", true)
-            };
-            let (part, after) = match rest.find(edge) {
-                Some(i) => (&rest[..i], Some(&rest[i..])),
-                None => (rest, None),
-            };
-            if self.paste {
-                out.push_str(part);
-            } else {
-                let found = echoes().find_iter(part).find_map(|m| theme(m.as_str()));
-                self.theme = found.or(self.theme.take());
-                out.push_str(&echoes().replace_all(part, ""));
-            }
-            let Some(after) = after else { break };
-            out.push_str(edge);
-            self.paste = next;
-            rest = &after[edge.len()..];
+        if !self.utf.is_empty() {
+            self.flush = Some(Instant::now() + Duration::from_millis(50));
         }
-        if !late {
-            if let Some(cut) = unfinished().find(&out).map(|m| m.start()) {
-                self.held = out.split_off(cut);
-            }
-        }
-        let waits = !self.held.is_empty() || !self.utf.is_empty();
-        self.flush = waits.then(|| Instant::now() + Duration::from_millis(50));
-        out
+        text
     }
     pub fn feed(&mut self, bytes: &[u8], owned: bool) -> (String, bool, bool) {
         if self.plain {
@@ -267,13 +260,13 @@ fn answers_at_every_split() {
 }
 
 #[test]
-fn an_ordinary_tab_hears_one_answer_and_every_key() {
+fn an_ordinary_tab_sends_every_byte() {
     let mut input = Input {
         plain: true,
         ..Input::default()
     };
-    // A key waits for nothing.
-    for key in [
+    // Nothing waits, and nothing that looks like an answer is taken away.
+    for text in [
         "a",
         "\x1b",
         "\x1c",
@@ -283,45 +276,51 @@ fn an_ordinary_tab_hears_one_answer_and_every_key() {
         "\x1b[<0;3;4M",
         "\x1b[I",
         "é",
-    ] {
-        assert_eq!(input.feed(key.as_bytes(), true).0, key);
-        assert_eq!(input.deadline(), None, "{key:?}");
-    }
-    for answer in [
+        "\x1b[",
+        "\x1b]",
+        "\x1b[1;5R!",
         "\x1b[12;40R",
         "\x1b[?62;52;c",
-        "\x1b[>1;4000;51c",
-        "\x1b[?2026;2$y",
-        "\x1b[6;15;9t",
         "\x1b]11;rgb:0d0d/1111/1717\x1b\\",
-        "\x1bP1+r544e=78\x1b\\",
+        "\x1bP text \x07!",
         "\x1b_Gi=31;OK\x1b\\",
-    ] {
-        for i in 2..answer.len() {
-            let a = input.feed(&answer.as_bytes()[..i], true).0;
-            let b = input.feed(format!("{}x", &answer[i..]).as_bytes(), true).0;
-            assert_eq!(a + &b, "x", "{answer:?} cut at {i}");
-        }
-    }
-    // What the server cannot answer, and what was pasted, goes through.
-    for text in [
         "\x1b]99;i=1:p=?;a=focus\x1b\\",
-        "\x1b]22;0\x1b\\",
-        "\x1b]52;c;aGk=\x1b\\",
-        "\x1b[200~\x1b[1;1R\x1b[201~",
+        "\x1b]5522;type=write:status=DONE\x1b\\",
+        "\0",
     ] {
         assert_eq!(input.feed(text.as_bytes(), true).0, text);
+        assert_eq!(input.deadline(), None, "{text:?}");
     }
-    // An unfinished sequence is given up after a moment, never lost.
-    assert_eq!(input.feed(b"\x1b[", true).0, "");
-    assert!(input.deadline().is_some());
-    assert_eq!(input.feed(b"", true).0, "\x1b[");
+    let (a, b) = "é".as_bytes().split_at(1);
+    assert_eq!(input.feed(a, true).0, "");
+    assert_eq!(input.feed(b, true).0, "é");
+    assert_eq!(input.feed(b"a\xffb", true).0, "a\u{fffd}b");
+    // Our own question is answered to us, once.
     let mut answer = "\x1b]21;foreground=rgb:dd/dd/dd;background=rgb:00/01/02;cursor=".to_string();
     for i in 0..16 {
         answer += &format!(";{i}=rgb:0{i:x}/00/00");
     }
-    assert_eq!(input.feed((answer + "\x1b\\").as_bytes(), true).0, "");
-    assert_eq!(input.theme.take().unwrap()["background"], "#000102");
-    input.feed(b"\x1b]21;foreground=rgb:dd/dd/dd\x1b\\", true);
-    assert!(input.theme.is_none());
+    answer += "\x1b\\";
+    for cut in 2..answer.len() {
+        input.asked = Some(Instant::now() + Duration::from_secs(9));
+        let a = input
+            .feed(format!("x{}", &answer[..cut]).as_bytes(), true)
+            .0;
+        let b = input
+            .feed(format!("{}y", &answer[cut..]).as_bytes(), true)
+            .0;
+        assert_eq!(a + &b, "xy", "cut at {cut}");
+        assert_eq!(input.theme.take().unwrap()["background"], "#000102");
+    }
+    assert_eq!(input.feed(answer.as_bytes(), true).0, answer);
+    input.copies = 1;
+    let done = "\x1b]5522;type=write:status=DONE\x1b\\";
+    assert_eq!(
+        input.feed(format!("a{done}b{done}").as_bytes(), true).0,
+        format!("ab{done}")
+    );
+    input.copies = 1;
+    assert_eq!(input.feed(b"\x1b]552", true).0, "");
+    assert!(input.deadline().is_some());
+    assert_eq!(input.feed(b"", true).0, "\x1b]552");
 }

@@ -1,5 +1,5 @@
 //! Strip Rex's snapshot and private APCs. Only insert a status between VT sequences.
-use crate::{tty::Tty, wire::MAX, Error, Result};
+use crate::{tty::Tty, vt, wire::MAX, Error, Result};
 use memchr::{memchr, memmem::find};
 use serde_json::{json, Value};
 
@@ -21,11 +21,19 @@ impl Stream {
             ..Self::default()
         }
     }
+    /// The same, from a place where `received` bytes were read already.
+    pub fn at(nonce: u64, received: u64) -> Self {
+        Self {
+            received,
+            live: true,
+            ..Self::new(nonce)
+        }
+    }
     pub fn feed(&mut self, data: &[u8], out: &mut Output) -> Result<Option<Value>> {
         self.received += data.len() as u64;
         if self.tail.is_empty() && memchr(27, data).is_none() {
             if self.live {
-                out.write(data)?;
+                out.program(data)?;
             }
             return Ok(None);
         }
@@ -39,13 +47,13 @@ impl Stream {
                     .find(|&n| bytes.ends_with(&APC[..n]))
                     .unwrap_or(0);
                 if self.live {
-                    out.write(&bytes[..bytes.len() - partial])?;
+                    out.program(&bytes[..bytes.len() - partial])?;
                 }
                 bytes = &bytes[bytes.len() - partial..];
                 break;
             };
             if self.live {
-                out.write(&bytes[..i])?;
+                out.program(&bytes[..i])?;
             }
             bytes = &bytes[i..];
             let offset = self.scanned.max(APC.len());
@@ -203,6 +211,8 @@ pub struct Output {
     ports: Ports,
     link: &'static str,
     records: Vec<(String, usize, Value)>,
+    /// Between a kept tab's program and kitty.
+    pub filter: Option<vt::Filter>,
 }
 
 impl Output {
@@ -215,7 +225,22 @@ impl Output {
             ports: Ports::default(),
             link: "",
             records: Vec::new(),
+            filter: None,
         }
+    }
+    /// What the program printed.
+    pub fn program(&mut self, data: &[u8]) -> Result<()> {
+        let Some(mut filter) = self.filter.take() else {
+            return self.write(data);
+        };
+        let mut result = Ok(());
+        filter.feed(data, &mut |bytes| {
+            if result.is_ok() {
+                result = self.write(bytes)
+            }
+        });
+        self.filter = Some(filter);
+        result
     }
     pub fn write(&mut self, data: &[u8]) -> Result<()> {
         if data.is_empty() {

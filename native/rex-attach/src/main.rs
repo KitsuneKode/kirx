@@ -5,8 +5,10 @@ mod input;
 mod keep;
 mod output;
 mod tty;
+mod vt;
 mod wire;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use control::rows;
 use hold::Hold;
 use serde_json::{json, Value};
 use std::{
@@ -34,6 +36,61 @@ fn patience() -> Duration {
 /// A server on TCP is asked after this long a silence, and has this long to answer.
 const QUIET: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(10);
+/// As much of a picture as Rex puts into one answer.
+const PART: u32 = 900_000;
+/// A colour nobody uses, by a shade: the mark in a stream that says where a picture was taken.
+const MARK: &str = "254=#e4e4e3";
+/// A screen as a new pane has it.
+const CLEAN: &[u8] =
+    b"\x1b[?1049l\x1b[!p\x1b[?1000;1002;1003;1004;1006;2004l\x1b[=0u\x1b[0m\x1b[2J\x1b[H";
+
+/// What came from a stream, until there is enough of it.
+fn collect(
+    ws: &mut Ws,
+    raw: &mut Raw,
+    until: Instant,
+    enough: impl Fn(&Raw) -> bool,
+) -> Result<()> {
+    loop {
+        while let Some((_, body)) = ws.message()? {
+            raw.add(&body);
+        }
+        if enough(raw) {
+            return Ok(());
+        }
+        tty::readable(ws.fd(), until)?;
+        ws.read()?;
+    }
+}
+/// Everything that is on its way.
+fn quiet(ws: &mut Ws, raw: &mut Raw) -> Result<()> {
+    let until = deadline();
+    loop {
+        let was = raw.bytes.len();
+        let pause = Instant::now() + Duration::from_millis(15);
+        match collect(ws, raw, pause.min(until), |raw| raw.bytes.len() > was) {
+            Ok(()) if Instant::now() < until => (),
+            Ok(()) | Err(Error::Io(io::ErrorKind::TimedOut)) => return Ok(()),
+            Err(err) => return Err(err),
+        }
+    }
+}
+/// How its program ended. Of a signal Rex says only that there was one.
+fn exit_code(last: &Value) -> i32 {
+    match last["exit_code"].as_i64().unwrap_or(0) {
+        code if code < 0 => 128,
+        code => code as i32,
+    }
+}
+/// The first words on a data connection.
+fn ticket(answer: &Value) -> Result<Vec<u8>> {
+    let ticket = answer["ticket"].as_str().unwrap_or("");
+    let ticket = ticket.replace('+', "-").replace('/', "_");
+    let raw = URL_SAFE_NO_PAD.decode(ticket.trim_end_matches('='));
+    let raw = raw.ok().filter(|v| v.len() == 16);
+    let raw = raw.ok_or(Error::Protocol("invalid Rex data ticket"))?;
+    Ok([&[1], &raw[..]].concat())
+}
 #[derive(Debug, Copy, Clone)]
 enum Error {
     Io(io::ErrorKind),
@@ -106,6 +163,46 @@ struct Client {
     stream: output::Stream,
     /// It stands in for an ordinary tab: it ends without a word when its program does, and takes no key for itself.
     kept: Option<keep::View>,
+    /// The picture was of a program on the alternate screen, and the screen under it is not known.
+    blind: bool,
+    exit: Option<Value>,
+    /// Rex's empty shells in place of what ran here. All of them: one it is told to close is back when Rex is killed soon after.
+    spare: Vec<Value>,
+    /// When to look at them again, and how often yet.
+    look: Option<(Instant, u8)>,
+    _claim: Option<std::fs::File>,
+}
+
+/// A raw stream, and Rex's messages in it.
+struct Raw {
+    bytes: Vec<u8>,
+    nonce: String,
+    messages: Vec<(usize, usize, Value)>,
+    scanned: usize,
+}
+impl Raw {
+    fn add(&mut self, more: &[u8]) {
+        self.bytes.extend_from_slice(more);
+        let (from, head) = (self.scanned, self.nonce.len() + 8);
+        for (a, b, message) in vt::messages(&self.bytes[from..], &self.nonce) {
+            self.messages.push((from + a, from + b, message));
+        }
+        let end = self.messages.last().map_or(0, |m| m.1).max(from);
+        let open = memchr::memmem::rfind(&self.bytes[end..], b"\x1b_rex1;");
+        let tail = self.bytes.len().saturating_sub(head);
+        self.scanned = open.map_or(tail, |n| tail.min(end + n)).max(end);
+    }
+    fn first(&self, kind: &str) -> Option<&(usize, usize, Value)> {
+        self.messages.iter().find(|m| m.2["type"] == kind)
+    }
+    /// Did the program print nothing before this place?
+    fn silent(&self, to: usize) -> bool {
+        let Some(first) = self.first("resize") else {
+            return false;
+        };
+        let ours = self.messages.iter().filter(|m| m.0 > first.0 && m.1 <= to);
+        ours.map(|m| m.1 - m.0).sum::<usize>() == to - first.1
+    }
 }
 
 impl Client {
@@ -123,41 +220,217 @@ impl Client {
             welcome: None,
             stream: Default::default(),
             kept: None,
+            blind: false,
+            exit: None,
+            spare: Vec::new(),
+            look: None,
+            _claim: None,
         })
     }
-    fn fresh(&mut self, hold: Option<&mut Hold>) -> Result<Option<Value>> {
+    fn tab(endpoint: Endpoint, control: control::Control, target: Value) -> Result<Self> {
+        let mut client = Self::new(endpoint)?;
+        client.keys.plain = true;
+        client.out.filter = Some(Default::default());
+        client.control = Some(control);
+        client.target = target;
+        Ok(client)
+    }
+    /// The viewer of a new terminal, before anything runs in it: the stream is open, so nothing it prints is missed.
+    fn first(
+        endpoint: Endpoint,
+        control: control::Control,
+        target: Value,
+        size: tty::Size,
+    ) -> Result<Self> {
+        let mut client = Self::tab(endpoint, control, target)?;
+        client.size = size;
+        client.own("request")?;
+        client.resize()?;
+        let (ws, welcome) = client.dial()?;
+        client.stream = output::Stream::new(welcome.nonce);
+        client.welcome = Some(welcome);
+        client.data = Some(ws);
+        Ok(client)
+    }
+    /// The viewer of one that runs.
+    fn watch(endpoint: Endpoint, control: control::Control, view: keep::View) -> Result<Self> {
+        let mut client = Self::tab(endpoint, control, view.target())?;
+        client.adopt(None)?;
+        client.show(view)?;
+        client.exit = client.picture(None)?;
+        Ok(client)
+    }
+    fn show(&mut self, view: keep::View) -> Result<()> {
+        self.out.write(view.name().as_bytes())?;
+        self.out.write(input::COLORS.as_bytes())?;
+        self.keys.asked = Some(Instant::now() + Duration::from_secs(2));
+        self.kept = Some(view);
+        Ok(())
+    }
+    /// Until its program ends: with its exit code.
+    fn stay(&mut self) -> Result<i32> {
+        let exit = self.exit.take();
+        Ok(self.steer(exit)?.map_or(0, |v| exit_code(&v)))
+    }
+    /// A stream from now on: a snapshot, then everything the program prints.
+    fn dial(&mut self) -> Result<(Ws, Welcome)> {
         let mut args = self.target.clone();
         args["data_ref_id"] = json!("terminal");
         args["subprotocol"] = json!(DATA);
         let res = self.call("data.connect", args)?;
-        let ticket = res["ticket"]
-            .as_str()
-            .unwrap_or("")
-            .replace('+', "-")
-            .replace('/', "_");
-        let raw = URL_SAFE_NO_PAD
-            .decode(ticket.trim_end_matches('='))
-            .ok()
-            .filter(|v| v.len() == 16)
-            .ok_or(Error::Protocol("invalid Rex data ticket"))?;
-        let mut hello = vec![1];
-        hello.extend(raw);
+        open_data(Ws::open(&self.endpoint, DATA)?, &ticket(&res)?)
+    }
+
+    /// What a program that runs has on its screen, and its history, painted as it was at one place in its stream. The stream
+    /// goes on from exactly that place. Rex does not say where a picture belongs, so it is taken between two marks: a change
+    /// of colours leaves one in the stream, and a program does not notice. With nothing between them, the picture belongs there.
+    fn picture(&mut self, hold: Option<&mut Hold>) -> Result<Option<Value>> {
         let process = self.terminal("com.superlogical.terminal.process", json!({}))?;
-        if let Some(view) = &mut self.kept {
-            if !view.shows(&process, &mut self.out)? {
-                return Err(Error::Gone);
+        let view = self.kept.as_ref().unwrap();
+        if !view.shows(&process) {
+            return Err(Error::Gone);
+        }
+        if let Some(mut old) = self.data.take() {
+            old.close();
+        }
+        let until = deadline();
+        let (mut ws, welcome) = loop {
+            match self.dial() {
+                Err(Error::Rejected(2)) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(5)); // the old stream is not closed yet
+                }
+                dialed => break dialed?,
+            }
+        };
+        let mut raw = Raw {
+            bytes: Vec::new(),
+            nonce: welcome.nonce.to_string(),
+            messages: Vec::new(),
+            scanned: 0,
+        };
+        // The picture has no title in it, and the program will not send it again.
+        let title = self.terminal("com.superlogical.terminal.title", json!({}));
+        collect(&mut ws, &mut raw, until, |raw| {
+            raw.first("resize").is_some()
+        })?;
+        let theme = raw.messages.iter().rev().find(|m| m.2["type"] == "theme");
+        let mut theme = theme.map_or(json!({}), |m| m.2.clone());
+        theme.as_object_mut().unwrap().remove("type");
+        let mut mark = theme.clone();
+        let mut palette = rows(&theme["palette"]).to_vec();
+        palette.push(MARK.into());
+        mark["palette"] = palette.into();
+        let (mut frozen, mut seen) = (None, 0);
+        for round in 0.. {
+            let marked = self.owned && self.colours(&mark);
+            if !marked {
+                quiet(&mut ws, &mut raw)?;
+            }
+            let before = raw.bytes.len();
+            let screen = self.terminal(
+                "com.superlogical.terminal.format",
+                json!({"format":"vt","extra_cursor":true,"extra_modes":true,"extra_style":true,
+                "extra_scrolling_region":true,"extra_kitty_keyboard":true,"extra_charsets":true,
+                "max_bytes":PART}),
+            )?;
+            let (place, next, exact) = if marked && self.colours(&theme) {
+                let pair = |raw: &Raw| {
+                    let mut themes = raw.messages[seen..]
+                        .iter()
+                        .filter(|m| m.2["type"] == "theme");
+                    let a = themes.find(|m| rows(&m.2["palette"]).iter().any(|c| c == MARK))?;
+                    Some((a.0, a.1, themes.next()?.0))
+                };
+                collect(&mut ws, &mut raw, until, |raw| pair(raw).is_some())?;
+                let (start, from, to) = pair(&raw).unwrap();
+                seen = raw.messages.iter().position(|m| m.0 == to).unwrap() + 1;
+                (start, from, from == to)
+            } else {
+                // Somebody else decides its colours. A terminal that is held and silent will do.
+                quiet(&mut ws, &mut raw)?;
+                let silent = before == raw.bytes.len();
+                (before, before, frozen.is_some() && silent)
+            };
+            if !exact && round < 8 {
+                frozen = frozen.or_else(|| {
+                    let terminal = self.kept.as_ref().unwrap().terminal();
+                    terminal.and_then(keep::Freeze::new)
+                });
+                continue;
+            }
+            drop(frozen);
+            let first = raw.first("resize").map_or(0, |m| m.0);
+            let about = vt::rows(&raw.bytes[..first]).filter(|_| raw.silent(place));
+            let content = self.whole(&screen)?;
+            self.out.painted = true;
+            if let Some(hold) = hold {
+                self.leave(hold)?;
+            }
+            self.out.filter = Some(Default::default());
+            self.out.finish()?;
+            self.out.write(CLEAN)?;
+            self.forget()?;
+            if let Ok(title) = title {
+                let title = title["title"].as_str().unwrap_or("");
+                if !title.is_empty() && !title.contains(char::is_control) {
+                    self.out.write(format!("\x1b]2;{title}\x1b\\").as_bytes())?;
+                }
+            }
+            let modes = &content.as_bytes()[..content.len().min(512)];
+            self.blind = ["\x1b[?1049h", "\x1b[?1047h", "\x1b[?47h"]
+                .iter()
+                .any(|m| memchr::memmem::find(modes, m.as_bytes()).is_some());
+            let marks = about.and_then(|rows| vt::marked(&content, &rows));
+            self.out
+                .program(marks.as_ref().unwrap_or(&content).as_bytes())?;
+            self.stream = output::Stream::at(welcome.nonce, next as u64);
+            self.welcome = Some(welcome);
+            self.data = Some(ws);
+            let exit = self.stream.feed(&raw.bytes[next..], &mut self.out)?;
+            return Ok(exit.or(process.get("last_exit").filter(|v| !v.is_null()).cloned()));
+        }
+        unreachable!()
+    }
+    fn colours(&mut self, theme: &Value) -> bool {
+        self.terminal("com.superlogical.terminal.set_theme", theme.clone())
+            .is_ok()
+    }
+    /// All of a formatted screen.
+    fn whole(&mut self, screen: &Value) -> Result<String> {
+        let content = screen["content"].as_str();
+        let mut all = content
+            .ok_or(Error::Protocol("invalid terminal format"))?
+            .to_owned();
+        let Some(id) = screen.get("id").filter(|_| screen["eof"] != true) else {
+            return Ok(all);
+        };
+        loop {
+            let args = json!({"id":id,"offset":all.len(),"max_bytes":PART});
+            let blob = self.terminal("com.superlogical.terminal.blob_read", args)?;
+            let part = blob["data"]
+                .as_str()
+                .ok_or(Error::Protocol("invalid terminal part"))?;
+            all.push_str(part);
+            if blob["eof"] == true {
+                return Ok(all);
+            }
+            if part.is_empty() {
+                return Err(Error::Protocol(
+                    "Rex terminal format returned an empty part",
+                ));
             }
         }
+    }
+    fn fresh(&mut self, hold: Option<&mut Hold>) -> Result<Option<Value>> {
         if self.kept.is_some() {
-            // The picture has no title in it, and the program will not send it again.
-            let title = self.terminal("com.superlogical.terminal.title", json!({}));
-            let title = title
-                .as_ref()
-                .map_or("", |t| t["title"].as_str().unwrap_or(""));
-            if !title.is_empty() && !title.contains(char::is_control) {
-                self.out.write(format!("\x1b]2;{title}\x1b\\").as_bytes())?;
-            }
+            return self.picture(hold);
         }
+        let mut args = self.target.clone();
+        args["data_ref_id"] = json!("terminal");
+        args["subprotocol"] = json!(DATA);
+        let res = self.call("data.connect", args)?;
+        let hello = ticket(&res)?;
+        let process = self.terminal("com.superlogical.terminal.process", json!({}))?;
         let screen = self.terminal(
             "com.superlogical.terminal.format",
             json!({"format":"vt","extra_cursor":true,"extra_modes":true,
@@ -174,32 +447,8 @@ impl Client {
             self.forget()?;
         }
         self.out.write(b"\x1b[!p\x1b[2J\x1b[H")?;
-        let content = screen["content"]
-            .as_str()
-            .ok_or(Error::Protocol("invalid terminal format"))?;
+        let content = self.whole(&screen)?;
         self.out.write(content.as_bytes())?;
-        let mut offset = content.len();
-        if let Some(id) = screen.get("id").filter(|_| screen["eof"] != true) {
-            loop {
-                let blob = self.terminal(
-                    "com.superlogical.terminal.blob_read",
-                    json!({"id":id,"offset":offset,"max_bytes":49152}),
-                )?;
-                let part = blob["data"]
-                    .as_str()
-                    .ok_or(Error::Protocol("invalid terminal part"))?;
-                self.out.write(part.as_bytes())?;
-                if blob["eof"] == true {
-                    break;
-                }
-                if part.is_empty() {
-                    return Err(Error::Protocol(
-                        "Rex terminal format returned an empty part",
-                    ));
-                }
-                offset += part.len();
-            }
-        }
         Ok(process.get("last_exit").filter(|v| !v.is_null()).cloned())
     }
 
@@ -314,6 +563,9 @@ impl Client {
         Ok(None)
     }
     fn input(&mut self, bytes: &[u8]) -> Result<()> {
+        if let Some(filter) = &mut self.out.filter {
+            self.keys.copies += std::mem::take(&mut filter.copies);
+        }
         let (text, take, detach) = self.keys.feed(bytes, self.owned);
         if let Some(theme) = self.keys.theme.take() {
             match self.terminal("com.superlogical.terminal.set_theme", theme) {
@@ -358,12 +610,16 @@ impl Client {
         }
     }
     fn follow(&mut self, query: &str) -> Result<()> {
-        let query = self.kept.is_none().then_some(query);
-        self.connect(query, None)?;
-        let mut exit = self.fresh(None)?;
-        if self.kept.is_some() {
-            self.out.write(input::COLORS.as_bytes())?;
-        }
+        self.connect(Some(query), None)?;
+        let exit = self.fresh(None)?;
+        let exit = self.steer(exit)?;
+        let detail = exit
+            .and_then(|v| v["exit_code"].as_u64())
+            .map_or(String::new(), |c| format!(" (exit {c})"));
+        self.wait_key(&format!("Rex terminal exited{detail}."))
+    }
+    /// Show it and send what is typed, until its program ends.
+    fn steer(&mut self, mut exit: Option<Value>) -> Result<Option<Value>> {
         let mut answer = None; // the line must carry something by then
         let tunnel = matches!(self.endpoint, Endpoint::Tcp(..));
         // A picture is made for one size. A pane that changes its size in the same moment, as all do while a window opens, would
@@ -372,7 +628,15 @@ impl Client {
         let mut ask = Instant::now() + QUIET; // when a server at the end of a tunnel is asked whether it is still there
         while exit.is_none() {
             // Drain read-ahead on both connections BEFORE sleeping indefinitely.
-            match self.output() {
+            let output = self.output();
+            if let (Some(view), Some(filter)) = (&mut self.kept, &mut self.out.filter) {
+                let _ = view.prompts(filter.prompt); // for later only
+                if std::mem::take(&mut filter.left) && std::mem::take(&mut self.blind) {
+                    exit = self.picture(None)?; // the screen under the program, which Rex could not tell us before
+                    continue;
+                }
+            }
+            match output {
                 Ok(Some(event)) => {
                     exit = Some(event);
                     break;
@@ -382,14 +646,16 @@ impl Client {
                     // Closed on purpose, when the server is still there to say so.
                     let asked = self.terminal("com.superlogical.terminal.process", json!({}));
                     if matches!(asked, Err(Error::Declined(..))) {
-                        return Ok(());
+                        return Ok(None);
                     }
                     self.control = None;
                     exit = self.recover(true)?;
                     continue;
                 }
                 Err(Error::Closed(1000 | 4000)) => {
-                    return self.wait_key("Rex terminal block closed.")
+                    return self
+                        .wait_key("Rex terminal block closed.")
+                        .and(Err(Error::Detach))
                 }
                 Err(Error::Io(_) | Error::Closed(0)) => {
                     exit = self.recover(false)?;
@@ -403,6 +669,19 @@ impl Client {
             }
             let mut off = false;
             let step = (|| {
+                if let Some((_, tries)) = self.look.take_if(|t| t.0 <= Instant::now()) {
+                    let ask = |client: &mut Self, one: &Value| {
+                        keep::unused(|method, args| client.call(method, args), one)
+                    };
+                    let left = self
+                        .spare
+                        .clone()
+                        .iter()
+                        .filter(|one| !ask(self, one))
+                        .count();
+                    let next = Instant::now() + Duration::from_secs(2);
+                    self.look = (tries > 1 && left > 0).then_some((next, tries - 1));
+                }
                 if self.keys.unsent.is_some() {
                     self.drain(false)?;
                     self.send_key()?;
@@ -414,7 +693,11 @@ impl Client {
                     self.out.tty.clock(),
                 ];
                 let due = answer.or_else(|| tunnel.then_some(ask));
-                let first = [self.keys.deadline(), due].into_iter().flatten().min();
+                let look = self.look.map(|t| t.0);
+                let first = [self.keys.deadline(), due, look]
+                    .into_iter()
+                    .flatten()
+                    .min();
                 let [input, ctrl, data, clock, resize] = self.out.tty.ready(fds, first)?;
                 if ctrl || data {
                     answer = None;
@@ -439,7 +722,7 @@ impl Client {
                 }
                 if resize {
                     self.resize()?;
-                    off = self.kept.is_some() && Instant::now() < young;
+                    off = self.kept.is_some() && self.out.painted && Instant::now() < young;
                 }
                 let mut buf = [0; 4096];
                 if input {
@@ -453,10 +736,9 @@ impl Client {
                 Ok(false)
             })();
             let step = match step {
-                Ok(false) if off => self.forget().and_then(|()| {
-                    self.data = None; // Rex gives a viewer one stream
-                    exit = self.fresh(None)?;
-                    Ok(false)
+                Ok(false) if off => self.picture(None).map(|over| {
+                    exit = over;
+                    false
                 }),
                 step => step,
             };
@@ -471,13 +753,7 @@ impl Client {
                 Err(e) => return Err(e),
             }
         }
-        if self.kept.is_some() {
-            return Ok(());
-        }
-        let detail = exit
-            .and_then(|v| v["exit_code"].as_u64())
-            .map_or(String::new(), |c| format!(" (exit {c})"));
-        self.wait_key(&format!("Rex terminal exited{detail}."))
+        Ok(exit)
     }
     fn close(&mut self) {
         if let Some(data) = &mut self.data {
@@ -557,19 +833,6 @@ fn attach(endpoint: Endpoint, query: String) -> Result<()> {
     let result = client.run(&query);
     client.close();
     result
-}
-/// The same for a kept terminal. Its view comes back, to say what it was.
-fn show(endpoint: Endpoint, view: keep::View) -> (Option<keep::View>, Result<()>) {
-    let mut client = match Client::new(endpoint) {
-        Ok(client) => client,
-        Err(err) => return (Some(view), Err(err)),
-    };
-    client.keys.plain = true;
-    client.target = view.target();
-    client.kept = Some(view);
-    let result = client.run("");
-    client.close();
-    (client.kept.take(), result)
 }
 fn main() {
     let mut given = env::args_os().skip(1);
