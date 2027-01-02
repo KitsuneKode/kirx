@@ -134,7 +134,7 @@ resized = root / "home/resized"
 resized.unlink(missing_ok=True)
 strip = (W//2-148, H//2-140, W//2+148, H//2+140)
 bad = 0
-ui_scale = round(scale * 8) / 8
+ui_scale = round(scale * 36) / 36
 opening_top = None
 # The pointer rests on a sidebar row, which stays lit until the menu is drawn: a lit row is not yet a menu. Look below it.
 row = (8, round(77*scale), 90, round(107*scale))

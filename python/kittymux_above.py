@@ -206,7 +206,7 @@ class Layer:
             width, height, _, atlas, inset = view
             cw, ch = min(width, self.size[0]), min(height, self.size[1])
             left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, inset,
-                                       scale=getattr(self, "menu_scale", 1))
+                                       scale=getattr(self, "menu_scale", view[2]))
             self.place = (left, top)
             # These spaces only reach the shaders. Pane cards already have
             # the active pane in the atlas. The ordinary outline needs its

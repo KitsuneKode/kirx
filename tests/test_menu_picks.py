@@ -99,10 +99,31 @@ class Picks(unittest.TestCase):
         self.assertEqual(draws, self.render.call_count)
 
     def test_over_budget_uses_one_image(self):
-        self.render.return_value.width = 3000
+        # Exact boundary: 256 * 512 * 8 == 1 << 20 fits; 257 * 512 * 8 exceeds PICK_BYTES.
+        self.render.return_value.width, self.render.return_value.height = 256, 512
+        self.screen.columns += 1
+        self.menu.key("down")
+        self.assertEqual(len(self.menu.picks), 1)
+        self.menu.key("up")
+        self.assertEqual(len(self.menu.picks), 2)
+        self.render.return_value.width = 257
         self.screen.columns += 1
         for key in ("down", "up", "down", "up"):
             self.menu.key(key)
             self.assertIn(b"a=T,", self.last())
             self.assertNotIn(b"a=p,", self.last())
         self.assertFalse(self.menu.picks)
+
+    def test_hover_timer_is_cancelled_on_press_and_close(self):
+        m = self.menu
+        m.previous = None
+        m.boss.mouse_handler = m.mouse
+        self.enterContext(patch.object(K, "get_boss", return_value=m.boss, create=True))
+        removed = []
+        self.enterContext(patch.object(K, "remove_timer", side_effect=removed.append, create=True))
+        self.enterContext(patch("kittymux_timers.add", side_effect=[21, 22]))
+        self.point(1)
+        self.point(2, 0, 1)
+        self.assertEqual(removed, [21])
+        self.point(2, 0, 0)
+        self.assertTrue(m.over)

@@ -137,8 +137,17 @@ class Small(Layer):
         self.overlay.screen.restore_scrollback(picture(card.png, *self.grid, self.placement))
         return card
 
+    def _cancel_hover(self) -> None:
+        if self.hover_timer is not None:
+            timer, self.hover_timer = self.hover_timer, None
+            try:
+                from kitty.fast_data_types import remove_timer
+                remove_timer(timer)
+            except Exception:
+                pass
+
     def draw(self) -> None:
-        self.hover_timer = None
+        self._cancel_hover()
         from kitty.fast_data_types import viewport_for_window
         from kittymux_above import position, room
         import kittymux_cardpx as CP
@@ -178,7 +187,7 @@ class Small(Layer):
     # keys and pointer
     def focus(self, overlay, focused):
         if not focused:
-            self.hover_timer = None
+            self._cancel_hover()
         super().focus(overlay, focused)
         keys = self.boss.mappings.__dict__
         mine = self.keys is not None and keys.get("dispatch_possible_special_key") is self.keys
@@ -230,7 +239,7 @@ class Small(Layer):
                             return
                     self.draw()
             elif ev.button == GLFW_MOUSE_BUTTON_LEFT and ev.action == GLFW_PRESS:
-                self.hover_timer = None
+                self._cancel_hover()
                 self.pressed = target
                 self.hover(target)
                 if target not in (None, OUTSIDE) or self.kind == "tab":

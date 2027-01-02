@@ -197,7 +197,7 @@ def _open(boss, origin, pointer, items, perform):
                     self.visible = image
                 return card
             card = self.render(room, scale)
-            if self.picks and self.size[:2] != [card.width, card.height]:
+            if self.picks and self.size and self.size[:2] != [card.width, card.height]:
                 send(b"\x1b_Ga=d,d=I,i=2,q=2;\x1b\\")
                 self.picks.clear()
             image = 3 - self.visible if self.picks else 1

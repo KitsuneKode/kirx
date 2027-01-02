@@ -131,12 +131,12 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // Compare the column directly, before looking for its edges.
     // Alternating markers can only repeat beyond the neighbouring band.
     float reach = compact ? 40 * sc + 1 : REACH * sc;
-    if (m.y < 4.0 * px.y) return color;                               // the scale marker, not a row
     if (abs(t.pos.y - m.y) / px.y > reach) return color;
     float start = min(width - 20, width * 0.5 + 2);
     bool beside = mouse.x >= start && mouse.x < start + 20;       // over the rail's close button, left to right
     int height = int(d.viewport_size_pixels.y);
     int row = clamp(height - 1 - int(mouse.y * sc), 0, height - 1);
+    if (row < 4) return color;                                     // the scale marker, not a row
     float3 key = t.backbuffer.tex.Load(int3(0, row, 0)).rgb;
     if (compact && !same(t, int(t.pos.y * height), key)) return color;
     float3 bar = t.backbuffer.Sample(float2(mx, 1.0 - 2.0 * px.y)).rgb;             // the header's top edge: plain bar
