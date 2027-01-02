@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import types
 import unittest
 
@@ -107,6 +108,27 @@ class ClosedTest(unittest.TestCase):
         rec, rest = F.take_closed(rest, 300.0)
         self.assertEqual(rec["cwd"], "/a")
         self.assertEqual(F.take_closed(rest, 300.0), (None, []))
+
+    def test_the_newest_close_comes_back_first_whichever_way_it_was_kept(self):
+        from unittest.mock import Mock, patch
+        import types
+        import kittymux_undo as U
+        boss = Mock()
+        boss.tab_for_id.return_value = None
+        boss.window_id_map = {}
+        rec = {"cwd": "/", "tab": None, "near": None, "t": time.time()}
+        for age, kept_first in ((-5, False), (5, True)):
+            kept = types.SimpleNamespace(number=4, closed=rec["t"] + age)
+            with self.subTest(kept_first=kept_first), patch.object(F._RT, "closed", [dict(rec)]), patch.object(U, "newest", return_value=kept), \
+                    patch.object(U, "undo", return_value=True) as undo:
+                boss.call_remote_control.reset_mock()
+                self.assertTrue(F.reopen(boss))
+                self.assertEqual((undo.called, boss.call_remote_control.called), (kept_first, not kept_first))
+
+    def test_a_pane_that_ran_on_for_a_while_counts_from_its_close(self):
+        out = F.remember_closed([], {"cwd": "/b"}, 20)
+        out = F.remember_closed(out, {"cwd": "/a"}, 10)          # closed first, and its time to undo ended just now
+        self.assertEqual([c["cwd"] for c in out], ["/a", "/b"])
 
     def test_a_pane_without_a_folder_is_not_remembered(self):
         self.assertEqual(F.remember_closed([], {"cwd": "", "tab": 1}, 1.0), [])

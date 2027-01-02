@@ -26,6 +26,33 @@ map shift+left launch z
 """
 
 
+class UsedWrongly(unittest.TestCase):
+    """Exit 2, with a word of help and never a traceback."""
+
+    def run_cli(self, fn, argv):
+        import contextlib
+        out, err = io.StringIO(), io.StringIO()
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"KITTYMUX_STATE": d}), redirect_stdout(out), contextlib.redirect_stderr(err):
+            return fn(argv), err.getvalue()
+
+    def test_next_needs_a_setting_with_choices(self):
+        code, said = self.run_cli(settings.settings_cmd, ["next", "bell"])
+        self.assertEqual((code, "on or off" in said), (2, True))
+        with patch.object(settings, "_nudge_bars"), patch.object(settings, "_reloaded", return_value=""):
+            self.assertEqual(self.run_cli(settings.settings_cmd, ["next", "closeguard"])[0], 0)
+
+    def test_a_number_that_is_none(self):
+        import kittymux_left
+        from kirx_cli import left, undo
+        rows = [{"pid": 7, "start": 1, "name": "vite", "id": 7}]
+        with patch.object(kittymux_left, "load", return_value=rows), patch.object(undo, "_own_kitty_socket", return_value="unix:/x"), \
+                patch.object(undo, "kept", return_value=rows):
+            for word, code in (("\u00b2", 2), ("x", 2), ("-1", 2), ("9" * 5000, 1), ("8", 1)):
+                with self.subTest(word=word[:9]):
+                    self.assertEqual(self.run_cli(left.left_cmd, ["end", word])[0], code)
+                    self.assertEqual(self.run_cli(undo.undo_cmd, [word])[0], code)
+
+
 class ConflictTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

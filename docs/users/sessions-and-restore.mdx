@@ -16,6 +16,14 @@ Choose **Open a folder** to browse from your home folder or `KITTYMUX_PROJECTS`.
 - **Start** goes to the project if it is open. Otherwise it opens the saved panes in a new tab. **Start opens** shows each program and its place in the split. Choose **Save this as what Start opens** from the tab you want to keep. The action disappears when the tab matches the saved plan. The private project file keeps the layout, folders and programs. Only common development commands such as `pnpm dev` keep their arguments. Shell commands, prompts and environment values stay out. A missing saved folder can be removed from Projects.
 - **Put away** appears only when every pane in the project's tabs is a verified view of a running local Rex terminal. It closes those views and keeps the programs running. **Start** brings the tabs back while their terminals are still available. If a terminal reports that it needs you, the project moves up the list without taking focus.
 
+## Named setups
+
+Search for **Save tab as setup** in the palette or choose **Save as named setup** in Projects. Enter a short name such as `morning`. Search for that name or run `kirx setup morning` to start another copy even while the project is open. Each setup uses the same program and split rules as **Start**. Existing names are protected from overwrite. A setup holds local panes only, so a tab with a Rex pane cannot be saved as one.
+
+Edit `$KITTYMUX_STATE/setups/morning.json` (normally `~/.local/state/kittymux/setups/morning.json`). Each pane has an absolute folder, a program in `argv`, a position, the index of its anchor pane and a size in percent. For a first message, add a field like `"prompt": "Review the failing tests"` to a supported agent pane such as Claude Code or Codex. Leave it out to send nothing. Prompts are plain text in the file and visible in the process arguments. Keep secrets out.
+
+After an edit, check every folder, program and prompt shown. Type `run` to approve that version, or press Esc to cancel. A setup can run programs on your machine. Only approve commands you trust.
+
 ## Keep programs running with Rex
 
 Rex is optional. With a running server, use `kirx rex workspace --new` and start the program in the new tab. The split keys stay in that Rex session and folder. Existing local panes stay local.

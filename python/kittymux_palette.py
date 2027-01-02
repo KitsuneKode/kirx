@@ -28,12 +28,13 @@ import kittymux_rex as R
 import kittymux_theme as T
 import kittymux_ui as U
 
-GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Ports", "Floating", "Sessions", "Reopen", "New agent", "Actions")
+GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Just closed", "Ports", "Left running", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New agent...` is the first Action
 
 # Words that find an action although its title does not have them: what it was called before, or is called elsewhere.
 ALSO = {
+    "ideas": "board checklist tasks",
     "newagent": "spawn worktree claude codex", "splitright": "vsplit pane", "float": "put it back",
     "activity": "view inbox panel notifications quick look", "goto": "directory cd", "usage": "limits", "settings": "features options",
     "keys": "shortcuts help", "themes": "change colours", "mute": "quiet popups bells", "unmute": "bring popups bells back",
@@ -53,6 +54,7 @@ ACTIONS = {
     "float": ("Float this pane", "", ["float", "toggle"]),
     "activity": ("Activity", "", ["modal", "activity"]),
     "settings": ("Settings", "", ["modal", "settings"]),
+    "ideas": ("Ideas", "", ["board", "ideas"]),
     "projects": ("Projects", "", ["modal", "projects"]),
     "goto": ("Go to folder", "", ["modal", "goto"]),
     "usage": ("Usage", "", ["modal", "usage"]),
@@ -87,7 +89,7 @@ ALWAYS = {"newagent", "splitright", "float", "activity", "settings"}
 
 ACTION_ICONS = {
     "newagent": "plus", "splitright": "split", "split": "split", "float": "float", "activity": "bell", "settings": "gear",
-    "projects": "folder", "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "find": "search",
+    "ideas": "list", "projects": "folder", "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "find": "search",
     "join": "split",
     "mute": "bell", "unmute": "bell", "save": "folder", "newsession": "plus",
     "back": "arrow-left", "forward": "arrow-right", "reopenpane": "arrow-left",
@@ -576,6 +578,14 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         if num(wid) and wid > 0:
             return {"op": op, "window": wid, "port": n}
         return None
+    if op == "setup" and set(obj) == {"op", "name"}:
+        import kittymux_setups
+        return dict(obj) if kittymux_setups.valid_name(obj["name"]) else None
+    if op == "save-setup" and set(obj) == {"op"}:
+        return dict(obj)
+    if (op == "fork" and set(obj) == {"op", "tree", "stamp"} and type(obj["tree"]) is bool
+            and isinstance(obj["stamp"], str) and re.fullmatch("[a-f0-9]{64}", obj["stamp"])):
+        return dict(obj)
     if op == "project":
         import kittymux_projectcard
         return kittymux_projectcard.validate(obj)
@@ -611,6 +621,10 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         clean = _text(obj["name"], 80)
         if clean and clean == obj["name"].strip():
             return {"op": op, "name": clean}
+    if op == "undo-close" and num(obj.get("id")) and obj["id"] > 0:
+        return {"op": op, "id": obj["id"]}
+    if op == "left-end" and num(obj.get("pid")) and obj["pid"] > 1 and num(obj.get("start")):
+        return {"op": op, "pid": obj["pid"], "start": obj["start"]}
     if op == "theme-reset":
         return {"op": op}
     if op == "goto-cd" and isinstance(obj.get("path"), str):

@@ -18,7 +18,11 @@ import kittymux_theme as th
 # Card layout (logical px, scaled by ui_scale)
 WIDTH = 520                      # other pages: Activity, Usage, Settings, Keys, Themes, Goto, Request
 PALETTE_WIDTH = 330              # palette page (docs/design/PARITY.md)
-MENU_WIDTH = 208
+MENU_WIDTH = 330
+MENU_TICK = 18                                   # the room of the tick, its points from the left middle, and its pen
+TICK, TICK_STROKE = ((0, 0), (3, 3), (9, -4)), 1.5
+MENU_GAP = 22
+MENU_DIVIDER = 9
 MENU_PAD = 8
 MIN_CARD_W = 160
 MARGIN = 2 * B.STEP              # between the card and the pane's edges, at least
@@ -201,7 +205,9 @@ def _toggle(pt, right, cy, on, p, base) -> None:
 
 def _action_icon(pt, name: str, cx: float, cy: float, color: int, row_bg: int) -> None:
     """Plain line icon for a palette action, drawn strictly from named constants."""
-    if name == "plus":
+    if name == "list":
+        B._mark(pt, cx - B.MARK / 2, cy, name, color)
+    elif name == "plus":
         B._stroke(pt, color, ICON_STROKE,
                   ((cx - ICON_PLUS_R, cy), (cx + ICON_PLUS_R, cy)),
                   ((cx, cy - ICON_PLUS_R), (cx, cy + ICON_PLUS_R)))
@@ -367,6 +373,19 @@ def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> 
         B._faded(pt, left, y + AWAY_DETAIL_Y, it["detail"], B.T_META, p.muted, detail_room, family=B.UI)
 
 
+def menu_width(items, scale, pal, resources):
+    """Fit the label and key on the longest row. Reserve the same check column whether on or off."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+    pt = dp.Painter(cairo.Context(surface), scale, pal, resources)
+    width = MIN_CARD_W
+    for it in items:
+        label = pt.text_w(it["title"], B.T_TITLE, family=B.UI)
+        key = _palette_right_text(it, "")
+        hint = MENU_GAP + pt.text_w(key, B.T_META, family=B.UI, tnum=True) if key else 0
+        width = max(width, label + hint + 2 * PALETTE_PAD + (MENU_TICK if "checked" in it else 0))
+    return min(MENU_WIDTH, math.ceil(width))
+
+
 def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = PALETTE_ROW_H) -> None:
     if it.get("away_state"):
         _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed)
@@ -375,6 +394,10 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
     row_bg = _row_bg(base, pt.dark, picked, pressed)
     if picked or pressed:
         pt.fill_rrect(PALETTE_INSET, y, width - 2 * PALETTE_INSET, PALETTE_ROW_H, PALETTE_PILL_R, row_bg)
+    if "checked" in it:
+        if it["checked"]:
+            B._stroke(pt, p.text, TICK_STROKE, tuple((left + x, cy + y) for x, y in TICK))
+        left += MENU_TICK
     tiles = _tiles_for(it)
     if tiles:
         stack_w, _ = pt.tile_stack(left, cy - B.TILE / 2, tiles, row_bg, limit=B.stack_cap(width))
@@ -390,7 +413,7 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         right -= STATE_ADV
     meta = _palette_right_text(it, query)
     if meta:
-        max_right = max(MIN_TITLE_ROOM, (right - left) * PALETTE_RIGHT_MAX_FRAC)
+        max_right = right - left - PALETTE_MIN_TITLE - PALETTE_RIGHT_GAP if "divider" in it else max(MIN_TITLE_ROOM, (right - left) * PALETTE_RIGHT_MAX_FRAC)
         mw = min(pt.text_w(meta, B.T_META, family=B.UI, tnum=True), max_right)
         if right - left - mw - PALETTE_RIGHT_GAP >= PALETTE_MIN_TITLE:
             B._faded(pt, right - mw, cy, meta, B.T_META, p.muted, mw, family=B.UI, tnum=True)
@@ -405,7 +428,7 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         for piece, hit in P.match_spans(it["title"], query):
             x += pt.text(x, cy, piece, B.T_TITLE, p.text if hit else p.muted, family=B.UI)
     else:
-        B._faded(pt, left, cy, it["title"], B.T_TITLE, p.text, room, family=B.UI)
+        B._faded(pt, left, cy, it["title"], B.T_TITLE, p.alert if it.get("danger") else p.text, room, family=B.UI)
 
 
 def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
@@ -527,6 +550,15 @@ def _card_x(pane_w: int, card_w: int, margin_px: int, window_w: int, pane_x: int
     return max(0, (pane_w - card_w) // 2)
 
 
+def surface(pt, width: float, height: float) -> int:
+    """Every card's body and border. Returns the body's colour."""
+    base = th.raised(pt.p)
+    pt.fill_rrect(0, 0, width, height, RADIUS, base)
+    pt.stroke_rrect(BORDER_HALF, BORDER_HALF, width - BORDER_W, height - BORDER_W, RADIUS - BORDER_HALF, 0xFFFFFF if pt.dark else 0x000000,
+                    BORDER_DARK_ALPHA if pt.dark else BORDER_LIGHT_ALPHA, width=BORDER_W)
+    return base
+
+
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
            menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None) -> Card:
@@ -549,8 +581,10 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     flat = P.rows_of(items, query)
     if menu:
         flat = [(k, v) for k, v in flat if k == "item"]
-        head_h, body_pad, target_w = MENU_PAD, 0, MENU_WIDTH
+        head_h, body_pad, target_w = MENU_PAD, 0, menu_width(shown, s, pal, resources)
     heights = _heights(flat, shown, label_h, row_h, palette)
+    if menu:
+        heights = [h + (MENU_DIVIDER if shown[i].get("divider") else 0) for h, (_, i) in zip(heights, flat)]
     max_w = max(MIN_CARD_W, pane_w / s - 2 * MARGIN)
     width = min(target_w, max_w, max(1.0, pane_w / s))
     top = max(MARGIN, round(pane_h / s / TOP_FRAC)) if fixed_top is None else fixed_top / s
@@ -588,12 +622,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surf)
     pt = dp.Painter(cr, s, pal, resources)
-    base = th.raised(pal)
-    pt.fill_rrect(0, 0, width, height, RADIUS, base)
-    border_alpha = BORDER_DARK_ALPHA if pt.dark else BORDER_LIGHT_ALPHA
-    border_color = 0xFFFFFF if pt.dark else 0x000000
-    pt.stroke_rrect(BORDER_HALF, BORDER_HALF, width - BORDER_W, height - BORDER_W,
-                    RADIUS - BORDER_HALF, border_color, border_alpha, width=BORDER_W)
+    base = surface(pt, width, height)
     left, right, cy = pad, width - pad, head_h / 2
     x, clear = left, ()
     if query or placeholder:
@@ -634,6 +663,11 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         elif kind == "note":
             B._faded(pt, left, y + row_h / 2, v, B.T_META, pal.muted, right - left, family=B.UI)
         elif kind == "item":
+            if menu and shown[v].get("divider"):
+                mid = y + MENU_DIVIDER / 2
+                B._stroke(pt, pal.line, BORDER_W, ((left, mid), (right, mid)))
+                y += MENU_DIVIDER
+                h -= MENU_DIVIDER
             if palette:
                 _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h)
             else:

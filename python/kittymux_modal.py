@@ -16,7 +16,8 @@ def marker(kind: str) -> str:
 
 
 PAGES = ("palette", "activity", "inbox", "usage", "settings", "keys", "themes", "goto", "forwards", "running", "projects")      # what may be opened from outside
-KINDS = PAGES + ("request", "session", "tab", "project", "folders")
+KINDS = PAGES + ("request", "session", "tab", "project", "folders", "ask")
+SMALL = ("tab", "ask")             # cards with a place and keys of their own: another page replaces them, never moves into them
 ALIAS = {"inbox": "activity"}      # what waits for you is one page
 _HINT = "palette-kit.py"
 
@@ -190,7 +191,7 @@ def existing_modals(windows) -> list[dict]:
     of some other kitten (kind "unknown"), is never in this list, because the plan closes what it returns."""
     out = []
     for w in windows or []:
-        if not is_overlay(w):
+        if not is_overlay(w) or getattr(getattr(w, "_kirx_small", None), "over", False):       # answered: kitty removes it in a moment
             continue
         kind = modal_kind_of(w)
         if kind not in KINDS:
