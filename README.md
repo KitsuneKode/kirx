@@ -237,8 +237,7 @@ says what runs there and wears the same mark. Jumping to a tab that needs you la
 
 ### Where is this tab?
 
-The sidebar groups local tabs by project. The drawn sidebar lists Rex windows under their session name. A window open here appears once. Only remote sessions show a machine name. `ctrl+alt+shift+b` orders the same rows by
-activity instead: what needs you, then working, finished and the rest.
+The sidebar groups local tabs by project. The drawn sidebar lists Rex windows under their session name. A window open here appears once. Only remote sessions show a machine name. `ctrl+alt+shift+b` switches the full drawn sidebar to one row per agent. Click a heading to fold Needs you, Failed, Working, Done or Other tabs. Click a question or failure for its request card. Drag across the message to select text. Mark all as read clears Done in this window.
 
 **Across the window.** Run `kirx layout preset top` or `kirx layout preset bottom`. On kitty 0.49.1 and 0.51.1, `./install.sh --cards` supplies the optional encoder. With the graphics libraries, slangc and `pxbar` on, each tab shows its app and status. The active name gets room first. Hover over a tile to read a hidden name. Use the arrows to page through a crowded strip. Click the sidebar button to move the tabs back. The strip stays up with one tab unless you run `kirx settings on hide-single-tab`. Other builds keep the single text row.
 
@@ -477,6 +476,8 @@ outside the bar; release saves the width for this kitty.
 A long title fades out at the edge. Click a tab to open it. **Right-click a tab** to rename or split it, open it in its own window, mark it read, mute it, copy its folder path or close tabs. With the drawn sidebar on kitty 0.51.1, right-click a project, an empty spot or a pane card’s header for its own menu. Arrows wrap, letters jump and Escape closes the menu. Menu closes follow the same close setting as the keyboard. One question covers the whole batch and counts agents who need you before those still working. A desktop notice explains any tabs left open after a change. Search and its pages open a little above
 the centre of the whole window. The panes keep drawing behind them. Esc or a click outside returns to the original pane.
 Set `KITTYMUX_DEBUG=1` to log drag errors to `barsize-debug.log`.
+
+In activity order, Close and the cross on an agent row close only its pane. Drag the row to move the tab. Folded requests and failures keep their coloured counts across config reloads.
 
 ### Reordering tabs, and moving splits ↔ tabs
 

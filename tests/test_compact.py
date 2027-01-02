@@ -201,7 +201,7 @@ class Pointer(unittest.TestCase):
         with patch.object(px, "cross_shown", return_value=True):
             for x in range(52, 92):
                 for y in range(40):
-                    self.assertEqual(px.close_hit(1, x, y), 1)
+                    self.assertEqual(px.close_hit(1, x, y), (1, 1, 0))
             for x, y in [(48, 12), (52, 40), (92, 20)]:
                 self.assertEqual(px.close_hit(1, x, y), 0)
 

@@ -78,7 +78,6 @@ class FoldAttention(unittest.TestCase):
                             if "waiting" in states:
                                 dot = [x for x, y in ink if y < min(y for _, y in ink) + 7 * scale - 1]
                                 self.assertGreaterEqual(max(dot) - min(dot) + 1, int(7 * scale), "the dot is whole")
-
     def test_attention_ink_in_header_and_fold_at_both_widths(self):
         from tests.test_barpx import B, decode_png, pal
         if B is None:

@@ -150,6 +150,5 @@ class PaneMenuClose(unittest.TestCase):
         A.run_menu(boss, {"tab": 2, "do": "rename"}, args, 1)
         self.assertEqual(boss.calls, [])
 
-
 if __name__ == "__main__":
     unittest.main()

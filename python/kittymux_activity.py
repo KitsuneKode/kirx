@@ -108,3 +108,26 @@ def items(windows, events, now: float) -> list:
                           str(ev.get("body") or "").split("\n", 1)[0], str(ev.get("agent") or ""), float(ev.get("t") or 0), now,
                           kittymux_inbox.action(ev), ev))
     return [row[3] for row in sorted(rows, key=lambda r: r[:3])]
+
+
+def read_request(state_dir, wid):
+    import os
+    import kittymux_inbox
+    import kittymux_switches
+    if wid.isdigit():
+        pid = os.getppid()
+        entry = kittymux_agents.load_panes(os.path.join(state_dir, f"panes-{pid}.json")).get(wid, {})
+        return pane_request(pid, wid, entry, kittymux_inbox.load(state_dir), kittymux_switches.enabled("notify-private", state_dir))
+
+
+def pane_request(pid, wid, entry, events, private):
+    """Only a current, matching inbox record can carry answer controls. Otherwise offer just the pane."""
+    state = entry.get("state")
+    kinds = {"waiting": ("permission", "question"), "error": ("error",), "limited": ("limit",)}.get(state, ())
+    if not private:
+        for ev in reversed(events):
+            if (ev.get("pid") == pid and ev.get("w") == wid and ev.get("kind") in kinds
+                    and ev.get("agent") == entry.get("agent") and ev.get("status") == "unread"):
+                return ev
+    return {"pid": pid, "w": wid, "agent": entry.get("agent", ""), "title": "Open the pane to see the latest message.",
+            "body": "" if private else kittymux_agents.resolve_msg(entry, state)}

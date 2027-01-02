@@ -28,6 +28,7 @@ MIN_CARD_W = 160
 MARGIN = 2 * B.STEP              # between the card and the pane's edges, at least
 HEAD_H = 48                      # other pages
 PALETTE_HEAD_H = 46              # palette search field
+REQUEST_LINE = 19
 ROW_H = 32                       # other pages
 PALETTE_ROW_H = 28               # palette row height (docs/design/PARITY.md)
 PALETTE_AWAY_ROW_H = 44          # two-line "Since you last looked" row (title + question/error/changes)
@@ -183,6 +184,8 @@ def mono_columns(pane_w: float) -> int:
 
 
 def _row_height(it: dict, row_h: float, palette: bool) -> float:
+    if it.get("mono"):
+        return REQUEST_LINE
     if palette and it.get("away_state") and it.get("detail"):
         return PALETTE_AWAY_ROW_H
     return row_h
@@ -425,6 +428,22 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         B._faded(pt, left, cy, it["title"], B.T_TITLE, p.alert if it.get("danger") else p.text, room, family=B.UI)
 
 
+def _request_line(pt, item, y, width, pal):
+    text = item["title"]
+    layout = pt.measured(text, B.T_TITLE, family=dp.MONO_FONT)[0]
+    # Pango takes UTF-8 byte indices. Hit tests and slicing use Python characters.
+    edges, offset = [], 0
+    for c in text + " ":
+        edges.append(PAGE_PAD * pt.s + layout.get_cursor_pos(offset)[0].x / dp.Pango.SCALE)
+        offset += len(c.encode())
+    item["edges"] = edges
+    if item.get("selection"):
+        a, b = item["selection"]
+        x0, x1 = sorted((edges[a], edges[b]))
+        pt.fill_rrect(x0 / pt.s, y, (x1-x0) / pt.s, REQUEST_LINE, 0, pal.accent, .35)
+    B._faded(pt, PAGE_PAD, y + REQUEST_LINE / 2, text, B.T_TITLE, pal.text, width - 2 * PAGE_PAD, family=dp.MONO_FONT)
+
+
 def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
     cy, left, right = y + ROW_H / 2, PAGE_PAD, width - PAGE_PAD
     row_bg = _row_bg(base, pt.dark, picked, pressed)
@@ -620,7 +639,18 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     if query or placeholder:
         B._search_icon(pt, left + SEARCH_ICON_OX, cy, pal.muted)
         x += search_adv
-    if subtitle and not query:
+    request = shown[0].get("request_header") if shown else None
+    if request:
+        agent, name, project = request
+        pt.tile_stack(x, cy - B.TILE / 2, (L.key_for_agent(agent),), base)
+        x += B.TILE + B.TILE_GAP
+        room = right - x
+        project_width = min(room * .35, pt.text_w(project, B.T_META, family=B.UI)) if project else 0
+        x += B._faded(pt, x, cy, name or title, field_size, pal.text, max(1, room - project_width - B.STEP),
+                      family=B.UI, weight=B.MEDIUM) + B.STEP
+        if project:
+            B._faded(pt, x, cy, project, B.T_META, pal.muted, max(1, right - x), family=B.UI)
+    elif subtitle and not query:
         x += B._faded(pt, x, cy, title, field_size, pal.text, (right - x) * HEADER_TITLE_FRAC,
                       family=B.UI, weight=B.MEDIUM) + B.STEP
         B._faded(pt, x, cy, subtitle, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - x), family=B.UI)
@@ -660,7 +690,9 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
                 B._stroke(pt, pal.line, BORDER_W, ((left, mid), (right, mid)))
                 y += MENU_DIVIDER
                 h -= MENU_DIVIDER
-            if palette:
+            if shown[v].get("mono"):
+                _request_line(pt, shown[v], y, width, pal)
+            elif palette:
                 _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h)
             else:
                 _item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed)

@@ -72,8 +72,8 @@ class CloseCrossTest(unittest.TestCase):
         PX._S.windows.update(self._saved)
 
     def test_the_cross_is_the_row_end_in_its_first_line(self):
-        self.assertEqual(PX.close_hit(7, 290, 70), 11)
-        self.assertEqual(PX.close_hit(7, 270, 95), 11)
+        self.assertEqual(PX.close_hit(7, 290, 70), (7, 11, 0))
+        self.assertEqual(PX.close_hit(7, 270, 95), (7, 11, 0))
 
     def test_the_title_and_the_second_line_are_not_the_cross(self):
         self.assertEqual(PX.close_hit(7, 120, 70), 0)
@@ -219,7 +219,7 @@ class ViewportFollowTest(unittest.TestCase):
         PX._S.windows.clear()
         PX._S.view.clear()
 
-        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False):
+        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False, **_):
             total = sum(len(g.rows) for g in groups)
             start = max(0, min(start, total - 1))
             shown = min(10, total - start)
@@ -319,7 +319,7 @@ class UiScaleTest(unittest.TestCase):
         from unittest.mock import patch
         seen = {}
 
-        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False):
+        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False, **_):
             seen.update(width=width, height=height, scale=scale)
             return types.SimpleNamespace(png=b"", hits=(), start=0, shown=1, total=1)
         fdt = types.SimpleNamespace(get_boss=lambda: types.SimpleNamespace(set_background_image=lambda *a, **k: None),
@@ -457,7 +457,7 @@ class RailCrossTest(unittest.TestCase):
         try:
             PX._S.windows[8] = {"sig": ((), None, 60, 900, 1.0, ""), "right": 60, "hits": (Hit("tab", 64, 98, 11, ""),)}
             with patch.object(PX, "cross_shown", return_value=True):
-                self.assertEqual(PX.close_hit(8, 50, 70), 11)
+                self.assertEqual(PX.close_hit(8, 50, 70), (8, 11, 0))
                 self.assertEqual(PX.close_hit(8, 30, 80), 0)
                 self.assertEqual(PX.close_hit(8, 48, 86), 0)
             with patch.object(PX, "cross_shown", return_value=False):

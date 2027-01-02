@@ -44,7 +44,7 @@ cat > "$STATE/agent-usage.json" <<C
  {"name": "devin", "rows": [{"label": "today", "text": "5 sess · 37.6M tok", "tok": 37600000, "sess": 5}]}]}
 C
 cp "$TREE/assets/kittymux-icons.ttf" "$T/data/fonts/"
-if [[ " $SCENES " == *" projects "* ]] && command -v fc-match >/dev/null; then
+if [[ " $SCENES " == *" projects "* || "$SCENES" == *agents-* ]] && command -v fc-match >/dev/null; then
   cjk=$(fc-match -f '%{file}' ':lang=ja')
   [ -f "$cjk" ] && ln -s "$cjk" "$T/data/fonts/"
 fi
@@ -164,6 +164,14 @@ session() {   # the one window a group of scenes needs
       if [[ $1 == rail-30 ]]; then
         for i in {9..30}; do A infra "codex working 'Build $i' 'Compiling'"; done
       fi
+    fi ;;
+  agents-1|agents-8|agents-30)
+    A web "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
+    P vsplit "codex blocked 'データ移行の確認' 'Run the migration against the staging copy before we switch the new region?' permission"
+    if [[ $1 != agents-1 ]]; then
+      A api "claude error 'Upgrade the bundler' 'npm registry timed out'"
+      A web "codex done 'Fix the flaky sync test' 'All tests pass'"
+      for ((i=4; i<=${1#agents-}; i++)); do A infra "gemini idle 'Δοκιμή $i with a very long title for a narrow window' ''"; done
     fi
     printf 'focus_tab 0\n' ;;
   projects)
@@ -270,7 +278,7 @@ boot() {
 session "$1" > "$T/session"
 cp "$T/kitty.base" "$CFG/kitty.conf"      # a card scene adds options: the next scene starts clean
 local cards=""
-if [[ "$1" == cards-* || "$1" == rail-* ]]; then
+if [[ "$1" == cards-* || "$1" == rail-* || "$1" == agents-* ]]; then
   cards=1
   touch "$STATE/cards-on"
   if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
@@ -393,12 +401,7 @@ idle() {   # CPU over KMX_CPU seconds with nothing happening (kitty stops its cu
   if [ -n "${KMX_HOOK:-}" ]; then "$KMX_HOOK" "$KPID" "$T"; fi      # a profiler of your own: gets kitty's pid and the rig's folder
 }
 other_panes() {
-  for sock in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do
-    if [ -S "$sock" ] && [ ! "$sock" -ef "${SOCK#unix:}" ]; then
-      kitty @ --to "unix:$sock" ls 2>/dev/null | python3 -c 'import json,sys
-print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null || true
-    fi
-  done
+  python3 "$REPO/tests/kitty_tripwire.py" "$SOCK" "$@"
 }
 resized() {   # resized W H: size the window, then wait until kitty has laid out every pane again and two pictures agree
   local was now last="" laid=""
@@ -414,7 +417,7 @@ resized() {   # resized W H: size the window, then wait until kitty has laid out
 }
 projects() {
   local before
-  before=$(other_panes)
+  before=$(other_panes) || fail "other kitty snapshot"
   # Use the same fake agents as the palette. Never open a saved command from the picture fixture.
   PYTHONPATH="$TREE/python" python3 - "$STATE" "$W" <<'PY' || fail "projects fixture"
 import sys, time
@@ -472,9 +475,9 @@ PY
   page project-narrow projects web Return
   page project-long-narrow projects "" "Down Down Down Down Return"
   resized "$SW" "$SH"
-  [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
+  other_panes "$before" || fail "another kitty changed"
 }
-group() { case $1 in rail-*|projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
+group() { case $1 in rail-*|projects|one|empty|two|four|cards-*|agents-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
 # shellcheck source=tests/others.sh
 source "$REPO/tests/others.sh"
@@ -574,13 +577,31 @@ PYBOARD
         DISPLAY=$DISP python3 "$REPO/tests/check_topbar.py" "$SOCK" "$OUT" "$s" || fail "$s pointer"
       fi
       resized "$SW" "$SH" ;;
+    agents-*)
+      : > "$STATE/bar-activity"
+      K load-config
+      sleep 1
+      widths="25 30 41"
+      if [[ ${KMX_DPI:-96} == 128 ]]; then widths="19 23 30"; fi
+      for width in $widths; do
+        cols "$width"
+        K kitten "$REPO/tests/probe_sidebar.py" | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+assert d["width"] and "Needs you" in d["groups"], "activity sidebar missing (build the cards encoder for one tab)"
+print("sidebar", d["width"], "px")' || fail "activity geometry"
+        snap "$s-$width"
+      done
+      if [[ $s == agents-8 ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/sidebar_pointer.py" "$SOCK" "$OUT" "$THEME" || fail "activity pointer events"
+      fi
+      rm "$STATE/bar-activity" ;;
     projects) projects ;;
     empty)
       if [[ -n ${KMX_REAL_APPS:-} ]]; then
-        before=$(other_panes)
+        before=$(other_panes) || fail "other kitty snapshot"
         DISPLAY=$DISP python3 "$REPO/tests/real_apps.py" "$SOCK" "$(win)" "$T" "$KMX_REAL_APPS"
         status=$?
-        [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
+        other_panes "$before" || fail "another kitty changed"
         [ "$status" = 0 ] || fail "real apps"
       else
         cols 30; snap "$s"

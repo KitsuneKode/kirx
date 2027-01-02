@@ -6,7 +6,7 @@ program's mark in one ink, its title, and at most one state mark: an accent dot 
 tick (finished, not seen yet), a red exclamation mark (failed). Tiles keep their own colours.
 
 Two orders of the same rows: by project, one line each, with room for a short question beside the title; and by
-activity (needs you, working, finished, the rest), where a row also says its project, its age and what it is doing.
+activity (needs you, failed, working, done, the rest), where a row also says its project, its age and what it is doing.
 
 Column 0 of the picture is a row map the shader reads for hover and the close cross (assets/shaders/kittymux-pxbar.slang):
 one marker colour per tab row, alternating, the bar's own colour everywhere else. The shader paints column 0 back.
@@ -47,6 +47,11 @@ LABEL_H = 32        # a group's label, with the space above it
 MORE_H = 24
 T_TITLE, T_META = 13, 11.5
 FADE = 24           # a title too long for its row fades out over this much
+WAIT_LABELS = {"permission": "Waiting for permission", "question": "Asks a question"}
+READ_WIDTH = 98
+READ_SHORT_WIDTH = 56
+MESSAGE_PAD = 7
+MESSAGE_GAP = 4
 MESSAGE_LINES = 2   # by activity, what an agent asks may take this many
 MAP_STEP = 6        # the row map's marker colours: the bar's red channel +6 and +12 (rows), +18 (the scale run)
 GLASS_VEIL = 0.25   # the active row's own alpha on glass: enough to land on its colour, thin enough to keep the wallpaper
@@ -80,6 +85,8 @@ class Hit:
     x0: int = 0                # device px; x0 == x1 == 0: the whole width
     x1: int = 0
     rex_session: tuple[str, str] | None = None
+    pane: int = 0
+    request: bool = False
 
 
 @dataclass(frozen=True)
@@ -323,20 +330,29 @@ def _row_hit(cr, hits, row, pal, tab_i, y0, y1, stack_n: int = 1):
     cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i, stack_n)))
     cr.rectangle(0, y0, 1, y1 - y0)
     cr.fill()
-    hits.append(Hit("tab", y0, y1, tab_id=row.tab_id))
+    hits.append(Hit("tab", y0, y1, tab_id=row.tab_id, pane=row.pane, request=bool(row.pane and row.state in SPOKEN)))
     return tab_i + 1
 
 
 def _lines(pt, row: G.Row, activity: bool, room: float) -> list[str]:
     """What a row says under its title. Only activity order grows extra lines."""
+    if activity and not row.muted and row.state == "working" and not row.meta:
+        return ["Working"]  # keep the step line when the agent briefly has no detail
     if not activity or row.muted or not row.meta:
         return []
-    return wrap(pt, row.meta, room, MESSAGE_LINES if row.state in SPOKEN else 1)
+    if row.state not in SPOKEN:
+        return [row.meta]
+    room -= 2 * MESSAGE_PAD
+    lines = wrap(pt, row.meta, room, MESSAGE_LINES)
+    label = WAIT_LABELS.get(row.wait_kind) if row.state == "waiting" else None
+    if label and pt.text_w(label, T_META, family=UI, weight=MEDIUM) <= room:
+        lines.insert(0, label)
+    return lines
 
 
 def _agent_row(row: G.Row, activity: bool) -> bool:
     """By activity a reporting agent's row has a second line for its project and age."""
-    return activity and row.state not in G.SETTLED
+    return activity and not row.muted and row.state in (*SPOKEN, "working", "done")
 
 
 def _height(n: int) -> int:
@@ -363,7 +379,7 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
         end -= pt.text_w("100%", T_META, family=UI, tnum=True) + STEP       # a long title's end stays put from 9% to 100%
     room = max(10, end - text_x)
     tw = _faded(pt, text_x, cy, row.title or "Untitled", T_TITLE, ink, room, weight=MEDIUM if row.state in NEEDS and not row.muted else REGULAR, family=UI)
-    beside = row.project if activity and not _agent_row(row, activity) else shown_path(row.path, branch)
+    beside = ("" if _agent_row(row, activity) else row.project) if activity else shown_path(row.path, branch)
     if not activity and row.meta and row.state in SPOKEN and not row.muted:
         beside = row.meta
     if beside and room - tw > 40:
@@ -374,9 +390,19 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
         if w:
             pt.text(right - w, cy, row.age, T_META, shades.detail, family=UI, tnum=True)
         _faded(pt, text_x, cy, row.project, T_META, shades.detail, right - text_x - (w + STEP if w else 0), family=UI)
-    for text in words:
-        cy += LINE
-        _faded(pt, text_x, cy, text, T_META, p.muted, right - text_x, family=UI)
+    if words:
+        cy += MESSAGE_GAP
+        capsule = row.state == "working" and row.meta_tone != "waiting"
+        w = right - text_x
+        if capsule:
+            w = min(w, pt.text_w(words[0], T_META, family=UI) + 2 * MESSAGE_PAD)
+        tone = p.alert if row.state == "error" else p.accent if not capsule else p.text
+        pt.fill_rrect(text_x, cy + LINE / 2, w, LINE * len(words), LINE / 2 if capsule else MESSAGE_PAD, tone, 0.09)
+        for i, text in enumerate(words):
+            cy += LINE
+            label = i == 0 and text == WAIT_LABELS.get(row.wait_kind)
+            _faded(pt, text_x + MESSAGE_PAD, cy, text, T_META, p.accent if label else p.muted if capsule else p.text,
+                   w - 2 * MESSAGE_PAD, family=UI, weight=MEDIUM if label else REGULAR)
     return drawn_n
 
 
@@ -466,7 +492,7 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
 
 
 def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1.0, alpha: float = 1.0, resources=None,
-           start: int = 0, activity: bool = False, closed: str = "", encode=None) -> Picture:
+           start: int = 0, activity: bool = False, closed: str = "", encode=None, row_cache=None) -> Picture:
     """Draw the bar. `width`/`height` are logical px; the picture is width*scale × height*scale device px. `start` tab rows
     are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `activity`: the
     groups are kittymux_groups.by_activity's. `closed`: what the undo row names (kittymux_undo.row)."""
@@ -498,7 +524,12 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     cap = stack_cap(width)
     words = {id(r): _lines(pt, r, activity and not g.heading, max(10, right - title_x(len(row_tiles(r, cap)), cap)))
              for g in groups for r in g.rows}
-    tall = {id(r): _height(1 + len(words[id(r)]) + _agent_row(r, activity and not g.heading)) for g in groups for r in g.rows}
+    tall = {id(r): _height(1 + len(words[id(r)]) + _agent_row(r, activity and not g.heading))
+            + (MESSAGE_GAP if words[id(r)] else 0) for g in groups for r in g.rows}
+    # Only the last screenful. kitty takes a complete PNG, but an unchanged row needs no new text or tile paint.
+    previous = row_cache.copy() if row_cache is not None else {}
+    if row_cache is not None:
+        row_cache.clear()
     total = sum(len(g.rows) for g in groups)
     start = max(0, min(start, max(0, total - 1)))
     bottom = limit = height - BOTTOM - (kittymux_rail.undo(pt, pal, width, height - BOTTOM, hits, closed) if closed else 0)
@@ -518,6 +549,17 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
             break                             # never a label without its first row
         cy = y + LABEL_H - 12
         room = (fold_counts(pt, g, pal, right, cy) if g.hidden else right) - PAD
+        if activity and not g.heading and g.project == "Done" and any(r.pane for r in g.rows):
+            label = "Mark all as read" if width >= 200 else "Read all"
+            w = pt.text_w(label, T_META, family=UI)
+            pt.text(right - w, cy, label, T_META, pal.muted, family=UI)
+            hit_w = READ_WIDTH if width >= 200 else READ_SHORT_WIDTH
+            _action(hits, "read-done", right - hit_w, y, hit_w, LABEL_H, s)
+            room -= hit_w
+            # Blue alone in the map names a heading action. The shader brightens only its lettering.
+            cr.set_source_rgb(*_rgb((pal.bar & 0xffff00) | _nudge_ch(pal.bar & 255, MAP_STEP * 4)))
+            cr.rectangle(0, round(y * s), 1, round((y + LABEL_H) * s) - round(y * s))
+            cr.fill()
         name = g.heading.removesuffix(g.heading_detail) or g.project
         used = _faded(pt, PAD, cy, name, T_META, pal.faint if g.offline else plain.project, room, weight=SEMIBOLD, family=UI)
         if g.heading_detail and used < room:
@@ -529,11 +571,25 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
             if y + h > limit:
                 limit = 0                     # full: no later group either
                 break
-            with _dimmed(cr, g.offline, y * s, W, h * s):
-                if row.active:
-                    _surface(pt, INSET, y, width - 2 * INSET, h, pal.bar, alpha)
-                drawn_n = _draw_row(pt, row, y, right, pal, activity and not g.heading, g.branch, words[id(row)], cap, alpha)
-            tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + h) * s)), drawn_n)
+            y0, y1 = round(y * s), round((y + h) * s)
+            key = (row, y, width, scale, pal, alpha, pt.current_scope) if row_cache is not None and row.pane else None
+            cached = previous.get(key)
+            if cached:
+                drawn_n, data = cached
+                surf.flush()
+                surf.get_data()[y0 * surf.get_stride():y1 * surf.get_stride()] = data
+                surf.mark_dirty()
+            else:
+                with _dimmed(cr, g.offline, y * s, W, h * s):
+                    if row.active:
+                        _surface(pt, INSET, y, width - 2 * INSET, h, pal.bar, alpha)
+                    drawn_n = _draw_row(pt, row, y, right, pal, activity and not g.heading, g.branch, words[id(row)], cap, alpha)
+                if key:
+                    surf.flush()
+                    data = bytes(surf.get_data()[y0 * surf.get_stride():y1 * surf.get_stride()])
+            if key:
+                row_cache[key] = drawn_n, data
+            tab_i = _row_hit(cr, hits, row, pal, tab_i, y0, y1, drawn_n)
             shown += 1
             y += h
         if not limit:

@@ -392,6 +392,31 @@ def activity(text: str, line: str = "") -> str:
     return ""
 
 
+def wait_kind(rec, text):
+    """Describe an established wait. No inbox default and no inference from silence."""
+    if rec and rec.get("state") == "blocked" and rec.get("kind"):
+        kind = rec["kind"]
+    else:
+        import kittymux_inbox
+        kind = kittymux_inbox.classify_text("", text)[0]
+    return kind if kind in ("permission", "question") else ""
+
+
+def scanned_activity(marker, text, rec, previous):
+    """Prefer the visible busy line. A report may supply its own message, never the classifier's stale line."""
+    if marker == "working" and text:
+        return activity(text)
+    if rec and rec.get("state") == "working" and rec.get("msg"):
+        return report_activity(rec["msg"])
+    return previous.get("activity", "") if previous.get("state") == "working" else ""
+
+
+def report_activity(message: str) -> str:
+    """Only the explicit message of an OSC working record, with the same limits as a screen step."""
+    words = " ".join(message.translate(_CTRL_CHARS).split())
+    return "" if words.lower().rstrip(".… ") in _SAYS_NOTHING else _said(words)
+
+
 def _said(words: str) -> str:
     """Screen words for the row, through the credential filter; '' (the row says "Working") when nothing safe is left."""
     words = _redact(words)

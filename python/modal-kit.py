@@ -49,6 +49,9 @@ def handle_result(args, answer, target_window_id, boss):
         del args[i:i+3]
     if "tab" in args[:-1] and args[-1].isdigit():             # a right-click on that tab in the sidebar
         kind, extra = "tab", ("--page", "tab", "--tab", args[-1])
+    requested = M.word_after(args, "--request-pane")
+    if requested.isdigit() and int(requested) in boss.window_id_map:
+        kind, extra = "request", ("--page", "request", "--request-pane", requested)
     if "--rex-detail" in args:
         from kittymux_palette import validate_action
         host, sid = (args[args.index("--rex-detail") + 1:] + ["", ""])[:2]

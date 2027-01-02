@@ -8,7 +8,7 @@ non-empty path (None clears it) and needs `mark_os_window_dirty` + `wakeup_main_
 1.5 to 3.5 ms and happens only when what the picture shows changed.
 
 State lives in sys.modules["_kittymux_pxbar_rt"]: a config reload re-runs this module, and the picture's hit bands and
-signature must survive it. No timers.
+signature and a pending reorder must survive it.
 """
 from __future__ import annotations
 
@@ -271,6 +271,54 @@ def _upload(boss, os_window_id: int, png: bytes) -> None:
         send()
 
 
+REST_S = 0.45
+
+
+def toggle_section(osw, project):
+    view = _S.view[osw]
+    folds(osw).symmetric_difference_update({project})
+    view.update(immediate=True, user=True)
+
+
+def _settle(timer):
+    from kitty.fast_data_types import get_boss
+    import kittymux_scan
+    for osw, view in tuple(_S.view.items()):
+        if view.get("pending") == timer:
+            view.pop("pending")
+            tm = get_boss().os_window_map.get(osw)
+            if tm:
+                kittymux_scan.refresh_bar(tm)
+
+
+def _defer(view, old, groups):
+    """Coalesce only background reorders. A later change never moves the first deadline."""
+    def snapshot(seq):
+        order = tuple((g.project, g.members, tuple((r.tab_id, r.pane) for r in g.rows)) for g in seq)
+        active = next(((r.tab_id, r.pane) for g in seq for r in g.rows if r.active), None)
+        urgent = tuple(group for group in order if group[0] in ("Needs you", "Failed"))
+        return order, active, urgent
+
+    def members(order):
+        return {key for _, folded, rows in order for key in (rows or folded)}
+
+    before, focus, urgent = snapshot(old)
+    after, selected, requests = snapshot(groups)
+    if (view.pop("immediate", False) or not old or before == after or focus != selected or urgent != requests
+            or not members(before).issubset(members(after))):
+        view.pop("deadline", None)
+        return False
+    now = time.monotonic()
+    wait = view.setdefault("deadline", now + REST_S) - now
+    if wait <= 0:
+        view.pop("deadline", None)
+        return False
+    if not view.get("pending"):
+        import kittymux_timers
+        view["pending"] = kittymux_timers.add(__name__, "_settle", wait, False)
+    return bool(view.get("pending"))
+
+
 def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     """Render and show the picture when what it shows changed. Returns True when it swapped."""
     try:
@@ -312,8 +360,18 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
                       if g.project in hidden and g.rows and not g.heading else g for g in groups]
     groups = kittymux_groups.drawn(groups, activity=activity, rail=rail)
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
-    active = next((r.tab_id for r in rows if r and r.active), 0)
+    active = next(((r.tab_id, r.pane) for r in rows if r and r.active), None)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
+    prior = _S.windows.get(os_window_id, {}).get("sig")
+    if activity and not rail and prior and len(prior) >= 10 and prior[8] and prior[1:5] == (pal, right, fb_h, scale):
+        if _defer(view, prior[0], groups):
+            # Headers may already need a new atlas. Keep only the sidebar in its old order.
+            groups = prior[0]
+            rows = [r for g in groups for r in g.rows]
+            active = view["active"]
+    else:
+        view.pop("cache", None)
+        view.pop("deadline", None)
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
     sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene, closed)
@@ -330,8 +388,9 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
         pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale,
                         scale=scale, **{name: v for name, v in (("encode", encode), ("closed", closed)) if v},
+                        **({"row_cache": view.setdefault("cache", {})} if activity and not rail else {}),
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
-        i = next((k for k, r in enumerate(rows) if r and r.tab_id == active), None)
+        i = next((k for k, r in enumerate(rows) if r and r.active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
             break
         shown = max(1, pic.shown)
@@ -539,8 +598,8 @@ def cross_shown(opts=None) -> bool:
         return False
 
 
-def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
-    """The tab whose close cross is under a window-pixel point, else 0 (also when the cross is not drawn)."""
+def close_hit(os_window_id: int, x_px: float, y_px: float):
+    """The window, tab and pane whose close cross is under a window-pixel point, else 0 (also when the cross is not drawn)."""
     if not cross_shown():
         return 0
     w = _S.windows.get(os_window_id)
@@ -551,10 +610,10 @@ def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
     if w["right"] / scale < RAIL_MAX:
         # The cross replaces the tile's badge. Keep the centre free for selection.
         left = min(w["right"] - 20 * scale, w["right"] / 2 + 2 * scale)
-        return band.tab_id if left <= x_px < left + 20 * scale and y_px < band.y0 + 20 * scale else 0
+        return (os_window_id, band.tab_id, 0) if left <= x_px < left + 20 * scale and y_px < band.y0 + 20 * scale else 0
     if x_px < w["right"] - CLOSE_W * scale or y_px >= band.y0 + TITLE_LINE * scale:
         return 0
-    return band.tab_id
+    return os_window_id, band.tab_id, getattr(band, "pane", 0)
 
 
 def toggle_group(project: str, osw=None) -> None:
