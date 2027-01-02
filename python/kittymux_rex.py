@@ -25,6 +25,7 @@ import kittymux_rexssh as rexssh
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _SESSION = re.compile("session:" + _UUID)
 _HOST = re.compile("host:" + _UUID)
+PAIR = "pair://"                                        # how Rex writes the address of a machine it is paired with. The rest is a secret
 _TERMINAL = "com.superlogical.terminal"
 _ACTIVITY = {"blocked": "waiting", "error": "error", "working": "working", "done": "done", "idle": ""}
 _STATES = tuple(_ACTIVITY.values())
@@ -429,18 +430,26 @@ class Client:
             return []
         return _objects((self.json("block", "call", "-s", session, "-b", block, "program_status") or {}).get("records"))
 
-    def hosts(self) -> list[tuple[str, str, tuple[str, ...]]]:
+    def saved(self):
+        """(id, label, endpoints) of each machine as Rex has it. An endpoint that starts with PAIR is a secret."""
         # hosts --json combines the CLI's local and home sources. The scoped API
         # also works when an explicitly selected Unix socket is neither source.
         result = self.json("hosts", "--json") if not self.endpoint else self.json("api", "call", "hosts.list")
-        out = []
         for entry in _objects((result or {}).get("hosts")):
             entry = _dict(entry.get("host")) or entry
             hid, label, endpoints = entry.get("id"), _text(entry.get("label")), entry.get("endpoints")
             if isinstance(hid, str) and _HOST.fullmatch(hid) and label and isinstance(endpoints, list):
-                addresses = tuple(dict.fromkeys(e for e in endpoints if _allowed_address(e) and e != self.endpoint))
-                if addresses or any(map(_plain, endpoints)):      # without an address it is listed, to say what to do
-                    out.append((hid, label, addresses))
+                yield hid, label, endpoints
+
+    def hosts(self) -> list[tuple[str, str, tuple[str, ...]]]:
+        out = []
+        for hid, label, endpoints in self.saved():
+            addresses = tuple(dict.fromkeys(e for e in endpoints if _allowed_address(e) and e != self.endpoint))
+            # Rex reaches it by its name: what follows PAIR stays there. Another server's list is not where `rex` looks the name up.
+            if not self.endpoint and any(isinstance(e, str) and e.startswith(PAIR) for e in endpoints):
+                addresses = (rexssh.paired_address(hid, label), *addresses)
+            if addresses or any(map(_plain, endpoints)):      # without an address it is listed, to say what to do
+                out.append((hid, label, addresses))
         return out
 
     def for_host(self, host: str) -> Client | None:
@@ -563,8 +572,9 @@ class Follower:
 
     @property
     def behind(self) -> str:
-        """The ssh:// address of this machine, if it has one."""
-        return next(filter(rexssh.is_address, self.addresses), "")
+        """The address of the link to this machine, if it needs one: the one that is up, or the first."""
+        far = [*filter(rexssh.is_address, self.addresses)]
+        return next(filter(rexssh.rows, far), far[0] if far else "")
 
     def _linked(self) -> Host | None:
         """What the process that keeps the link wrote down. Reading it costs the far machine nothing."""
@@ -585,7 +595,7 @@ class Follower:
         if self.host_id != "local" and not self.addresses:
             return self._publish(Host(self.host_id, self.label, offline=True, why=only_plain(self.label)))
         while not self.stop.is_set():
-            direct = [addr for addr in self.addresses if addr != self.behind]
+            direct = [addr for addr in self.addresses if not rexssh.is_address(addr)]
             candidates = (Client(self.client.binary, addr, local=False) for addr in direct) if self.addresses else (self.client,)
             for client in candidates:
                 if self.stop.is_set():

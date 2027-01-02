@@ -248,6 +248,8 @@ Add the machine to Rex as `ssh://HOST`, or name it with `-S`:
 kirx rex open work -S ssh://studio
 ```
 
+Or pair it once. Run `rex pair` on that machine, and here `rex pair LINK --name studio` with the link it shows. kirX then opens it from the palette through Rex's own encrypted connection, without signing in with ssh. That is the faster way where signing in is slow or its keys expire. If the machine also has an `ssh://` address, kirX uses ssh only when the pairing does not answer. kirX gives Rex the machine's name and never reads, shows or stores the pairing itself. Pairing uses Rex's relay servers to find a way: see [Rex's own page](https://www.superlogical.com/rex/docs/security/privacy#pairing).
+
 `HOST` is any name your `ssh` knows. Rex has to be installed there, with its server running. kirX runs your own `ssh` with your configuration, keys, agent and proxy commands. Panes, splits, lists and port forwards share the SSH connection.
 
 If the machine refuses Unix socket forwarding, kirX runs Rex over SSH commands instead. It looks for `rex` on the machine’s search path and in `~/.local/bin`. It remembers which method worked. You don’t need to open a network port.
@@ -266,6 +268,8 @@ If ssh has a question, such as a new host key or a passphrase, the pane says so 
 | `Rex is not running on studio.` | Run `rex server start` there. |
 | `studio refused socket forwarding. Update Rex there.` | Update Rex on studio so it can carry the connection over a command. |
 | `studio refused the SSH connection type Rex needs.` | Check that studio allows SSH commands or Unix socket forwarding. |
+| `This computer is not paired with studio any more. Run rex pair there.` | Run `rex pair` on studio, and here `rex pair LINK` with the link it shows. |
+| `Two machines are called studio. Rename one in Rex.` | `rex hosts edit studio --label NEW`: Rex finds a paired machine by its name. |
 | `Cannot reach studio.` | kirX keeps trying with growing pauses. |
 
 kirX closes the connection five minutes after the last pane or forward for that machine closed and its last agent stopped working. An open pane keeps the connection. Rex itself also connects to the `ssh://` machines you have saved in it, whatever kirX does, and that can keep a cloud machine awake.

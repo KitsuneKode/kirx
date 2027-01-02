@@ -832,8 +832,8 @@ fn attach(mut endpoint: Endpoint, query: String) -> Result<()> {
     result
 }
 /// What bin/kirx asks first. An older client answers nothing it knows, so Python runs instead. 2: only a socket, or an address of this computer. 3: also ssh://. 4: a terminal kirX keeps is in one
-/// window at a time.
-const ABI: &str = "rex-attach-4";
+/// window at a time. 5: also paired://.
+const ABI: &str = "rex-attach-5";
 
 fn main() {
     let mut given = env::args_os().skip(1);

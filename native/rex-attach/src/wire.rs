@@ -20,7 +20,7 @@ pub const DATA: &str = "rex.data.terminal.v1";
 #[derive(Clone)]
 pub enum Endpoint {
     Unix(String),
-    /// An ssh:// address, and the local socket that leads there.
+    /// An ssh:// address, or paired:// for a machine Rex is paired with, and the local socket that leads there.
     Link(String, String),
     Tcp(String, u16),
 }
@@ -63,7 +63,7 @@ impl Endpoint {
         if s.starts_with('/') {
             return Ok(Self::Unix(s.into()));
         }
-        if s.starts_with("ssh://") {
+        if s.starts_with("ssh://") || s.starts_with("paired://") {
             return Ok(Self::Link(s.into(), String::new()));
         }
         let invalid = || Error::Protocol("use a Unix socket path, a TCP host:port or ssh://HOST");

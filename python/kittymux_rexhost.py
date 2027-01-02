@@ -30,7 +30,7 @@ def address(host: str) -> str:
     usable = [a for a in addresses if _can_open(a)]
     if not usable:
         raise Unavailable(f"kirX cannot open sessions on {label} yet. It connects to a Unix socket or to a port on this computer.")
-    for endpoint in usable:
+    for endpoint in sorted(usable, key=lambda a: not (rexssh.is_address(a) and rexssh.linked(a))):
         if rexssh.is_address(endpoint):                  # opening it may need the person, so that is for the one who opens it
             return endpoint
         server = rex.Client(client.binary, endpoint, local=False)

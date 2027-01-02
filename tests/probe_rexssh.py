@@ -123,7 +123,7 @@ def sh(*argv, **kw):
 class Machine:
     """The other computer: its own home, reached only through a private sshd."""
 
-    def __init__(self, passphrase="", ms=0, config="", remote_path="", trace=None):
+    def __init__(self, passphrase="", ms=0, config="", remote_path="", trace=None, gate=None):
         x, self.keys = LAB + "/x", LAB + "/x/keys"
         os.makedirs(self.keys, 0o700)
         os.makedirs(x + "/bin")
@@ -142,8 +142,9 @@ class Machine:
         os.makedirs(os.path.expanduser("~/.ssh"), 0o700)
         with open(os.path.expanduser("~/.ssh/config"), "w") as f:
             f.write(f"Host studio\n  HostName 127.0.0.1\n  Port 2222\n  User {os.environ['USER']}\n  IdentityFile {self.keys}/id\n  IdentitiesOnly yes\n")
-        self.passed = road(socket.create_server(("127.0.0.1", 2222)), x + "/road", ms, trace)
+        self.passed = road(socket.create_server(("127.0.0.1", 2222)), x + "/road", ms, trace, gate)
         home, run = os.path.expanduser("~"), os.environ["XDG_RUNTIME_DIR"]
+        self.rex = road(socket.create_server(("127.0.0.1", 7102)), x + "/rex-road", ms)       # only a machine that listens there answers
         self.sshd = subprocess.Popen(["bwrap", "--dev-bind", "/", "/", "--proc", "/proc", "--bind", LAB + "/there", home, "--tmpfs", "/run/user",
                                       "--dir", run, "--chmod", "700", run, "--die-with-parent", "--unshare-net", "sh", "-c",
                                       f"python3 -B /tmp/kirx/tests/probe_rexssh.py door & exec {shutil.which('sshd')} -D -e -f {self.keys}/sshd"],
@@ -178,11 +179,12 @@ def copy_tree(name, **numbers):
     return tree
 
 
-def road(door, there, ms=0, trace=None):
-    """Carry everything that comes in at a listening socket to another one. It takes ms there and back, and what passes is counted."""
+def road(door, there, ms=0, trace=None, gate=None):
+    """Carry everything that comes in at a listening socket to another one. It takes ms there and back, and what passes is counted.
+    `gate`: {"hold": seconds before the far side says its first word, "met": the time of each connection}."""
     passed = [0]
 
-    def carry(source, sink):
+    def carry(source, sink, held=0):
         late = []                                       # (when it arrives, what)
         try:
             while True:
@@ -192,7 +194,8 @@ def road(door, there, ms=0, trace=None):
                     if trace is not None:
                         trace.append((time.monotonic(), source.family == socket.AF_INET, len(data)))
                     passed[0] += len(data)
-                    late.append((time.monotonic() + ms / 2000, data))
+                    late.append((time.monotonic() + ms / 2000 + held, data))
+                    held = 0
                 while late and late[0][0] <= time.monotonic():
                     data = late.pop(0)[1]
                     if not data:
@@ -212,10 +215,12 @@ def road(door, there, ms=0, trace=None):
             except OSError:
                 near.close()
                 continue
+            if gate is not None:
+                gate["met"].append(time.monotonic())
             for pair in ((near, far), (far, near)):
                 if pair[0].family == socket.AF_INET:
                     pair[0].setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                threading.Thread(target=carry, args=pair, daemon=True).start()
+                threading.Thread(target=carry, args=(*pair, gate["hold"] if gate and pair[0] is far else 0), daemon=True).start()
     threading.Thread(target=serve, daemon=True).start()
     return passed
 
@@ -375,7 +380,7 @@ def processes(*words):
 
 def nothing_left():
     until("something still runs", lambda: not processes("kirx-rex/", ".ssh") and not processes("rexkeep"))
-    left = [f for f in os.listdir(os.environ["XDG_RUNTIME_DIR"] + "/kirx-rex") if not f.endswith((".json", ".lock", ".turn", ".use"))]
+    left = [f for f in os.listdir(os.environ["XDG_RUNTIME_DIR"] + "/kirx-rex") if not f.endswith((".json", ".lock", ".turn", ".use", "no-ssh"))]
     if left:
         fail("files left behind", left)
 
@@ -595,6 +600,46 @@ def inside(part):
     print(f"PASS: {part}")
 
 
+class Kitty:
+    """A real kitty in the sandbox, with kirX in it."""
+
+    def __init__(self, **env):
+        config, run = LAB + "/x/config", os.environ["XDG_RUNTIME_DIR"]
+        os.mkdir(config)
+        os.mkdir("/tmp/.X11-unix", 0o1777)
+        for module in glob.glob("/tmp/kirx/python/kittymux_*.py") + ["/tmp/kirx/python/tab_bar.py"]:
+            os.symlink(module, os.path.join(config, os.path.basename(module)))
+        with open(config + "/kitty.conf", "w") as f:
+            f.write("allow_remote_control socket-only\nlisten_on unix:${XDG_RUNTIME_DIR}/mykitty\ninclude /tmp/kirx/kittymux.conf\n"
+                    "shell_integration disabled\nconfirm_os_window_close 0\n")
+        os.environ.update(KITTY_CONFIG_DIRECTORY=config, KITTYMUX_SOCKET_DIRS=run, KITTYMUX_LEGACY_SOCKET_DIR=run, KITTYMUX_STATE=LAB + "/x/state",
+                          KITTYMUX_NOTIFY="0", KITTYMUX_PXBAR="0", KITTYMUX_USAGE_LIVE="0", LIBGL_ALWAYS_SOFTWARE="1", __GLX_VENDOR_LIBRARY_NAME="mesa")
+        os.makedirs(LAB + "/x/state", exist_ok=True)
+        with open(LAB + "/x/display", "w+") as display:
+            subprocess.Popen(["sh", "-c", 'exec /tmp/kirx/tests/xvfb.sh -noreset -screen 0 1040x650x24 3>&1 2>/dev/null'], stdout=display)
+            until("Xvfb", lambda: os.path.getsize(LAB + "/x/display"))
+            display.seek(0)
+            os.environ["DISPLAY"] = ":" + display.read().strip()
+        os.environ.update(env)
+        self.process = kitty = subprocess.Popen(["kitty", "-o", "linux_display_server=x11", "sh"], stderr=open(LAB + "/x/kitty.log", "w"), cwd=LAB)
+        self.at = at = f"unix:{run}/mykitty-{kitty.pid}"
+        until("kitty", lambda: os.path.exists(at[5:]), 20)
+        until("the first window", self.panes, 20)
+
+    def panes(self):
+        listing = json.loads(sh("kitty", "@", "--to", self.at, "ls").stdout or "[]")
+        return {w["id"]: (t["title"], w["user_vars"]) for o in listing for t in o["tabs"] for w in t["windows"]}
+
+    def far(self, host=HOST):
+        return [i for i, (_, uv) in self.panes().items() if uv.get("kittymux_rex_server") == host]
+
+    def text(self, pane):
+        return sh("kitty", "@", "--to", self.at, "get-text", "--match", f"id:{pane}").stdout
+
+    def kirx(self, pane, *args):
+        return sh("/tmp/kirx/bin/kirx", *args, env=dict(os.environ, KITTY_LISTEN_ON=self.at, KITTY_WINDOW_ID=str(pane)))
+
+
 def in_kitty(there, S, stdio=False):
     """Open, split, forward and come back, from a real kitty, 100 ms away."""
     import kittymux_ports
@@ -612,39 +657,8 @@ def in_kitty(there, S, stdio=False):
     sh("rex", "hosts", "edit", "studio", "--endpoint", HOST, check=True)          # what that sentence says to do
     if kittymux_rex.Client.discover().hosts() != [(host, "studio", (HOST,))]:
         fail("the same machine, now behind ssh", kittymux_rex.Client.discover().hosts())
-    config, run = LAB + "/x/config", os.environ["XDG_RUNTIME_DIR"]
-    os.mkdir(config)
-    os.mkdir("/tmp/.X11-unix", 0o1777)
-    for module in glob.glob("/tmp/kirx/python/kittymux_*.py") + ["/tmp/kirx/python/tab_bar.py"]:
-        os.symlink(module, os.path.join(config, os.path.basename(module)))
-    with open(config + "/kitty.conf", "w") as f:
-        f.write("allow_remote_control socket-only\nlisten_on unix:${XDG_RUNTIME_DIR}/mykitty\ninclude /tmp/kirx/kittymux.conf\n"
-                "shell_integration disabled\nconfirm_os_window_close 0\n")
-    os.environ.update(KITTY_CONFIG_DIRECTORY=config, KITTYMUX_SOCKET_DIRS=run, KITTYMUX_LEGACY_SOCKET_DIR=run, KITTYMUX_STATE=LAB + "/x/state",
-                      KITTYMUX_NOTIFY="0", KITTYMUX_PXBAR="0", KITTYMUX_USAGE_LIVE="0", LIBGL_ALWAYS_SOFTWARE="1", __GLX_VENDOR_LIBRARY_NAME="mesa")
-    os.makedirs(LAB + "/x/state", exist_ok=True)
-    with open(LAB + "/x/display", "w+") as display:
-        subprocess.Popen(["sh", "-c", 'exec /tmp/kirx/tests/xvfb.sh -noreset -screen 0 1040x650x24 3>&1 2>/dev/null'], stdout=display)
-        until("Xvfb", lambda: os.path.getsize(LAB + "/x/display"))
-        display.seek(0)
-        os.environ["DISPLAY"] = ":" + display.read().strip()
-    kitty = subprocess.Popen(["kitty", "-o", "linux_display_server=x11", "sh"], stderr=open(LAB + "/x/kitty.log", "w"), cwd=LAB)
-    at = f"unix:{run}/mykitty-{kitty.pid}"
-    until("kitty", lambda: os.path.exists(at[5:]), 20)
-
-    def panes():
-        listing = json.loads(sh("kitty", "@", "--to", at, "ls").stdout or "[]")
-        return {w["id"]: (t["title"], w["user_vars"]) for o in listing for t in o["tabs"] for w in t["windows"]}
-
-    def far():
-        return [i for i, (_, uv) in panes().items() if uv.get("kittymux_rex_server") == HOST]
-
-    def text(pane):
-        return sh("kitty", "@", "--to", at, "get-text", "--match", f"id:{pane}").stdout
-
-    def kirx(pane, *args):
-        return sh("/tmp/kirx/bin/kirx", *args, env=dict(os.environ, KITTY_LISTEN_ON=at, KITTY_WINDOW_ID=str(pane)))
-    until("the first window", panes, 20)
+    window = Kitty()
+    kitty, at, panes, far, text, kirx = window.process, window.at, window.panes, window.far, window.text, window.kirx
     first, = panes()
     start = time.monotonic()
     done = kirx(first, "act", json.dumps({"op": "rex-connect", "host": host}))
@@ -711,6 +725,7 @@ def together(script, parts):
 if __name__ == "__main__":
     if sys.argv[1:] == ["door"]:                        # on the other machine: its only way in
         road(socket.create_server(LAB + "/x/road", family=socket.AF_UNIX), ("127.0.0.1", 2222))
+        road(socket.create_server(LAB + "/x/rex-road", family=socket.AF_UNIX), ("127.0.0.1", 7102))
         signal.pause()
     if sys.argv[1:2] == ["inside"]:
         inside(sys.argv[2])

@@ -387,6 +387,9 @@ def attachments(data):
 
 
 def machine(ep):
+    import kittymux_rexssh as rexssh
+    if ep.link and rexssh.paired(ep.link):
+        return rexssh.name(ep.link)
     return ep.link.removeprefix("ssh://") or ep.host or "local"
 
 

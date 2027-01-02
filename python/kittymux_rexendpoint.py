@@ -1,4 +1,4 @@
-"""Where a Rex server is: a Unix socket, a port of this computer, or a machine behind ssh. Nothing else is ever dialled."""
+"""Where a Rex server is: a Unix socket, a port of this computer, or another machine that a link leads to. Nothing else is ever dialled."""
 
 import ipaddress
 import socket
@@ -16,7 +16,7 @@ class Endpoint:
     path: str = ""
     host: str = ""
     port: int = 0
-    link: str = ""             # the ssh:// address this socket leads to (kittymux_rexssh)
+    link: str = ""             # the machine this socket leads to: an ssh:// or paired:// address (kittymux_rexssh)
     tunnel: bool = False
 
     def __post_init__(self):
