@@ -343,6 +343,9 @@ def inside(part):
     import kittymux_rexssh as S
     part, _, ms = part.partition(":")
     asking = part == "questions"
+    if part == "inbox":
+        assert not os.listdir(os.environ["XDG_RUNTIME_DIR"]) and not sh_banner()
+        assert sh("rex", "--autostart=false", "ls", "--json").returncode != 0
     there = Machine(SECRET if asking else "", int(ms or 0) if part == "measure" else 100 if part == "kitty" else 0)
     program = "while printf 'prompt> ' && read -r a; do echo got $a; done"
     if part == "inbox":                                 # an agent that reports about itself
@@ -503,6 +506,8 @@ def inside(part):
     if part == "inbox":                                 # no pane, no kitty: only the process that keeps the link
         import kittymux_inbox as inbox
         import kittymux_layout
+        assert "lab" in there.run("rex --autostart=false ls --json")
+        assert sh("rex", "--autostart=false", "ls", "--json").returncode != 0
         S.open_link(HOST)
         for state, want in (("working", []), ("blocked", ["unread"]), ("working", ["read"]), ("blocked", ["unread", "read"])):
             with open(LAB + "/there/say.new", "w") as f:
@@ -520,7 +525,15 @@ def inside(part):
         if [e["id"] for e in inbox.load(kittymux_layout.state_dir()) if e["status"] == "unread"] != [event["id"]]:
             fail("the same question was announced again")
         ok("the unanswered question kept its original notice across reconnect")
+        inbox.ack(kittymux_layout.state_dir(), time.time(), ids=[event["id"]])
         S.let_go(HOST)
+        S.forget(HOST, "json")
+        S.open_link(HOST)
+        until("still waiting after reading", lambda: any(s["state"] == "waiting" for s in S.rows(HOST).get("sessions", ())))
+        S.let_go(HOST)
+        if [e["status"] for e in inbox.load(kittymux_layout.state_dir())] != ["read", "read"]:
+            fail("a read question returned")
+        ok("reading the question does not start a new wait")
         nothing_left()
     print(f"PASS: {part}")
 

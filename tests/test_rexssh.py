@@ -263,6 +263,60 @@ class DeskTests(Case):
             self.assertTrue(rows.exists())
             self.assertEqual(inbox.load(self.top / "state"), [original])
 
+    @mock.patch.object(K.sockets, "discover", return_value=[])
+    def test_unknown_is_not_an_answer(self, _):
+        self.agents(self.desk(), ["waiting"])
+        original = inbox.load(self.top / "state")
+        sid, view = self.view(1)
+        view["windows"][0]["layers"] = [{"blocks": [{"block_id": "block:0", "creator_name": S.TERMINAL}]}]
+        for missing in ("view", "budget", "status", "empty", "truncated", "incomplete"):
+            with self.subTest(missing=missing):
+                desk = self.desk()
+                with mock.patch.object(K, "SESSIONS", 0 if missing == "truncated" else 10):
+                    self.answer(desk, {"sessions": [{"session_id": sid}]})
+                if missing == "budget":
+                    with mock.patch.object(K, "VIEWS", 1):
+                        self.answer(desk, view)
+                elif missing == "incomplete":
+                    self.answer(desk, dict(view, windows=[{}]))
+                elif missing != "truncated":
+                    if missing in ("status", "empty"):
+                        self.answer(desk, view)
+                    if missing == "empty":
+                        self.answer(desk, {"records": []})
+                    else:
+                        desk.event({"type": "response", "id": str(desk.control.request_id), "error": {"status": 500}})
+                desk.publish()
+                self.assertEqual(inbox.load(self.top / "state"), original)
+
+    @mock.patch.object(K.sockets, "discover", return_value=[])
+    def test_one_notice_per_wait_even_after_reading(self, _):
+        self.agents(self.desk(), ["waiting"])
+        sdir = self.top / "state"
+        event, = inbox.load(sdir)
+        inbox.ack(sdir, time.time(), ids=[event["id"]])
+        for state in ("waiting", "", "waiting"):
+            self.assertEqual(self.agents(self.desk(), [state]), [("block:0", "read")])
+        self.agents(self.desk(), ["done"])
+        self.assertEqual(self.agents(self.desk(), ["waiting"]), [("block:0", "read"), ("block:0", "unread")])
+
+    @mock.patch.object(K.sockets, "discover", return_value=[])
+    def test_settle_only_the_block_that_was_seen_working(self, _):
+        self.agents(self.desk(), ["waiting", "waiting"])
+        self.assertEqual(self.agents(self.desk(), ["", "working"]), [("block:0", "unread"), ("block:1", "read")])
+
+    @mock.patch.object(K.sockets, "discover", return_value=[])
+    def test_two_sessions_with_the_same_block_name_are_independent(self, _):
+        desk = self.desk()
+        self.agents(desk, ["waiting"])
+        sid, view = self.view(2)
+        view["windows"][0]["layers"] = [{"blocks": [{"block_id": "block:0", "creator_name": S.TERMINAL}]}]
+        desk.model.set_view(sid, view)
+        desk.model.set_records(sid, "block:0", [{"state": "blocked"}])
+        desk.publish()
+        self.agents(desk, ["working"])
+        self.assertEqual([e["status"] for e in inbox.load(self.top / "state")], ["read", "unread"])
+
     def test_a_missing_list_is_not_an_empty_list(self):
         desk = self.desk()
         with self.assertRaises(RA.ProtocolError):

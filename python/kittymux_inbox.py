@@ -177,6 +177,8 @@ def merge_key(ev: dict) -> tuple:
     screen scan, say). A limit is one occurrence per agent per reset, whichever window noticed it."""
     if ev.get("kind") == "limit":
         return ("limit", ev.get("pid"), ev.get("agent"), ev.get("reset_at", 0) // 3600)
+    if isinstance(remote := ev.get("rex"), dict):
+        return (ev.get("kind"), str(remote.get("server")), str(remote.get("session")), ev.get("w"))
     return (ev.get("kind"), ev.get("pid"), ev.get("w"))
 
 

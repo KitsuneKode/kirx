@@ -108,6 +108,20 @@ def _forward(host, far):
         raise
 
 
+def complete_view(view):
+    """A missing branch of the view cannot prove that its blocks went away."""
+    nodes = [view]
+    for field in ("windows", "layers", "blocks"):
+        children = []
+        for node in nodes:
+            items = rex._dict(node).get(field)
+            if not isinstance(items, list):
+                return False
+            children.extend(items)
+        nodes = children
+    return all(isinstance(rex._dict(block).get("block_id"), str) for block in nodes)
+
+
 class Desk:
     """The control connection, and everybody who waits for an answer from it."""
 
@@ -119,7 +133,9 @@ class Desk:
         self.clients = {}                                # a command that shares the connection → what it has sent so far
         self.model = rex.Model(host)
         self.blocks, self.sizes, self.lag = {}, {}, 0.0
-        self.told = None                                 # the panes there that the inbox knows to wait for the person
+        self.full_list = False
+        self.episodes = os.path.join(kittymux_layout.state_dir(), "rex-" + os.path.basename(ssh._file(host, "waiting")))
+        self.told = self.load_episodes()
         self.written, self.stale, self.next = "", True, 0.0
         ssh.forget(host, "line")
         self.door = socket.socket(socket.AF_UNIX)
@@ -210,25 +226,31 @@ class Desk:
             self.look(session)
 
     def listed(self, answer):
-        sessions = (answer.get("payload") or {}).get("sessions")
+        sessions = rex._dict(answer.get("payload")).get("sessions")
         if answer.get("error") or not isinstance(sessions, list):
             raise RA.ProtocolError("Rex did not send a session list")
-        for row in rex._objects(sessions)[:SESSIONS]:
-            if rex.valid_session_id(row.get("session_id")):
-                self.model.labels[row["session_id"]] = rex._text(row.get("label")) or "Session"
-                self.look(row["session_id"])
+        rows = [row for row in rex._objects(sessions)[:SESSIONS] if rex.valid_session_id(row.get("session_id"))]
+        self.full_list = len(rows) == len(sessions)
+        for row in rows:
+            self.model.labels[row["session_id"]] = rex._text(row.get("label")) or "Session"
+            self.look(row["session_id"])
 
     def look(self, session):
+        def status(block, answer):
+            if not answer.get("error"):
+                self.model.set_records(session, block, rex._dict(answer.get("payload")).get("records"))
+
         def seen(answer):
-            view = answer.get("payload") or {}
+            view = rex._dict(answer.get("payload"))
+            if answer.get("error") or not isinstance(view.get("windows"), list):
+                return
             self.sizes = {s: n for s, n in self.sizes.items() if s in self.model.views and s != session}
             if (size := len(json.dumps(view))) + sum(self.sizes.values()) > VIEWS:
                 return
             self.sizes[session] = size
             for block in self.model.set_view(session, view):
                 target = {"session_id": session, "block_id": block, "args": {}}
-                self.learn("com.superlogical.terminal.program_status", target,
-                           lambda a, b=block: self.model.set_records(session, b, (a.get("payload") or {}).get("records")))
+                self.learn("com.superlogical.terminal.program_status", target, lambda a, b=block: status(b, a))
         self.learn("session.view", {"session_id": session}, seen)
 
     @property
@@ -241,34 +263,51 @@ class Desk:
         if not self.written and not complete:            # the first list, views and terminal statuses are one baseline
             return
         sessions = self.model.sessions()
+        if complete:
+            self.news(sessions)
         self.blocks.update({block: session for _, session, block in self.model.blocks})
         text = json.dumps({"keeper": os.getpid(), "host_id": self.host_id, "sessions": [asdict(s) for s in sessions],
                            "views": self.model.views, "blocks": self.blocks, "lag": round(self.lag, 1)})
         if text != self.written:
             self.written = text
             ssh._write(ssh._file(self.host, "rows"), text, raw=True)
-        if complete:
-            self.news(sessions)
+
+    def load_episodes(self):
+        """One bounded record per machine. Reading the notice does not end the wait."""
+        try:
+            with open(self.episodes, encoding="utf-8") as f:
+                rows = json.load(f)
+            return {(sid, bid): eid for sid, bid, eid in rows[:NEWS] if all(isinstance(v, str) for v in (sid, bid, eid))}
+        except (OSError, ValueError, TypeError):
+            return {}
 
     def news(self, sessions):
-        """Agents there that wait for you, in the inbox with their machine's name. A pane that shows one reports it itself."""
+        """Only a confirmed end or a working/done report can retire a question."""
         at, sdir, now = ssh.name(self.host), kittymux_layout.state_dir(), time.time()
-        waiting = {bid: s for s in sessions for bid, state in s.block_states if state == "waiting"}
-        if self.told is None:                            # a new link: what the inbox still asks is known already
-            self.told = {e["w"] for e in inbox.load(sdir) if e.get("status") == "unread" and e.get("rex", {}).get("server") == self.host}
-        for bid in self.told - waiting.keys():
-            inbox.settle(sdir, now, window=bid, pid=0)
-        self.told &= waiting.keys()
-        if not (new := sorted(waiting.keys() - self.told)[:max(0, NEWS - len(self.told))]):
-            return
-        self.told.update(new)
-        shown = [RC.kitty_rex_map(RC._kitty_ls(sock)) for sock in sockets.discover(sockets.directories())]
-        for bid in new:
-            if not any(bid in panes for panes in shown):
-                session = waiting[bid]
-                agent = next((app for state, app in self.model.blocks[self.host, session.id, bid].values() if state == "waiting" and app), "")
+        states = {(s.id, bid): state for s in sessions for bid, state in s.block_states}
+        before = self.told.copy()
+        for (sid, bid), eid in before.items():
+            session_gone = self.full_list and sid not in self.model.labels
+            block_gone = (sid, bid) not in states and complete_view(self.model.views.get(sid))
+            if session_gone or block_gone or states.get((sid, bid)) in ("working", "done"):
+                if not eid or inbox.ack(sdir, now, ids=[eid], auto=True):
+                    del self.told[sid, bid]
+        waiting = {(s.id, bid): s for s in sessions for bid, state in s.block_states if state == "waiting"}
+        new = sorted(waiting.keys() - self.told.keys())[:NEWS - len(self.told)]
+        if new:
+            shown = [RC.kitty_rex_map(RC._kitty_ls(sock)) for sock in sockets.discover(sockets.directories())]
+            for sid, bid in new:
+                if any(bid in panes for panes in shown):
+                    self.told[sid, bid] = ""             # a pane here reports its own agent
+                    continue
+                session = waiting[sid, bid]
+                agent = next((app for state, app in self.model.blocks[self.host, sid, bid].values() if state == "waiting" and app), "")
                 event = inbox.make_event("question", agent, bid, "agent", now, tab=f"{session.label} · {at}", title=f"Needs you on {at}")
-                inbox.add(sdir, dict(event, rex={"server": self.host, "session": session.id}))
+                _, notice = inbox.add(sdir, dict(event, rex={"server": self.host, "session": sid}))
+                self.told[sid, bid] = notice["id"]
+        if self.told != before:
+            os.makedirs(sdir, mode=0o700, exist_ok=True)
+            ssh._write(self.episodes, [[sid, bid, eid] for (sid, bid), eid in self.told.items()])
 
 
 def _used(host):
