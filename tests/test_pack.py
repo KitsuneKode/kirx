@@ -443,12 +443,13 @@ class Kinds(Case):
 
     def test_somebody_elses_project_and_a_name_of_two_lines(self):
         real = shutil.which("git")
-        self.write("git", f'#!/bin/sh\nexport GIT_TEST_ASSUME_DIFFERENT_OWNER=1\nexec "{real}" "$@"\n', self.t / "bin").chmod(0o755)
-        settings = self.write("global", "", self.t)
+        anyone = self.write("system", "[safe]\n\tdirectory = *\n", self.t)          # as on GitHub's machines
+        self.write("git", f'#!/bin/sh\nexport GIT_TEST_ASSUME_DIFFERENT_OWNER=1 GIT_CONFIG_SYSTEM="{anyone}"\nexec "{real}" "$@"\n', self.t / "bin").chmod(0o755)
+        settings = self.write("global", "[safe]\n\tdirectory =\n", self.t)          # empty: forget what the system's said
         with mock.patch.dict(os.environ, {"PATH": f"{self.t}/bin:{os.environ['PATH']}", "GIT_CONFIG_GLOBAL": str(settings)}):
             with self.assertRaisesRegex(P.CannotPack, "belongs to somebody else.*safe.directory"):
                 self.pack()
-            settings.write_text(f"[safe]\n\tdirectory = {self.repo}\n")
+            settings.write_text(f"[safe]\n\tdirectory =\n\tdirectory = {self.repo}\n")
             self.assertEqual(self.pack().head, subprocess.check_output([real, "rev-parse", "HEAD"], cwd=self.repo, text=True).strip())
         self.repo = self.repo.rename(self.t / "we\nb")
         with self.assertRaisesRegex(P.CannotPack, "cannot read this folder"):
