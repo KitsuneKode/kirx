@@ -17,8 +17,8 @@ optdepends=('git: branch, worktrees and changes'
             'rofi: the global launcher — kirx pick --menu rofi bound in your window manager'
             'zenity: confirm individual MCP permission decisions when enabled'
             'libnotify: desktop notification when an agent starts waiting'
-            'python-cairo: the drawn sidebar and card (text without it)'
-            'python-gobject: the drawn sidebar and card (text without it)'
+            'python-cairo: Cairo drawing backend'
+            'python-gobject: Cairo drawing backend'
             'librsvg: agent marks in the drawn sidebar and card'
             'shader-slang: the soft outline around the pane you are in'
             'ttf-nerd-fonts-symbols-mono: branch/folder glyphs')
@@ -49,11 +49,12 @@ package() {
   cp -a bin lib python assets integrations tools install.sh kittymux.conf kittymux-keys.conf.tpl \
         kittymux-leader.conf.tpl open-actions.conf.tpl addons docs README.md SECURITY.md "$pkgdir/usr/share/kittymux/"
   install -Dm755 -t "$pkgdir/usr/share/kittymux/native/target/release" \
-    native/target/release/{kirx-rex-attach,kirx-status,kirx-tabs,libcards_encode.so}
+    native/target/release/{kirx-rex-attach,kirx-status,kirx-tabs,libkirx_paint.so}
   find "$pkgdir/usr/share/kittymux" -name __pycache__ -type d -prune -exec rm -rf {} +
   install -dm755 "$pkgdir/usr/bin"
   ln -sf /usr/share/kittymux/bin/kittymux "$pkgdir/usr/bin/kittymux"
   ln -sf /usr/share/kittymux/bin/kirx "$pkgdir/usr/bin/kirx"
   ln -sf /usr/share/kittymux/bin/kirx-mcp "$pkgdir/usr/bin/kirx-mcp"
+  install -Dm644 native/paint/THIRD-PARTY.txt "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY.txt"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

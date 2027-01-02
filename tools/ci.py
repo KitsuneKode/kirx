@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -26,6 +27,7 @@ PR = {
     "notices": 10,       # private notification bus, replacement and withdrawal (inbox)
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
+    "painter": 15,       # no cairo: kirX's own library, a new and a wrong build (reload)
     "compact": 20,       # narrow rail dwell, dismissal, drop and close (toggle)
     "frames": 60,        # one frame for a typed letter, by count (cost)
     "windows": 45,       # a window without the focus after a reload, and beside larger ones (cards)
@@ -95,6 +97,7 @@ FULL = {
     "rexlost": 0,        # a silent line, and the way back (rexattach)
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
+PICTURES = re.compile(r"\bkittymux_(?:paint|barpx|cardpx|findpx|cards|rail|pxbar|findview)\b")
 NEWEST = {"compact", "rail_windows", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "cards", "cards_ink", "windows", "toggle", "agents", "rest"}
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "ports"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
@@ -116,7 +119,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"compact", "rail_windows", "close_actions", "card_clicks", "cards", "cards_ink", "windows", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "start", "rest"})}
+             "cargo": bool(set(names) & {"compact", "rail_windows", "close_actions", "card_clicks", "cards", "cards_ink", "windows", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "start", "rest", "painter"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 
@@ -143,7 +146,12 @@ def display(version, full, shard):
 def units(index):
     # Keep whole modules together (module fixtures and cleanup). Match discover's test*.py.
     names = sorted(p.stem for p in Path("tests").glob("test*.py"))
-    subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in names[index::3]]], check=True)
+    mine = names[index::3]
+    subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in mine]], check=True)
+    # Whatever draws a picture, once more with kirX's own painter. test_paint fails when the library is not the one that drew.
+    drawing = [n for n in mine if PICTURES.search(Path("tests", n + ".py").read_text(encoding="utf-8"))]
+    print("with kirX's painter:", *drawing, flush=True)
+    subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in drawing]], check=True, env=os.environ | {"KITTYMUX_PAINTER": "rust"})
 
 
 def local():

@@ -162,6 +162,23 @@ class RequestFitTests(unittest.TestCase):
             p.draw_screen()
             self.assertEqual(req.call_count, calls)               # nothing moved: nothing is wrapped again
 
+    def test_a_card_the_painter_refuses_to_draw_is_text(self):
+        try:
+            import kittymux_cardpx as CP
+        except (ImportError, ValueError):
+            self.skipTest("no painter")
+        from unittest.mock import patch
+        import kittymux_theme as T
+        pk = _load_palette()
+        p = self.palette(pk, [(0, 0, 1.0)])
+        del p._draw_px
+        p.pal, cells = T.from_colors({"background": 0, "foreground": 0xFFFFFF}), []
+        p._draw_cells = lambda *args: cells.append(args)
+        with patch.object(pk.PG, "request", return_value=[]), patch.object(CP, "render", side_effect=CP.dp.Error("no")) as render:
+            p._rebuild()
+            p.draw_screen()
+        self.assertEqual((p.px, len(cells), render.call_count), (False, 2, 1))
+
 
 class TextCardTests(unittest.TestCase):
     def test_what_your_enter_did_is_shown_whole_and_not_lost_beside_the_rows_help(self):

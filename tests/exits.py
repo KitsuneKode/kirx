@@ -44,7 +44,16 @@ pt = dp.Painter(cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 300, 100))
 pt.text(5, 50, "a row", 12, 0xffffff)
 {end}
 """
-ENDS = {"by itself": "", "on an error": "raise RuntimeError('wanted')",
+# What a running kitty does when `kirx settings painter rust` comes after a picture drawn with Cairo: new modules, then the exit hook.
+SWITCH = """atexit.unregister(dp.release)
+import os
+os.environ["KITTYMUX_PAINTER"] = "rust"
+for name in [n for n in sys.modules if n.startswith("kittymux_paint")]:
+    del sys.modules[name]
+import kittymux_paint
+assert kittymux_paint.PAINTER == "rust" or not os.path.exists(sys.argv[1] + "/../native/target/release/libkirx_paint.so")
+kittymux_paint.release()"""
+ENDS = {"by itself": "", "on an error": "raise RuntimeError('wanted')", "switched over": SWITCH,
         "holding on": "atexit.unregister(getattr(dp, 'release', None))"}
 # 120: Python could not write its last words, because the terminal is gone. Nobody reads that one; a signal leaves a core dump.
 WANT = {"terminal gone": {"exit 0", "exit 120"}, "on an error": {"exit 1"}, "holding on": {"signal 6"}}
@@ -193,7 +202,7 @@ def main() -> int:
     bad = tried = 0
     for name, run, ways in (("kitty", terminal, ("quit", "terminated", "hung up", "last pane")),
                             ("the card", card, ("Escape", "terminated", "terminal gone")),
-                            ("a process that drew", painter, ("by itself", "on an error", "holding on"))):
+                            ("a process that drew", painter, ("by itself", "on an error", "switched over", "holding on"))):
         for way in ways:
             if ONLY and ONLY not in f"{name}: {way}":
                 continue
