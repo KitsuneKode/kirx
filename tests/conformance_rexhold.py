@@ -105,13 +105,19 @@ class Hold(unittest.TestCase):
                 os.write(p.fd, b"echo two\r" + rexhold.PASTE_END)       # the rest of it, refused like everything else
                 time.sleep(.05)
                 self.rejoin(p)
-                self.first_write(p, "ls\r", "\x1b[201~ls\r")
+                # Alone, an end is a "~" at a shell's prompt. Nobody knows whether the paste began: an empty one does no harm there.
+                self.first_write(p, "ls\r", ("" if answered else "\x1b[200~") + "\x1b[201~ls\r")
                 self.first_write(p)
 
     def test_a_whole_paste_needs_no_end(self):
         p = self.pane()
         os.write(p.fd, rexhold.PASTE + b"one" + rexhold.PASTE_END)
         p.reply(WRITE)
+        self.lose(p)
+        self.rejoin(p)
+        self.first_write(p)
+        os.write(p.fd, rexhold.PASTE + b"two" + rexhold.PASTE_END)      # all of it in one write, which came or did not
+        message(p.ctrl)
         self.lose(p)
         self.rejoin(p)
         self.first_write(p)

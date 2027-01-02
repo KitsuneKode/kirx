@@ -521,7 +521,7 @@ class Attachment:
         self.take_failed = False
         self.ended = self.broken = None                  # how the program or its stream ended, seen while a key waited for its answer
         self.doubt = False                               # the line dropped with keys on it: nobody knows whether they arrived
-        self.far_paste = self.close_paste = False        # the program there is inside a paste; and it must be told that the paste is over
+        self.far_paste = self.close_paste = ""           # what ends the paste the program there is inside of; and that, when it is time
         self.link = ""             # the state kitty was told, one of kittymux_rexlink
         self.clock = None          # readable after the computer slept
         self.answer_by = None      # the line must carry something by then
@@ -801,11 +801,12 @@ class Attachment:
 
     def write_keys(self, data):
         """One write at a time: Rex does not keep the order of two. Once sent, it is never sent again."""
-        if self.close_paste:
-            data, self.close_paste = rexhold.PASTE_END.decode() + data, False
-        start, end = (data.rfind(mark.decode()) for mark in (rexhold.PASTE, rexhold.PASTE_END))
-        after = start > end if start != end else self.far_paste
-        self.far_paste = self.far_paste or after         # without an answer, either may be true
+        data, self.close_paste = self.close_paste + data, ""
+        opens, closes = rexhold.PASTE.decode(), rexhold.PASTE_END.decode()
+        start, end = data.rfind(opens), data.rfind(closes)
+        after = self.far_paste if start == end else closes if start > end else ""
+        if after != self.far_paste:                      # without an answer either may be true. A shell at its prompt takes an end alone
+            self.far_paste = opens + closes              # for a key, and an empty paste for nothing
         try:
             self.control.call(f"{TERMINAL_CREATOR}.write", {**self.target, "args": {"data": data}}, self.draw_meanwhile)
         except OSError:

@@ -334,16 +334,19 @@ impl Client {
 
     /// One write at a time: Rex does not keep the order of two. Once sent, it is never sent again.
     pub fn write_keys(&mut self, mut data: String) -> Result<()> {
-        if std::mem::take(&mut self.close_paste) {
-            data.insert_str(0, "\x1b[201~");
-        }
+        data.insert_str(0, std::mem::take(&mut self.close_paste));
         let (start, end) = (data.rfind("\x1b[200~"), data.rfind("\x1b[201~"));
         let after = if start == end {
             self.far_paste
+        } else if start > end {
+            "\x1b[201~"
         } else {
-            start > end
+            ""
         };
-        self.far_paste |= after; // without an answer, either may be true
+        if after != self.far_paste {
+            // Without an answer either may be true. A shell at its prompt takes an end alone for a key, and an empty paste for nothing.
+            self.far_paste = "\x1b[200~\x1b[201~";
+        }
         let sent = self.terminal(WRITE, json!({"data":data}));
         if let Err(Error::Io(_) | Error::Closed(_)) = sent {
             self.doubt = true;

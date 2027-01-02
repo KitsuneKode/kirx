@@ -106,9 +106,9 @@ struct Client {
     broken: Option<Error>,
     /// The line dropped with keys on it: nobody knows whether they arrived.
     doubt: bool,
-    /// The program there is inside a paste; and it must be told that the paste is over.
-    far_paste: bool,
-    close_paste: bool,
+    /// What ends the paste the program there is inside of; and that, when it is time.
+    far_paste: &'static str,
+    close_paste: &'static str,
 }
 
 impl Client {
@@ -535,8 +535,8 @@ fn attach(mut endpoint: Endpoint, query: String) -> Result<()> {
         ended: None,
         broken: None,
         doubt: false,
-        far_paste: false,
-        close_paste: false,
+        far_paste: "",
+        close_paste: "",
     };
     let result = client.run(&query);
     client.close();
