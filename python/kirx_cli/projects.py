@@ -135,7 +135,7 @@ def _idle(argv):
 
 
 def _running(sock, tree, *folders):
-    """{(pane, its process, program): words} for every agent and program in this checkout, or in a pane kirX opened for it."""
+    """{(pane, its process, program, its command line): words} for every agent and program in this checkout, or in a pane kirX opened for it."""
     data = _ls(sock, fresh=True)
     if not data:
         raise ValueError("kirX cannot ask kitty which tabs are open. Try again in a moment")
@@ -149,7 +149,7 @@ def _running(sock, tree, *folders):
         if here and busy:
             pid, agent = next(((pid, agent) for pid in busy if (agent := agents.agent_in(argvs[pid], said))), (busy[0], None))
             what = agents.product_label(agent) if agent else next(iter(agents.program_names(argvs[pid])), "A program")
-            found[win["id"], win["pid"], pid] = launcher.clean_text(what, 80) + f' in pane {win["id"]}'
+            found[win["id"], win["pid"], pid, *argvs[pid]] = launcher.clean_text(what, 80) + f' in pane {win["id"]}'
     return found
 
 
@@ -159,7 +159,7 @@ def _stop(look, yes, asked=()):
         who = f"{', '.join(now.values())} {'is' if len(now) == 1 else 'are'} running there. "
         if yes or not sys.stdin.isatty():
             raise ValueError(who + "Close it yourself, or answer in a terminal without --yes")
-        if _ask(who + "Stop it and close the pane? Type yes, or Esc to leave it running › ").strip().lower() not in ("y", "yes"):
+        if _ask(who + "Stop it and close the pane? Type y or yes, or Esc to leave it running › ").strip().lower() not in ("y", "yes"):
             print("Left as it is")
             raise KeyboardInterrupt         # As Esc does.
         asked = now.keys()
@@ -174,7 +174,7 @@ def _put_away(sock, repo, name, yes):
         asked = _stop(lambda: _running(sock, tree, folder), yes)
     tree = trees.put_away(repo, name)
     print(f"{tree.name} is in the Trash. Bring it back with: {trees._say('restore', tree.name)}", flush=True)
-    for win, pid, _ in _stop(lambda: _running(sock, tree, folder, tree.trashed), yes, asked):
+    for win, pid, *_ in _stop(lambda: _running(sock, tree, folder, tree.trashed), yes, asked):
         if _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{win} and pid:{pid}"], 5)[0]:
             raise ValueError("A pane may still be open. An agent there now works in the Trash, so close it yourself")
     return 0

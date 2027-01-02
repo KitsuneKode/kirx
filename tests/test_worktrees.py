@@ -368,6 +368,19 @@ class Faults(Case):
         self.assertEqual((code, ran, asked), (1, [], []), out)
         self.assertRegex(out, "in the Trash.*\n.*Codex in pane 2 is running there. Close it yourself")
 
+    def test_a_yes_for_a_script_is_not_one_for_the_agent_it_becomes(self):
+        tree, real = self.make(), trees._keep
+        pane = self.pane(tree, "bash", "start.sh")
+
+        def keep(tree):
+            pane["foreground_processes"][0]["cmdline"] = ["codex"]       # exec keeps the pid.
+            return real(tree)
+        with patch.object(trees, "_keep", side_effect=keep):
+            code, out, ran, asked = self.command("put-away", "lake", windows=[pane], answer=iter(["y", "no"]))
+        self.assertEqual((ran, len(asked)), ([], 2), out)
+        self.assertRegex(asked[0], "start.sh in pane 2.*Type y or yes")
+        self.assertRegex(asked[1], "Codex in pane 2")
+
     def test_an_agent_is_seen_after_a_file_manager_restored_the_folder(self):
         tree = self.make()
         there = self.away()
@@ -391,6 +404,35 @@ class Faults(Case):
         self.assertEqual(self.git(desk, "branch", "--show-current"), "two")
         (self.admin(moved) / "gitdir").write_text(f"{desk}/.git\n")
         self.refused("More than one worktree is called", "put-away", desk)
+
+    def test_the_old_home_of_a_live_checkout_means_nothing(self):
+        desk, moved = Path(self.t, "desk"), Path(self.t, "moved")
+        self.git(self.repo, "worktree", "add", "-qb", "one", str(desk))
+        for by_hand in (False, True):
+            there = self.away(desk)
+            if by_hand:
+                os.rename(there, desk)      # kirX's own note still says it is in the Trash.
+                self.git(self.repo, "worktree", "unlock", str(desk))
+            else:
+                self.back(desk)
+            self.git(self.repo, "worktree", "move", str(desk), str(moved))
+            desk.mkdir()
+            self.refused("kirX made no worktree called", "put-away", desk)
+            self.assertTrue(desk.exists() and moved.exists())
+            desk.rmdir()
+            self.git(self.repo, "worktree", "move", str(moved), str(desk))
+
+    def test_a_path_through_a_link_is_read_as_the_file_system_does(self):
+        desk, other = Path(self.t, "desk"), Path(self.t, "other", "desk")
+        for n, folder in enumerate((desk, other)):
+            self.git(self.repo, "worktree", "add", "-qb", f"b{n}", str(folder))
+        Path(self.t, "other", "src").mkdir()
+        Path(self.t, "src").symlink_to(Path(self.t, "other", "src"))
+        name = f"{self.t}/src/../desk"
+        self.do("put-away", name, "--yes")
+        self.assertEqual((desk.exists(), other.exists()), (True, False))
+        self.do("restore", name)
+        self.assertTrue(other.exists())
 
     def test_private_refs_with_the_names_of_gits_own_files(self):
         tree = self.make()

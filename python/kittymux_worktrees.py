@@ -103,10 +103,10 @@ def _place(repo, branch):
 
 
 def find(repo, name):
-    """A name kirX gave, or the full path of any checkout. Git says what a path means. Where one belongs counts only if git lists nothing there."""
-    trees, path = checkouts(repo), os.path.normpath(name)
+    """A name kirX gave, or the full path of any checkout. Git says what a path means. An old home counts only for one that is in the Trash now."""
+    trees, path = checkouts(repo), os.path.realpath(name)
     if os.path.isabs(name):
-        hits = [t for t in trees if t.listed == path] or [t for t in trees if t.home == path]
+        hits = [t for t in trees if os.path.realpath(t.listed) == path] or [t for t in trees if t.trashed and t._is(t.trashed) and os.path.realpath(t.home) == path]
     else:
         hits = [t for t in trees if t.said.get("name") == name or t.unfinished and t.listed == _place(repo, name)]
     if len(hits) == 1:
