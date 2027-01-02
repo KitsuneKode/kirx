@@ -20,6 +20,28 @@ from pictures import read_png  # noqa: E402
 
 @unittest.skipUnless(cards and cards.available(), "no painter, or no encoder")
 class EncodedPicture(unittest.TestCase):
+    def test_focus_reuses_ink_but_recomputes_controls_and_truncation(self):
+        pal = th.from_colors(dict(background=0, foreground=0xffffff))
+        r = dp.Resources()
+        def draw(active, title="Shell", width=510, resources=r):
+            panes = [(i, (250, i * 300, 250 + width, 295 + i * 300), i == active, title, "src", "") for i in range(2)]
+            hits = {}
+            scene = (1, plan(240, 600, 900, 1, 1, 2), panes, pal.bg, 1, 900, None)
+            png = cards.encode(dp.Surface(240, 600), scene, pal, resources, 600, 1, hits)
+            self.assertTrue(hits[active][2])
+            self.assertFalse(hits[1-active][2])
+            return png
+        with patch.object(cards, "glyphs", wraps=cards.glyphs) as make:
+            self.assertNotEqual(draw(0), draw(1))
+            self.assertEqual(make.call_count, 1)
+            draw(1, "Tests")
+            self.assertEqual(make.call_count, 2)
+        for focus in (0, 1, 0):
+            args = focus, "Some long text", 310
+            self.assertEqual(draw(*args), draw(*args, resources=dp.Resources()))
+        r.clear()
+        self.assertIsNone(r.header)
+
     def test_rust_writer_starts_small_even_for_a_large_surface(self):
         if dp.PAINTER != "rust":
             self.skipTest("Rust writer only")
