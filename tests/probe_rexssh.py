@@ -4,6 +4,7 @@ made here and thrown away, each its own network and no other: the person's home,
 
     KIRX_REX_ATTACH=python|native python3 tests/probe_rexssh.py [questions|sleep|silence|idle|inbox|kitty]
     ... tests/probe_rexssh.py measure:100      numbers for a machine 100 ms away (there and back)
+    ... tests/probe_rexssh.py typing:450       only what a person who types feels, beside `ssh studio cat`
 
 KMX_TREE=OLD_CHECKOUT runs an older kirX. tests/probe_rexssh_break.py has the ways in which a far machine or a local program may misbehave."""
 import contextlib
@@ -25,6 +26,7 @@ import tempfile
 import termios
 import threading
 import time
+import tty
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LAB, HOST = "/tmp/lab", "ssh://studio"
@@ -51,6 +53,8 @@ def outside(part, script=os.path.basename(__file__)):
         copies = ["--ro-bind", os.environ.get("KMX_TREE") or ROOT, "/tmp/kirx", "--ro-bind", ROOT + "/tests", "/tmp/kirx/tests", "--ro-bind", os.path.dirname(rex), "/tmp/rexbin", "--bind", top, LAB, "--bind", top + "/here", home]
         env = {"HOME": home, "USER": os.environ.get("USER") or "me", "PATH": "/tmp/lab/x/bin:/usr/bin:/usr/sbin:/bin", "XDG_RUNTIME_DIR": run,
                "TMPDIR": LAB + "/x", "KITTYMUX_STATE": LAB + "/x/state", "TERM": "xterm-kitty", "LANG": "C.UTF-8", "DO_NOT_TRACK": "1", "KIRX_REX_ATTACH": os.environ.get("KIRX_REX_ATTACH", "")}
+        if part.startswith("delay"):
+            bind.extend(["--cap-add", "CAP_NET_ADMIN"])
         return subprocess.run([*bind, "--tmpfs", "/tmp", *copies, "--tmpfs", "/run/user", "--dir", run, "--chmod", "700", run, "--clearenv",
                                *(w for k, v in env.items() for w in ("--setenv", k, v)), "python3", "-B", "/tmp/kirx/tests/" + script, "inside", part],
                               timeout=150).returncode
@@ -62,6 +66,9 @@ class Pane:
     def __init__(self, *args, tree="/tmp/kirx"):
         self.pid, self.fd = pty.fork()
         if not self.pid:
+            if args == (None,):                         # the same program in plain ssh, which sends each key as it comes
+                tty.setraw(0)
+                os.execv("/usr/bin/ssh", ["ssh", "-T", "studio", "echo ready; exec sh program.sh"])
             os.execv(tree + "/bin/kirx", ["kirx", "rex", *args])
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("4H", 24, 100, 0, 0))
         self.said = self.all = ""
@@ -116,7 +123,7 @@ def sh(*argv, **kw):
 class Machine:
     """The other computer: its own home, reached only through a private sshd."""
 
-    def __init__(self, passphrase="", ms=0):
+    def __init__(self, passphrase="", ms=0, config="", remote_path="", trace=None):
         x, self.keys = LAB + "/x", LAB + "/x/keys"
         os.makedirs(self.keys, 0o700)
         os.makedirs(x + "/bin")
@@ -130,12 +137,12 @@ class Machine:
             sh("ssh-keygen", "-qt", "ed25519", "-N", secret, "-f", f"{self.keys}/{name}", check=True)
         with open(self.keys + "/sshd", "w") as f:
             f.write(f"Port 2222\nListenAddress 127.0.0.1\nHostKey {self.keys}/host\nAuthorizedKeysFile {self.keys}/id.pub\nPasswordAuthentication no\n"
-                    f"KbdInteractiveAuthentication no\nPerSourcePenalties no\nUsePAM no\nPidFile none\nStrictModes no\nSetEnv PATH={x}/bin:/usr/bin\n")
+                    f"KbdInteractiveAuthentication no\nPerSourcePenalties no\nUsePAM no\nPidFile none\nStrictModes no\nSetEnv PATH={remote_path or x + '/bin:/usr/bin'}\n{config}")
         # What the person has in their own file. kirX must not need to change it.
         os.makedirs(os.path.expanduser("~/.ssh"), 0o700)
         with open(os.path.expanduser("~/.ssh/config"), "w") as f:
             f.write(f"Host studio\n  HostName 127.0.0.1\n  Port 2222\n  User {os.environ['USER']}\n  IdentityFile {self.keys}/id\n  IdentitiesOnly yes\n")
-        self.passed = road(socket.create_server(("127.0.0.1", 2222)), x + "/road", ms)
+        self.passed = road(socket.create_server(("127.0.0.1", 2222)), x + "/road", ms, trace)
         home, run = os.path.expanduser("~"), os.environ["XDG_RUNTIME_DIR"]
         self.sshd = subprocess.Popen(["bwrap", "--dev-bind", "/", "/", "--proc", "/proc", "--bind", LAB + "/there", home, "--tmpfs", "/run/user",
                                       "--dir", run, "--chmod", "700", run, "--die-with-parent", "--unshare-net", "sh", "-c",
@@ -171,7 +178,7 @@ def copy_tree(name, **numbers):
     return tree
 
 
-def road(door, there, ms=0):
+def road(door, there, ms=0, trace=None):
     """Carry everything that comes in at a listening socket to another one. It takes ms there and back, and what passes is counted."""
     passed = [0]
 
@@ -182,6 +189,8 @@ def road(door, there, ms=0):
                 wait = max(0, late[0][0] - time.monotonic()) if late else None
                 if select.select([source], [], [], wait)[0]:
                     data = source.recv(65536)
+                    if trace is not None:
+                        trace.append((time.monotonic(), source.family == socket.AF_INET, len(data)))
                     passed[0] += len(data)
                     late.append((time.monotonic() + ms / 2000, data))
                 while late and late[0][0] <= time.monotonic():
@@ -240,6 +249,50 @@ def rhythm(pane):
     if len(took) < len(keys):
         fail("keys were lost", sorted(seen))
     return f"{statistics.median(took):.0f} ms (the slowest: {took[-1]:.0f})"
+
+
+def line(pane, pause=0, answer="got "):
+    """A line typed fast, and then Return: ms from Return to the program's answer."""
+    took = []
+    for word in ("alpha", "bravo", "delta", "gamma", "kappa"):
+        for key in word:
+            pane.type(key)
+            time.sleep(.03)
+        time.sleep(pause)
+        pane.said = ""
+        start = time.monotonic()
+        pane.type("\n")
+        pane.see(answer + word, 9)
+        took.append((time.monotonic() - start) * 1000)
+        time.sleep(1)
+    return f"{statistics.median(took):.0f} ms (the slowest: {max(took):.0f})"
+
+
+def typed(there):
+    """The same line in plain ssh, in the pane, and a paste."""
+    plain = Pane(None)
+    plain.see("ready", 20)
+    print(f"  `ssh studio`, a fast line and Return: {line(plain)}", flush=True)
+    pane = Pane("attach", "-S", HOST, "lab")
+    pane.see("prompt>", 40)
+    time.sleep(1)
+    print(f"  the pane, a fast line and Return: {line(pane)}. After a pause of 2 s: {line(pane, 2)}", flush=True)
+    print(f"  one key each 80 ms: {rhythm(pane)}", flush=True)
+    pane.type("last\n\x1c\x1c")                         # and gone. Rex forgets what it has not done when a client leaves
+    os.waitpid(pane.pid, 0)
+    pane = Pane("attach", "-S", HOST, "lab")
+    pane.see("got [a-z]*last", 20)
+    there.run("rex run --timeout 40s -s lab --label paste --shell=none -- sh -c 'stty raw -echo; echo ready; head -c 100000 | cksum; sleep 9'")
+    import kittymux_rexssh as S
+    until("the list", lambda: len(S.rows(HOST).get("blocks", ())) == 2, 20)
+    other = Pane("attach", "-S", HOST, "paste")
+    other.see("ready", 20)
+    text = "".join(f"{i:07d} " for i in range(12500))
+    want = sh("sh", "-c", "head -c 100000 | cksum", input=text).stdout.strip()
+    start = time.monotonic()
+    threading.Thread(target=other.type, args=(text,), daemon=True).start()
+    other.see(want, 60)
+    print(f"  a paste of 100 KB: {time.monotonic() - start:.1f} s, whole and in order")
 
 
 def measure(ms, passed, S):
@@ -341,12 +394,14 @@ def inside(part):
     import kittymux_rexattach as RA
     import kittymux_rexkeep as rexkeep
     import kittymux_rexssh as S
-    part, _, ms = part.partition(":")
+    stdio = part.startswith("stdio-")
+    part, _, ms = part.removeprefix("stdio-").partition(":")
     asking = part == "questions"
     if part == "inbox":
         assert not os.listdir(os.environ["XDG_RUNTIME_DIR"]) and not sh_banner()
         assert sh("rex", "--autostart=false", "ls", "--json").returncode != 0
-    there = Machine(SECRET if asking else "", int(ms or 0) if part == "measure" else 100 if part == "kitty" else 0)
+    there = Machine(SECRET if asking else "", int(ms or 0) if part in ("measure", "typing") else 100 if part == "kitty" else 0,
+                    config="AllowStreamLocalForwarding no\nMaxSessions 10\n" if stdio else "")
     program = "while printf 'prompt> ' && read -r a; do echo got $a; done"
     if part == "inbox":                                 # an agent that reports about itself
         program = "while sleep .1; do if [ -f say ]; then printf '\\033]7501;state=%s:app=claude\\033\\\\' \"$(cat say)\"; rm say; fi; done"
@@ -365,8 +420,10 @@ def inside(part):
 
     if part == "measure":
         return measure(int(ms), there.passed, S)
+    if part == "typing":
+        return typed(there)
     if part == "kitty":
-        in_kitty(there, S)
+        in_kitty(there, S, stdio)
 
     if asking:
         try:
@@ -538,7 +595,7 @@ def inside(part):
     print(f"PASS: {part}")
 
 
-def in_kitty(there, S):
+def in_kitty(there, S, stdio=False):
     """Open, split, forward and come back, from a real kitty, 100 ms away."""
     import kittymux_ports
     import kittymux_rex
@@ -624,15 +681,19 @@ def in_kitty(there, S):
     back = time.monotonic()
     until("the page again", page, 40)
     ok(f"its localhost link opens through the link. ssh broke: the panes are back, and the forward {time.monotonic() - back:.0f} s later")
-    if dials() != 2 or len(processes("rexkeep")) != 1:
-        fail("one connection, and one more after the break", open(LAB + "/x/dials").read(), processes("rexkeep"))
+    # Four panes plus control and the port need a second connection. A transient forward may release it.
+    with open(LAB + "/x/dials") as log:
+        slots = [re.search(r"\.(ssh\d*) ", line)[1] for line in log]
+    masters = slots.count("ssh")
+    if masters != 2 or not (4 <= dials() <= 6 if stdio else dials() == 2) or len(processes("rexkeep")) != 1:
+        fail("expected one main connection before and after the break", slots, processes("rexkeep"))
     forward.terminate()
     kitty.terminate()
     kitty.wait()
     forward.wait()
     S.let_go(HOST)
     nothing_left()
-    ok("two connections in all, and nothing is left")
+    ok(f"{len(slots)} connections in all, and nothing is left")
 
 
 def together(script, parts):

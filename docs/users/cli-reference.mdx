@@ -222,7 +222,11 @@ Add the machine to Rex as `ssh://HOST`, or name it with `-S`:
 kirx rex open work -S ssh://studio
 ```
 
-`HOST` is any name your `ssh` knows. Rex has to be installed there, with its server running. kirX runs your own `ssh` with your configuration, keys, agent and proxy commands. It signs in once. Every pane, split, list and port forward for that machine then shares the connection, so another tab opens much faster than the first.
+`HOST` is any name your `ssh` knows. Rex has to be installed there, with its server running. kirX runs your own `ssh` with your configuration, keys, agent and proxy commands. Panes, splits, lists and port forwards share the SSH connection.
+
+If the machine refuses Unix socket forwarding, kirX runs Rex over SSH commands instead. It looks for `rex` on the machine’s search path and in `~/.local/bin`. It remembers which method worked. You don’t need to open a network port.
+
+In this mode, each pane uses two SSH sessions. After eight sessions, kirX can open another connection using your existing SSH credentials, up to six connections in all. Extra connections cannot ask for a password or passphrase. If only the first few panes open, check that your SSH agent can sign in without a prompt.
 
 If ssh has a question, such as a new host key or a passphrase, the pane says so and waits. Press Enter and ssh asks you there. kirX does not see or keep the answer, and it never accepts a host key for you. Without a question to answer, a dropped connection comes back by itself.
 
@@ -234,6 +238,8 @@ If ssh has a question, such as a new host key or a passphrase, the pane says so 
 | `studio needs you to sign in. Its host key changed.` | Find out why before you remove the old key. |
 | `Rex is not installed on studio.` | Install Rex there. |
 | `Rex is not running on studio.` | Run `rex server start` there. |
+| `studio refused socket forwarding. Update Rex there.` | Update Rex on studio so it can carry the connection over a command. |
+| `studio refused the SSH connection type Rex needs.` | Check that studio allows SSH commands or Unix socket forwarding. |
 | `Cannot reach studio.` | kirX keeps trying with growing pauses. |
 
 kirX closes the connection five minutes after the last pane or forward for that machine closed and its last agent stopped working. An open pane keeps the connection. Rex itself also connects to the `ssh://` machines you have saved in it, whatever kirX does, and that can keep a cloud machine awake.

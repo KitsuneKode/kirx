@@ -50,7 +50,10 @@ pub fn find(address: &str, ask: bool, name: &str) -> Result<(String, Option<Valu
     let helper = Path::new(&cli).with_file_name("../python/kittymux_rexssh.py");
     let mut command = Command::new("python3");
     command.arg(helper).arg(address);
-    command.arg(if ask { "ask" } else { "quiet" }).arg(name);
+    command
+        .arg(if ask { "ask" } else { "quiet" })
+        .arg(name)
+        .arg("partial");
     if ask {
         command.stdin(Stdio::inherit());
     }

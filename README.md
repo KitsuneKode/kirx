@@ -188,7 +188,7 @@ To start the same task in separate worktrees, run `kirx fanout "fix the login bu
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
 
-For a Rex server on another machine, add it to Rex as `ssh://HOST` and open its sessions from the palette, or run `kirx rex open work -S ssh://HOST`. kirX uses your own `ssh` and its settings, signs in once and shares that connection. Both clients also accept Unix sockets and ports of this computer, such as the local end of a tunnel, and nothing else.
+For a Rex server on another machine, add it to Rex as `ssh://HOST` and open its sessions from the palette, or run `kirx rex open work -S ssh://HOST`. kirX shares your own `ssh` connection and settings. If the machine refuses Unix socket forwarding, kirX uses Rex over SSH commands and can open extra connections for many panes. Both clients also accept Unix sockets and ports of this computer, such as the local end of a tunnel, and nothing else.
 
 On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
 

@@ -1,10 +1,11 @@
 use crate::{
     tty,
+    typed::{Typed, ACTION},
     wire::{Endpoint, Ws, CONTROL},
     Client, Error, Result, Revision, TIMEOUT,
 };
 use serde_json::{json, Value};
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, os::fd::RawFd, time::Instant};
 
 /// The same range as kittymux_rexattach: every call was run at each of them, with the same answers.
 const API: std::ops::RangeInclusive<u64> = 20..=76;
@@ -30,8 +31,14 @@ fn told(reason: &[u8]) -> Error {
     range.unwrap_or(Error::Revision(Revision::Unknown))
 }
 
+macro_rules! terminal {
+    ($name:literal) => {
+        concat!("com.superlogical.terminal.", $name)
+    };
+}
+pub(crate) use terminal;
 const TERM: &str = "com.superlogical.terminal";
-const WRITE: &str = "com.superlogical.terminal.write";
+const PORTS: &str = terminal!("ports");
 fn rows(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
@@ -49,9 +56,10 @@ pub struct Control {
     /// Requests sent before anybody waits for their answer, and answers nobody has taken yet.
     pub sent: Vec<(String, String)>,
     answers: HashMap<String, Value>,
+    pub typed: Typed,
 }
 impl Control {
-    fn request(&mut self, method: &str, payload: &Value) -> (String, String) {
+    pub fn request(&mut self, method: &str, payload: &Value) -> (String, String) {
         self.next += 1;
         let id = self.next.to_string();
         let text = json!({"type":"request","id":id,"method":method,"payload":payload}).to_string();
@@ -67,6 +75,19 @@ impl Control {
         }
         Ok(())
     }
+}
+/// An answer that says no, or no answer at all.
+pub fn refusal(msg: &Value, method: &'static str) -> Result<()> {
+    if !msg["error"].is_null() && msg["error"] != false {
+        // Asked about a block that left its session, own_block answers 400 where the others answer 404.
+        let status = msg["error"]["status"].as_u64();
+        let gone = status == Some(404) || status == Some(400) && method == "session.own_block";
+        return Err(Error::Declined(method, gone));
+    }
+    if !msg["payload"].is_object() {
+        return Err(Error::Protocol("invalid Rex result"));
+    }
+    Ok(())
 }
 fn parse((op, body): (u8, Vec<u8>)) -> Result<Value> {
     if op == 1 {
@@ -91,6 +112,10 @@ impl Client {
             ("session.attach", session)
         };
         let far = matches!(self.endpoint, Endpoint::Link(..));
+        // Opening the SSH session can take longer than all the requests after the upgrade.
+        if far && self.data.is_none() && self.hold.is_none() {
+            self.open_ahead()?;
+        }
         let (ws, said) = match ws {
             Some(ws) => (ws, false),
             None if far => {
@@ -106,15 +131,13 @@ impl Client {
             next: said.into(),
             sent: Vec::new(),
             answers: HashMap::new(),
+            typed: Typed::default(),
         };
         if said {
             ctrl.sent
                 .push((format!("{} {}", first.0, first.1), "1".into()));
         } else {
             ctrl.ws.send(1, hello.as_bytes())?;
-        }
-        if far && self.data.is_none() && self.hold.is_none() {
-            self.open_ahead()?;
         }
         let msg = match self.receive(&mut ctrl.ws) {
             Err(Error::Closed(1008)) => return Err(told(&ctrl.ws.reason)),
@@ -142,15 +165,19 @@ impl Client {
                 return Err(Error::Protocol("invalid terminal target"));
             }
             self.target = json!({"session_id":sid,"block_id":bid});
+        } else if self.target["block_id"] == "" {
+            let sid = self.target["session_id"].clone();
+            let (_, bid) = self.focused(&sid)?;
+            self.target["block_id"] = bid;
         } else {
             self.call(first.0, first.1)?;
         }
+        self.size = (0, 0);
         if !matches!(self.endpoint, Endpoint::Unix(_)) {
             self.ask_ahead()?;
         }
         self.own("request")?;
-        self.size = (0, 0);
-        self.resize()?;
+        self.size_now()?;
         self.out.clear();
         self.read_ports()?;
         match self.terminal("com.superlogical.terminal.program_status", json!({})) {
@@ -175,14 +202,10 @@ impl Client {
             payload["args"] = args;
             payload
         };
-        let (columns, rows) = self.out.tty.size()?;
         let mut all = vec![("session.own_block", self.own_request("request"))];
-        if columns != 0 && rows != 0 {
-            let size = json!({"columns":columns,"rows":rows});
-            all.push(("com.superlogical.terminal.resize", with(size)));
-        }
-        all.push(("com.superlogical.terminal.ports", with(json!({}))));
-        all.push(("com.superlogical.terminal.program_status", with(json!({}))));
+        all.extend(self.first_size()?);
+        all.push((ACTION, self.action(PORTS, json!({}))));
+        all.push((terminal!("program_status"), with(json!({}))));
         if self.data.is_none() {
             all.push(("data.connect", self.ticket_request()));
             all.push(("com.superlogical.terminal.process", with(json!({}))));
@@ -191,7 +214,7 @@ impl Client {
     }
 
     fn read_ports(&mut self) -> Result<()> {
-        match self.terminal("com.superlogical.terminal.ports", json!({})) {
+        match self.call_in_line(PORTS, json!({})) {
             Ok(res) => self.out.ports(rows(&res["ports"])),
             Err(Error::Declined(..)) => self.out.ports(&[]),
             Err(e) => return Err(e),
@@ -208,6 +231,32 @@ impl Client {
         }
     }
 
+    fn focused(&mut self, sid: &Value) -> Result<(Value, Value)> {
+        let result = self.call("session.attach", json!({"session_id":sid}))?;
+        let view = &result["view"];
+        let windows = rows(&view["windows"]);
+        let focus = windows
+            .iter()
+            .find(|w| w["window_id"] == view["active_window_id"])
+            .map(|w| &w["focused_block_id"]);
+        let blocks: Vec<_> = windows
+            .iter()
+            .flat_map(|w| rows(&w["layers"]))
+            .flat_map(|l| rows(&l["blocks"]))
+            .filter(|b| b["creator_name"] == TERM)
+            .map(|b| &b["block_id"])
+            .collect();
+        if let Some(id) = focus.filter(|id| blocks.contains(id)) {
+            return Ok((sid.clone(), id.clone()));
+        }
+        if blocks.len() == 1 {
+            return Ok((sid.clone(), blocks[0].clone()));
+        }
+        Err(Error::Protocol(
+            "Rex session has no focused terminal. Use a terminal block ID.",
+        ))
+    }
+
     fn resolve(&mut self, query: &str) -> Result<(Value, Value)> {
         let list = self.call("session.list", json!({}))?;
         let sessions = rows(&list["sessions"]);
@@ -218,30 +267,7 @@ impl Client {
                     "Rex session name is ambiguous. Use its full session ID.",
                 ));
             }
-            let sid = &session["session_id"];
-            let result = self.call("session.attach", json!({"session_id":sid}))?;
-            let view = &result["view"];
-            let windows = rows(&view["windows"]);
-            let focus = windows
-                .iter()
-                .find(|w| w["window_id"] == view["active_window_id"])
-                .map(|w| &w["focused_block_id"]);
-            let blocks: Vec<_> = windows
-                .iter()
-                .flat_map(|w| rows(&w["layers"]))
-                .flat_map(|l| rows(&l["blocks"]))
-                .filter(|b| b["creator_name"] == TERM)
-                .map(|b| &b["block_id"])
-                .collect();
-            if let Some(id) = focus.filter(|id| blocks.contains(id)) {
-                return Ok((sid.clone(), id.clone()));
-            }
-            if blocks.len() == 1 {
-                return Ok((sid.clone(), blocks[0].clone()));
-            }
-            return Err(Error::Protocol(
-                "Rex session has no focused terminal. Use a terminal block ID.",
-            ));
+            return self.focused(&session["session_id"]);
         }
         self.call("session.attach_all", json!({"event_scope":"session"}))?;
         let mut target = None;
@@ -283,9 +309,6 @@ impl Client {
             let taken = ctrl.answers.remove(&id);
             if taken.is_none() {
                 let Some(msg) = ctrl.ws.message()? else {
-                    if method == WRITE {
-                        self.draw_meanwhile(deadline)?;
-                    }
                     self.readable(self.control.as_ref().unwrap().ws.fd(), deadline)?;
                     self.control.as_mut().unwrap().ws.read()?;
                     continue;
@@ -293,29 +316,22 @@ impl Client {
                 let msg = parse(msg)?;
                 if msg["type"] == "event" {
                     self.event(&msg)?;
-                } else if let Some(id) = msg["id"].as_str().map(str::to_owned) {
-                    ctrl.answers.insert(id, msg);
+                } else if !self.answered(&msg)? {
+                    if let Some(id) = msg["id"].as_str().map(str::to_owned) {
+                        let ctrl = self.control.as_mut().unwrap();
+                        ctrl.answers.insert(id, msg);
+                    }
                 }
             }
             if let Some(mut msg) = taken {
-                if !msg["error"].is_null() && msg["error"] != false {
-                    // Asked about a block that left its session, own_block answers 400 where the others answer 404.
-                    let status = msg["error"]["status"].as_u64();
-                    let gone =
-                        status == Some(404) || status == Some(400) && method == "session.own_block";
-                    return Err(Error::Declined(method, gone));
-                }
-                if !msg["payload"].is_object() {
-                    return Err(Error::Protocol("invalid Rex result"));
-                }
+                refusal(&msg, method)?;
                 return Ok(msg["payload"].take());
             }
         }
     }
 
     /// Until the control connection has something, draw what the program prints.
-    fn draw_meanwhile(&mut self, deadline: Instant) -> Result<()> {
-        let answer = self.control.as_ref().unwrap().ws.fd();
+    pub fn draw_meanwhile(&mut self, answer: RawFd, deadline: Instant) -> Result<()> {
         while self.broken.is_none() && self.ended.is_none() {
             let data = self.data.as_mut().unwrap();
             let [answered, printed] = tty::either(answer, data.fd(), deadline)?;
@@ -333,42 +349,10 @@ impl Client {
         Ok(())
     }
 
-    /// One write at a time: Rex does not keep the order of two. Once sent, it is never sent again.
-    pub fn write_keys(&mut self, mut data: String) -> Result<()> {
-        data.insert_str(0, std::mem::take(&mut self.close_paste));
-        let after = if self.out.tty.keys.sending_paste() {
-            "\x1b[201~"
-        } else {
-            ""
-        };
-        if after != self.far_paste {
-            // Without an answer either may be true. A shell at its prompt takes an end alone for a key, and an empty paste for nothing.
-            self.far_paste = "\x1b[200~\x1b[201~";
-        }
-        let sent = self.terminal(WRITE, json!({"data":data}));
-        if let Err(Error::Io(_) | Error::Closed(_)) = sent {
-            self.doubt = true;
-        }
-        sent?;
-        self.far_paste = after;
-        Ok(())
-    }
-
     pub fn terminal(&mut self, name: &'static str, args: Value) -> Result<Value> {
         let mut payload = self.target.clone();
         payload["args"] = args;
         self.call(name, payload)
-    }
-    pub fn resize(&mut self) -> Result<()> {
-        let (columns, rows) = self.out.tty.size()?;
-        if columns != 0 && rows != 0 && (columns, rows) != self.size {
-            self.terminal(
-                "com.superlogical.terminal.resize",
-                json!({"columns":columns,"rows":rows}),
-            )?;
-            self.size = (columns, rows);
-        }
-        Ok(())
     }
     pub fn own(&mut self, mode: &str) -> Result<()> {
         let res = self.call("session.own_block", self.own_request(mode))?;
@@ -423,7 +407,9 @@ impl Client {
         while let Some((op, body)) = self.control.as_mut().unwrap().ws.message()? {
             if op == 1 {
                 if let Ok(msg) = serde_json::from_slice(&body) {
-                    self.event(&msg)?;
+                    if !self.answered(&msg)? {
+                        self.event(&msg)?;
+                    }
                 }
             }
         }
