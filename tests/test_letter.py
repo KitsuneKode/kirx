@@ -119,7 +119,7 @@ class HookTest(unittest.TestCase):
     def test_every_load_of_the_tab_bar_puts_the_hook_on(self):
         with open(os.path.join(os.path.dirname(L.__file__), "tab_bar.py"), encoding="utf-8") as f:
             text = f.read()
-        install = text.index("kittymux_letter.install()")
+        install = text.index('"kittymux_letter"):\n        __import__(name).install()')
         self.assertGreater(install, text.index("kittymux_reload.reload_all()"))
         self.assertLess(install, text.index("pending = getattr"))       # before what depends on the sidebar's picture
 
