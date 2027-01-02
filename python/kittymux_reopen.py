@@ -11,6 +11,7 @@ starts kitty for something of their own (a command, a folder, a class, a session
 from __future__ import annotations
 
 import fcntl
+import fnmatch
 import glob
 import json
 import os
@@ -42,21 +43,31 @@ def plain_start(argv: list[str]) -> bool:
     return True
 
 
-def users_own(path: str, depth: int = 3) -> bool:
-    """Does the kitty config name a startup session itself?"""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            lines = f.read(1 << 20).splitlines()
-    except OSError:
-        return False
-    for line in lines:
-        word, _, rest = line.strip().partition(" ")
-        rest = rest.strip()
-        if word == "startup_session" and rest not in ("", "none"):
+def configs(argv: list[str], env) -> list[str]:
+    """The files kitty reads: the ones it was given, or its usual one."""
+    given = [w.partition("=")[2] if "=" in w else after for w, after in zip(argv[1:], [*argv[2:], ""]) if w.split("=", 1)[0] in ("-c", "--config")]
+    usual = env.get("KITTY_CONFIG_DIRECTORY") or os.path.join(env.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kitty")
+    return [os.path.abspath(os.path.expanduser(path)) for path in given] or [os.path.join(usual, "kitty.conf")]
+
+
+def users_own(path: str) -> bool:
+    """Does the kitty config name a startup session itself, in any file kitty reads for it? What cannot be read whole may do so: then yes."""
+    import kittymux_keymap
+    parts, whole = kittymux_keymap._read_config(os.path.dirname(path), path)
+    lines = [line for _name, mine in parts for line in mine]
+    for word, rest in (line.split(None, 1) for line in lines if len(line.split(None, 1)) == 2):
+        if word == "startup_session" and rest.strip() != "none":
             return True
-        if word == "include" and depth and users_own(os.path.join(os.path.dirname(path), os.path.expandvars(os.path.expanduser(rest))), depth - 1):
-            return True
-    return False
+        if word == "envinclude":
+            lines += [line for name, text in os.environ.items() if fnmatch.fnmatchcase(name, rest.strip()) for line in text.splitlines()]
+        if word == "geninclude" and os.path.basename(rest.strip()) != "kittymux_layout.py":      # it is not run here: does it speak of one?
+            try:
+                with open(os.path.join(os.path.dirname(path), os.path.expandvars(os.path.expanduser(rest.strip()))), encoding="utf-8", errors="replace") as f:
+                    if "startup_session" in f.read(1 << 20):
+                        return True
+            except OSError:
+                return True
+    return not whole
 
 
 def tabs(text: str) -> list[list[str]]:
@@ -100,7 +111,7 @@ def inert(text: str, agents: dict | None = None, records: dict | None = None) ->
         if word == "launch":
             try:
                 out.append(shlex.join(_launch(shlex.split(line), agents or {}, records or {})))
-            except ValueError:
+            except Exception:                        # a damaged line costs its own pane only; `session` shows again what still runs there
                 out.append("launch")
         elif word in PLACE or not line:
             out.append(line)
@@ -114,7 +125,8 @@ def _launch(words: list[str], agents: dict, records: dict) -> list[str]:
     for word in words[1:start]:
         name, _, value = word.removeprefix("--env=").partition("=")
         if word.startswith(resume.UNSERIALIZE):                  # kitty's number of the pane, which the layout's state refers to
-            number = json.loads(word.removeprefix(resume.UNSERIALIZE)).get("id")
+            note = json.loads(word.removeprefix(resume.UNSERIALIZE))
+            number = note.get("id") if isinstance(note, dict) else None
             new += [resume.UNSERIALIZE + json.dumps({"id": number})] if type(number) is int else []
         elif word.startswith("--env="):
             new += [word] if name == K.WAS and K._WAS.fullmatch(value) else []
@@ -227,8 +239,7 @@ def conf(sdir: str, env=None) -> str:
         return ""
     with open("/proc/self/cmdline", "rb") as f:
         argv = [a.decode("utf-8", "replace") for a in f.read().split(b"\0")[:-1]]
-    config = os.path.join(env.get("KITTY_CONFIG_DIRECTORY") or os.path.expanduser("~/.config/kitty"), "kitty.conf")
-    if not plain_start(argv) or users_own(config):
+    if not plain_start(argv) or any(map(users_own, configs(argv, env))):
         return ""
     text = session(sdir, env)
     if not text:

@@ -199,9 +199,10 @@ class Pane:
     def look(self, everywhere: bool) -> tuple[list[Proc], list[Proc]]:
         """(still to end, still there and spared). `everywhere` also walks the whole process table for the session."""
         pids = {*in_scope(self.scope), *self.known}
-        first = read(self.root)
-        if everywhere and (first is None or first.start == self.start):        # another leader with that number means the session is over
-            pids.update(in_session(self.root))
+        session = in_session(self.root) if everywhere else ()
+        first = read(self.root)                                 # after the walk: another leader with that number means the session is over
+        if first is None or first.start == self.start:
+            pids.update(session)
         now = family(p for p in pids if self._same(p))
         for pid, p in now.items():
             if pid not in self.known:

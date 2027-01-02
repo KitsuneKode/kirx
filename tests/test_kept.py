@@ -2,6 +2,7 @@
 import gc
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -185,6 +186,59 @@ class Views(Folder):
         self.assertEqual((now, shell(inner)), (inner, "3 unix:/old 1:old"))
 
 
+class Requests(Folder):
+    def ask(self, block, command):
+        """The permission hook of the agent in this terminal, and its request once it is held."""
+        env = {**self.env, "REX_BLOCK": "block:" + block, "KITTY_PID": self.gone, "KITTY_WINDOW_ID": "3", "KITTYMUX_STATE": str(self.dir / "state"), "MUX_ASK_WAIT": "8",
+               "PATH": f"{self.dir}:{os.environ['PATH']}"}
+        hook = subprocess.Popen([ROOT / "bin/mux-ask", "claude"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        self.addCleanup(lambda: (hook.kill(), hook.wait(), hook.stdout.close()))
+        hook.stdin.write(json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}))
+        hook.stdin.close()
+        for _ in range(100):
+            for f in (self.dir / "state/asks").glob("w*.json"):
+                if (held := json.loads(f.read_text()))["what"] == "Run: " + command:
+                    return hook, held
+            time.sleep(.05)
+        self.fail("no request is held")
+
+    def show(self, block, window):
+        path = self.dir / "kirx/views" / block
+        path.write_text(re.sub(r"(?<=KITTY_WINDOW_ID=)\d+", str(window), path.read_text()))
+
+    def test_an_answer_reaches_only_the_request_it_was_given_to_after_panes_moved(self):
+        """One agent waits for an answer; its pane is closed and it is shown in another one; then a second agent asks in the pane where it was."""
+        gone = self.start("true")
+        gone.wait()
+        self.gone = str(gone.pid)
+        (self.dir / "kitty").write_text("#!/bin/sh\n")
+        (self.dir / "kitty").chmod(0o755)
+        (self.dir / "state/asks").mkdir(parents=True)
+        (self.dir / f"state/asks/.looking-{os.getpid()}").write_text("5")
+        for block, window in ((ONE, 9), (TWO, 12)):
+            self.hold(self.view(block, self.start("sleep", "60").pid, kitty=os.getpid(), KITTY_WINDOW_ID=window, VIEWER=os.getpid()))
+        nine, twelve = (f"w{os.getpid()}.{n}" for n in (9, 12))
+        one, first = self.ask(ONE, "ls one")
+        self.assertEqual(first["key"], nine)
+        self.show(ONE, 12)
+        self.show(TWO, 9)
+        state, asks = self.dir / "state", self.dir / "state/asks"
+        self.assertIsNone(requests.pending(state, twelve))                                 # its new pane offers nothing until it asks there
+        with self.assertRaises((requests.Stale, OSError)):
+            requests.submit(asks, twelve, "deny", first)
+        os.killpg(one.pid, signal.SIGKILL)                                                 # the agent ended with its question open
+        one.wait()
+        (asks / f"{nine}.answer").write_bytes(requests.seal(first, "allow"))               # answered in that very moment: nobody read it
+        two, second = self.ask(TWO, "ls two")
+        self.assertEqual(second["key"], nine)
+        with self.assertRaises(requests.Stale):
+            requests.submit(asks, nine, "deny", first)                                     # a card that still shows the first one
+        time.sleep(.5)
+        self.assertIsNone(two.poll(), "the answer to the first request decided the second")
+        self.assertTrue(requests.submit(asks, nine, "deny", second))
+        self.assertIn('"deny"', two.stdout.read())
+
+
 class Asking(Folder):
     """Nobody's tabs are kept before they say so, and an answer is asked for once."""
     def offer(self, lacking=""):
@@ -253,6 +307,32 @@ class Ending(Folder):
         self.hold(path)                                                                  # opened since the list was drawn
         self.assertFalse(K.finish(view))
         self.assertTrue(P.alive(pid, view["start"]))
+
+    def test_a_file_that_cannot_be_read_is_taken_for_one_in_use(self):
+        """Its program knows its terminal, so it is found without the file. Whether a window shows it cannot be said: it is not listed, not ended
+        and its file stays."""
+        rex = self.dir / "rex-server"
+        rex.symlink_to(shutil.which("python3"))
+        code = "import subprocess,sys\nprint(subprocess.Popen(['sleep','70'],env={'REX_BLOCK':sys.argv[1],'KIRX_KEPT':'s','XDG_RUNTIME_DIR':sys.argv[2]},start_new_session=True).pid,flush=True)\nsys.stdin.read()"
+        server = subprocess.Popen([str(rex), "-c", code, "block:" + ONE, str(self.dir)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        pid = int(server.stdout.readline())
+        self.addCleanup(lambda: (self.kill(pid), server.kill(), server.wait(), server.stdin.close(), server.stdout.close()))
+        view, = K.alone()
+        self.assertEqual((view["pid"], view["id"]), (pid, ONE))                          # no file at all: ours, and without a window
+        path = self.view(ONE, pid)
+        viewer = self.hold(path)
+        whole = path.read_text()
+        for what, spoil, mend in (("no permission", lambda: path.chmod(0), lambda: path.chmod(0o600)), ("garbled", lambda: path.write_text("PID=\n"), lambda: path.write_text(whole))):
+            spoil()
+            with self.subTest(what):
+                self.assertIs(K.finish(view), False)
+                self.assertEqual((K.alone(), K.of_block("block:" + ONE)), ([], None))
+                self.assertTrue(P.alive(pid, view["start"]) and path.exists())
+            mend()
+        viewer.kill()
+        viewer.wait()
+        path.write_text("PID=\n")                                                         # and nobody has it: a person can still end what runs there
+        self.assertEqual([v["pid"] for v in K.alone()], [pid])
 
     def test_still_running_has_the_oldest_first(self):
         for n, ident in enumerate((ONE, TWO)):
@@ -467,6 +547,26 @@ class Closing(Folder):
                     self.assertTrue(why in got[-1] and "x1" in got[-1], got)
                 else:
                     self.assertEqual(got[got.index("--cwd=/x") + 1:], end)
+
+
+    def test_no_secret_is_in_the_layout_of_a_pane_that_is_only_opening(self):
+        """No file says yet what it shows, or its program still waits for its command. Then it is what it was asked to run, and what it showed before."""
+        secret = "x" * 24
+        ours = types.SimpleNamespace(base_dir=str(self.dir / "state/sessions"))
+        note = lambda run: "kitty-unserialize-data=" + json.dumps({"id": 3, "cmd_at_shell_startup": run})
+        ask = lambda *more: [K.CLI, "resume-prompt", "--info", resume.prompt_info("claude", "exact", "x1", ["claude", *more], ["claude", *more, "--resume", "x1"])]
+        run, child, view = ["claude", "--api-key", secret, "--model", "m"], self.window.child, self.window.child._kirx_kept
+        child._kirx_keeps, child._kirx_was, old = True, f"{TWO}:12:345", f"--env={K.WAS}={TWO}:12:345"
+        for what, known, viewing, now in (("no file yet", None, True, []), ("its program waits", view, True, [K.CLIENT, K.CLI, "rex", "shell", "/x"]), ("Rex did not come", None, False, run)):
+            child._kirx_kept, self.viewing.return_value = known, viewing
+            for spec, end in ((run, ["claude", "--model", "m"]), (ask(*run[1:]), ask("--model", "m")), (None, [])):
+                self.window.creation_spec = types.SimpleNamespace(cmd=spec)
+                with self.subTest(what, spec=spec), mock.patch.dict(os.environ, {"KITTYMUX_STATE": str(self.dir / "state")}), \
+                        mock.patch.object(P, "command", return_value=now), mock.patch.object(K, "front", return_value=-1 if viewing else self.pid):
+                    got = K._as_launch_command(lambda w, o: ["launch", note(run), "--cwd=/x", *(spec or ())])(self.window, ours)
+                    self.assertNotIn(secret, " ".join(got))
+                    self.assertEqual(got[got.index("--cwd=/x") + 1:], end)
+                    self.assertEqual([t for t in got if K.WAS in t], [old] if known is None and viewing else [f"--env={K.WAS}={K.was(view)}"] if known else [])
 
 
 class Saving(unittest.TestCase):
@@ -751,6 +851,23 @@ class Reopen(Folder):
             line = R.conf(str(self.dir), {"REX_SERVER": "unix:///nowhere", "XDG_RUNTIME_DIR": str(self.dir), "KITTY_CONFIG_DIRECTORY": str(self.dir), "KITTYMUX_REX_PERSIST": "1"})
         self.assertIn(ONE, Path(line.split()[1]).read_text())
 
+    def test_a_damaged_line_costs_only_its_pane(self):
+        """Whatever kitty's own note holds, the rest of the layout comes back, and so does what runs in that very pane."""
+        two = [self.start("sleep", "60").pid for _ in range(2)]
+        for block, pid in zip((ONE, TWO), two):
+            self.view(block, pid, kitty=self.kitty)
+        name = lambda block, pid: f"{K.WAS}={block}:{pid}:{P.read(pid).start}"
+        good = f"new_tab\nlaunch --env={name(TWO, two[1])} --cwd=/two\n"
+        for note in ("null", "[]", "3", '"x"', "{", "[" * 100000, '{"id": {}}'):
+            for bad in (f"launch {shlex.quote('kitty-unserialize-data=' + note)} --env={name(ONE, two[0])} --cwd=/one", f"launch 'kitty-unserialize-data={note}"):
+                with self.subTest(note=note[:20], bad=bad[:10]):
+                    self.close_claims()
+                    self.save(f"new_tab\n{bad}\n{good}")
+                    got = R.session(str(self.dir))
+                    self.assertEqual([got.count(name(b, pid)) for b, pid in zip((ONE, TWO), two)], [1, 1], got)
+        with mock.patch.object(R, "question", side_effect=KeyError("a record of the journal")):
+            self.assertEqual(R.inert("launch --cwd=/one\nlayout tall\n"), "launch\nlayout tall\n")
+
     def test_who_starts_kitty_for_something_gets_that(self):
         for argv, plain in ((["kitty"], True), (["kitty", "-o", "a=b", "--start-as=maximized"], True), (["kitty", "nvim"], False), (["kitty", "-d", "/x"], False),
                             (["kitty", "--class=float"], False), (["kitty", "--session", "x"], False), (["kitty", "--config", "c", "htop"], False)):
@@ -764,6 +881,28 @@ class Reopen(Folder):
             more.write_text(line + "\n")
             self.assertEqual(R.users_own(str(conf)), own)
 
+    def test_it_looks_in_the_config_that_kitty_reads(self):
+        for argv, env, want in (([], {"KITTY_CONFIG_DIRECTORY": "/a", "XDG_CONFIG_HOME": "/b"}, ["/a/kitty.conf"]), ([], {"XDG_CONFIG_HOME": "/b"}, ["/b/kitty/kitty.conf"]),
+                                (["-c", "/x.conf", "--config=/y.conf"], {"XDG_CONFIG_HOME": "/b"}, ["/x.conf", "/y.conf"])):
+            self.assertEqual(R.configs(["kitty", *argv], env), want)
+
+    def test_their_startup_session_is_found_wherever_kitty_reads_it(self):
+        """Also in files matched by a pattern, a continued line, the environment or what a program of theirs prints. What cannot be read may name one."""
+        conf, mine = self.dir / "kitty.conf", self.dir / "sessions-mine.conf"
+        none, own = (mine.write_text, "font_size 12\n"), (mine.write_text, "startup_session ~/mine\n")
+        gen = self.dir / "gen.py"
+        for line, (write, text), want in (
+                ("globinclude sessions*.conf", none, False), ("globinclude sessions*.conf", own, True), ("globinclude sessions*.conf", (mine.write_text, "startup_session\n\\ ~/mine\n"), True),
+                ("globinclude sessions*.conf", (lambda _t: mine.chmod(0), ""), True), ("include gone.conf", none, False), ("include kitty.conf", none, False),
+                (f"geninclude {ROOT}/python/kittymux_layout.py", none, False), ("geninclude gen.py", (gen.write_text, "print('font_size 12')"), False),
+                ("geninclude gen.py", (gen.write_text, "print('startup_session ~/mine')"), True), ("geninclude gone.py", none, True),
+                ("envinclude MINE_*", none, True), ("envinclude OTHER_*", none, False), ("font_size 12\n" * 90000, none, True)):
+            mine.unlink(missing_ok=True)
+            mine.write_text("")
+            write(text)
+            conf.write_text(line + "\n")
+            with self.subTest(line=line[:60], text=text), mock.patch.dict(os.environ, {"MINE_KITTY": "startup_session ~/mine", "OTHER_KITTY": "font_size 12"}):
+                self.assertEqual(R.users_own(str(conf)), want)
 
 
 if __name__ == "__main__":
