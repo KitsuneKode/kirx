@@ -176,6 +176,8 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float tile_cov = 0.0;
     float rt = TILE_R * sc;
     float2 thalf = float2(TILE_HALF * sc, TILE_HALF * sc);
+    float dg = abs(to_srgb(key.g) - to_srgb(bar.g)) * 255.0;
+    if (dg > 33.0) return float4(hi, color.a);                      // a line at the foot (kittymux_barpx.foot_marker): no tile, no cross
     if (rail) {
         float mid = span.y / px.x * 0.5;
         float sd = rrect_sd(p, float2(mid, y1 - 20 * sc), float2(13 * sc), 7.15 * sc);
@@ -191,7 +193,6 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         float3 face = dec(lerp(eb, veil, hot ? 0.32 : 0.21));
         return float4(lerp(hi, lerp(face, veil, mark), disk), lerp(color.a, 1.0, disk));
     }
-    float dg = abs(to_srgb(key.g) - to_srgb(bar.g)) * 255.0;
     int stack_n = clamp(int(round(dg / 6.0)), 1, 5);
     float cy = max(y1 - 16.0 * sc, (y0 + y1) * 0.5);               // y grows UP: max is the top line (the tile and end mark slot)
     for (int k = 0; k < 5; k++) {

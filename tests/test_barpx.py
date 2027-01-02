@@ -183,6 +183,64 @@ class ViewportTest(unittest.TestCase):
 
 
 @unittest.skipIf(B is None, "cairo/pango/rsvg not installed")
+class FootTest(unittest.TestCase):
+    """The lines under the tabs (kittymux_awake.Line)."""
+
+    def setUp(self):
+        import kittymux_awake as A
+        self.cup = A.Line("cup", "Awake until 2 finish", A.LET_GO, "Click to let it sleep")
+        self.battery = A.Line("laptop", "On battery, may sleep")
+        self.groups = G.group([G.Row(tab_id=i, title=f"Tab {i}", project="web", state="working") for i in range(1, 31)])
+
+    def draw(self, width, height=600, foot=(), **kw):
+        return B.render(self.groups, pal(), width=width, height=height, foot=foot, **kw)
+
+    def test_it_sits_under_the_tabs_and_takes_their_room(self):
+        for width in (240, 48):
+            with self.subTest(width=width):
+                plain, pic = self.draw(width), self.draw(width, foot=(self.cup,))
+                foot, = (h for h in pic.hits if h.kind == "foot")
+                self.assertEqual(foot.project, self.cup.action)
+                self.assertLess(pic.shown, plain.shown)
+                above = [h for h in pic.hits if h.kind in ("tab", "down")]
+                self.assertLess(max(h.y1 for h in above), foot.y0)
+                toolbar = [h.y0 for h in pic.hits if h.project == "search" and width == 48]
+                self.assertLessEqual(foot.y1, min(toolbar, default=600 - B.BOTTOM))
+
+    def test_it_gives_way_before_the_tabs_do(self):
+        for width, height in ((240, 130), (48, 200)):
+            with self.subTest(width=width):
+                pic = self.draw(width, height, foot=(self.cup,))
+                self.assertFalse([h for h in pic.hits if h.kind == "foot"])
+                self.assertEqual(pic.png, self.draw(width, height).png)
+
+    def test_a_button_is_in_the_row_map_past_every_tile_count_and_words_alone_are_not(self):
+        for c in (pal(), th.from_colors({"background": 0xFFFFFF, "foreground": 0x1F2328})):
+            for line in (self.cup, self.battery):
+                pic = B.render(self.groups, c, width=240, height=600, foot=(line,))
+                foot, = (h for h in pic.hits if h.kind == "foot")
+                _, _, rows = decode_png(pic.png)
+                green = abs(rows[(foot.y0 + foot.y1) // 2][0][1] - (c.bar >> 8 & 255))
+                if line.action:
+                    self.assertGreater(green, 33)          # the shader's limit
+                else:
+                    self.assertEqual(green, 0)
+            self.assertLess(B.MAP_STEP * B.STACK_MAX, 33)
+
+    def test_two_lines_keep_their_order_and_the_hover_words_find_theirs(self):
+        from kittymux_awake import Line
+        lid = Line("laptop", "2 stop if the lid closes", "lid")
+        for width in (240, 160, 48):
+            hits = [h for h in self.draw(width, foot=(self.cup, lid)).hits if h.kind == "foot"]
+            self.assertEqual([h.project for h in sorted(hits, key=lambda h: h.y0)], [self.cup.action, "lid"])
+            if width == 48:                                             # kittymux_peek.show pairs them like this
+                self.assertEqual([h.project for h in hits], [x.action for x in (self.cup, lid)[::-1]])
+
+    def test_without_a_line_the_picture_is_what_it_was(self):
+        self.assertEqual(self.draw(240).png, self.draw(240, foot=()).png)
+
+
+@unittest.skipIf(B is None, "cairo/pango/rsvg not installed")
 class ControlsTest(unittest.TestCase):
     """The header's three marks: hide, search, activity. Each is a control with its own x range; there is no footer."""
     def acts(self, out):

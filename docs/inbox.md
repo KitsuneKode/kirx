@@ -61,11 +61,11 @@ rename) and only when the document apart from `t` changed, so a poll does not re
   {"key": "w4035.20", "kitty_pid": 4035, "window_id": 20, "agent": "codex", "brand": "openai", "source": "agent",
    "state": "limited", "since": 1793780600.0, "title": "Review the parser", "tab_title": "parser",
    "cwd": "~/work/calm-otter", "project": "calm-otter", "session": "calm-otter", "question": null,
-   "progress": null, "limit_reset": 1793784393, "error": null, "action": {"op": "jump", "pid": 4035, "w": "20"}, "muted": false, "account": "personal", "published_at": 1793780793.0},
+   "progress": null, "limit_reset": 1793784393, "error": null, "action": {"op": "jump", "pid": 4035, "w": "20"}, "muted": false, "account": "personal", "published_at": 1793780793.0, "machine": "", "block": "", "run": 1},
   {"key": "w4035.19", "kitty_pid": 4035, "window_id": 19, "agent": "claude", "brand": "claude", "source": "agent",
    "state": "working", "since": 1793780700.0, "title": "Port the configs", "tab_title": "calm-otter",
    "cwd": "~/work/calm-otter", "project": "calm-otter", "session": "calm-otter", "question": null,
-   "progress": 0.42, "limit_reset": null, "error": null, "action": {"op": "jump", "pid": 4035, "w": "19"}, "muted": false, "account": "", "published_at": 1793780793.0}
+   "progress": 0.42, "limit_reset": null, "error": null, "action": {"op": "jump", "pid": 4035, "w": "19"}, "muted": false, "account": "", "published_at": 1793780793.0, "machine": "studio", "block": "block:0a1b2c3d-0000-4000-8000-000000000001", "run": 2}
 ], "counts": {"working": 1, "waiting": 0, "done": 0, "idle": 0, "limited": 1, "error": 0}, "needs_you": 1}
 ```
 
@@ -92,6 +92,9 @@ rename) and only when the document apart from `t` changed, so a poll does not re
 | `muted` | `true` when you muted this agent (`kirx mute`, or a right click on its tab). It is still listed and its `state` is still true, but it sends no popup or bell and does not need you: a shell should show it quietly and leave it out of any "needs you" badge. Added in version 1. |
 | `account` | Which account the agent runs under: `""` for its default config dir, else a short label from the dir it was started with (`CLAUDE_CONFIG_DIR=~/.claude_personal` → `"personal"`; Codex: `CODEX_HOME`). Read from the agent process's own environment; the path itself is never written. Other agents: `""`. Added in version 1. |
 | `published_at` | When the kitty that owns this row last wrote it (epoch seconds). A kitty with rows rewrites at least every 10 s, and kirX drops another kitty's rows once they are 30 s old, even while that kitty runs; a reader should treat a row older than 30 s as gone. Rows from an older kirX have no `published_at`. Added in version 1. |
+| `machine` | The computer the agent runs on, when it is not this one (a Rex pane of another host). `""` for this computer. Added in version 1. |
+| `block` | The Rex block the agent runs in, or `""`. The same block can show in two kitties: count it once. Added in version 1. |
+| `run` | Counts the agents this window has had. `key` and `run` together name one agent. Added in version 1. |
 | `counts` | How many rows are in each state. The keys are always `working`, `waiting`, `done`, `idle`, `limited`, `error`. Muted rows count in their state. |
 | `needs_you` | How many rows ask for you: `waiting` or `limited`, and not `muted`. The number for a badge. Added in version 1. |
 

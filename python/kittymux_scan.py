@@ -671,7 +671,15 @@ def _agent_spec(window) -> dict | None:
     return {"window_id": wid, "agent": agent, "state": state, "title": getattr(window, "title", "") or "",
             "tab_title": tab_title, "cwd": cwd, "session": session, "account": _account(child, agent),
             "reason": "" if _private() else (verdict.get("reason") or ""),     # private mode: no screen text in agents.json/tabs.json either
-            "progress": _fraction(window), "limit_reset": verdict.get("reset_at")}
+            "progress": _fraction(window), "limit_reset": verdict.get("reset_at"), **_place_of(window)}
+
+
+def _place_of(window) -> dict:
+    """Which run of which agent this is and where it runs, for the one list of working agents (kittymux_working)."""
+    import kittymux_pxbar
+    import kittymux_working as working
+    uv, feed = getattr(window, "user_vars", None) or {}, getattr(kittymux_pxbar._S, "rex_feed", None)
+    return {"run": working.run_of(window.id), "block": uv.get(working.REX_BLOCK) or "", "machine": working.machine_of(uv, feed.hosts() if feed is not None else ())}
 
 
 def _mutes() -> set:
@@ -903,7 +911,7 @@ def scan_all(timer_id=None) -> None:
                         bars[id(tm)] = tm
             except Exception:
                 _debug()
-        for table in (vars(_RT).get("prompt", {}),):
+        for table in (vars(_RT).get("prompt", {}), _RT.notified, vars(_RT).get("alerted", {})):
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
         if seen := vars(_RT).get("prompt_seen"):
@@ -923,14 +931,10 @@ def scan_all(timer_id=None) -> None:
             _prune_mutes(live, muted=muted)
         _maybe_autosave(now, live)
         _journal_tick(boss, live, time.time())
-        for table in (_RT.notified, vars(_RT).get("alerted", {})):
-            for wid in [k for k in table if k not in live]:
-                table.pop(wid, None)
+        import kittymux_awake
+        bars.update(kittymux_awake.tick(boss, _RT.verdicts, now))
         import kittymux_pxbar
-        for osw in kittymux_pxbar.changed_rex_windows():
-            tm = boss.os_window_map.get(osw)
-            if tm is not None:
-                bars[id(tm)] = tm
+        bars.update({id(tm): tm for osw in kittymux_pxbar.changed_rex_windows() if (tm := boss.os_window_map.get(osw)) is not None})
         _flush(now, force=bool(bars), dirty=dirty)            # first: the bar reads its verdicts from this file (merge_scan)
         for tm in bars.values():
             try:
@@ -942,6 +946,7 @@ def scan_all(timer_id=None) -> None:
         _retime(SCAN_FAST if busy else SCAN_REST if n_agents else SCAN_IDLE)
     except Exception:
         _debug()
+        _let_sleep()
 
 
 def _prune_mutes(live, muted=None) -> None:
@@ -1687,6 +1692,14 @@ def _retime(interval: float) -> None:
         _RT.interval = interval
     except Exception:
         _RT.scan_timer = None
+    if _RT.scan_timer is None:
+        _let_sleep()
+
+
+def _let_sleep() -> None:
+    """Without scans nothing would ever let go of the hold on sleep. The next one that runs takes it again when it is still wanted."""
+    if "kittymux_hold" in sys.modules:
+        sys.modules["kittymux_hold"].release()
 
 
 def _socket_link() -> None:
@@ -1817,7 +1830,8 @@ def restart() -> None:
         vars(_RT).pop("rex_retry_at", None)
     vars(_RT).pop("rex_autoreattached", None)                # a reload re-checks rex-autoreattach if the user just turned it on
     _install_quit_capture()
-    ensure_started()
+    if not ensure_started():
+        _let_sleep()                                         # a reload that works keeps the hold: a gap could be enough to sleep
 
 
 def stop() -> None:

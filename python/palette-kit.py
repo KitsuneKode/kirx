@@ -262,7 +262,7 @@ def read_running() -> list:
     return [P._item("Still running", "Could not read the server. Check kirx rex status.")]
 
 
-READ = {"running": read_running, "themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards}
+READ = {"running": read_running, "themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards, "lid": lambda: _json(_cli("lid", "--json")[1], dict)}
 
 
 def read_tab(ident: str) -> dict:
@@ -499,12 +499,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
             return []
         if page == "activity":
             return A.items(*got, time.time())
-        if page == "usage":
-            return PG.usage(got)
-        if page == "keys":
-            return PG.keys(got)
-        if page == "tab":
-            return PG.tab(got)
+        if page in ("usage", "keys", "tab", "lid"):
+            return getattr(PG, page)(got)
         if page == "themes":
             import kittymux_themes
             return kittymux_themes.items(got[0], active=got[1], polarity=self.polarity)
@@ -609,7 +605,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
     def _title(self, page) -> str:
         if self.page == "project":
             return self.data["projects"][self.arg].facts.project
-        return str((self.arg or {}).get("tab") or page.title) if self.page == "request" else page.title
+        return PG.lid_title(self.data.get("lid")) or page.title if self.page == "lid" else str((self.arg or {}).get("tab") or page.title) if self.page == "request" else page.title
 
     def _pixel_room(self, scale):
         if not self.viewport:
@@ -652,7 +648,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         at = lambda y, line: w(set_cursor_position(x0, y) + self._ansi(line))           # noqa: E731
         w("\x1b[2J\x1b[H" + _BEHIND)                            # the card grows and shrinks with what it lists
         ink = lambda c, low=4.5: kit.ink(c, p.bar, low)                                 # noqa: E731
-        query, lead = self.cur.query, [U.S("  ", None, p.bar)] + ([U.S(page.title + "  ", ink(p.text), p.bar, bold=True)] if page.title else [])
+        query, lead = self.cur.query, [U.S("  ", None, p.bar)] + ([U.S((self._title(page) if self.page == "lid" else page.title) + "  ", ink(p.text), p.bar, bold=True)] if page.title else [])
         field = [U.S(query + "▏", ink(p.text), p.bar)] if query else [U.S("▏", ink(p.text), p.bar), U.S(page.hint, ink(p.faint, 3.0), p.bar)]
         if self.page == "project" and not query:
             lead.append(U.S(self._title(page) + "  ", ink(p.text), p.bar, bold=True))
@@ -982,6 +978,10 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
     if action.get("op") in ("port", "port-stop", "port-local"):
         import kittymux_ports
         kittymux_ports.act(boss, action)
+        return
+    if action.get("op") == "awake":
+        import kittymux_awake
+        kittymux_awake.press(boss, str(action.get("do")), action.get("for") or ())
         return
     if action.get("op") == "rex-end":
         import kittymux_rexclient as RC

@@ -219,7 +219,7 @@ class ViewportFollowTest(unittest.TestCase):
         PX._S.windows.clear()
         PX._S.view.clear()
 
-        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False):
+        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False, foot=()):
             total = sum(len(g.rows) for g in groups)
             start = max(0, min(start, total - 1))
             shown = min(10, total - start)
@@ -297,7 +297,7 @@ class UiScaleTest(unittest.TestCase):
         from unittest.mock import patch
         seen = {}
 
-        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False):
+        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False, foot=()):
             seen.update(width=width, height=height, scale=scale)
             return types.SimpleNamespace(png=b"", hits=(), start=0, shown=1, total=1)
         fdt = types.SimpleNamespace(get_boss=lambda: types.SimpleNamespace(set_background_image=lambda *a, **k: None),
@@ -319,7 +319,7 @@ class UiScaleTest(unittest.TestCase):
 class ReloadFeedTest(unittest.TestCase):
     def test_only_a_pre_window_feed_is_replaced_on_upgrade(self):
         from unittest.mock import Mock, patch
-        old, new = types.SimpleNamespace(close=Mock()), types.SimpleNamespace(window_rows=True, hosts=lambda: ())
+        old, new = types.SimpleNamespace(close=Mock()), types.SimpleNamespace(block_rows=True, hosts=lambda: ())
         with patch.object(PX, "_S", types.SimpleNamespace(rex_feed=old)), patch("kittymux_rex.Feed", return_value=new) as make:
             self.assertEqual(PX.rex_hosts(), ())
             self.assertEqual(PX.rex_hosts(), ())

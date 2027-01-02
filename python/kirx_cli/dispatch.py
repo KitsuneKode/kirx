@@ -45,6 +45,7 @@
   kirx target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
   kirx activity    every agent in every kitty, what needs you first (--json: the data). `kirx panel` opens the same page
   kirx usage       how much of each plan is used and when it resets: usage [--window | --print]
+  kirx lid         what stops if you close the lid, and what carries on: lid [--print|--json]   (inside kitty it opens the card)
   kirx peek        what you can do with one tab (a right-click on it): peek TAB_ID;  without an id: the activity page
   kirx focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
   kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
@@ -181,6 +182,9 @@ def _dispatch(argv: list[str]) -> int:
     if cmd == "join":
         from .panes import join_cmd
         return join_cmd(argv[1:])
+    if cmd == "lid":
+        from .lid import lid_cmd
+        return lid_cmd(argv[1:])
     if cmd == "usage":
         from .usage import usage_cmd
         return usage_cmd(argv[1:])

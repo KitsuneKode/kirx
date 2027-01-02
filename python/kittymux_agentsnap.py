@@ -25,7 +25,7 @@ COUNTS = ("working", "waiting", "done", "idle", "limited", "error")
 _AGENT = re.compile(r"[a-z][a-z0-9-]{0,30}")
 _FIELDS = ("key", "kitty_pid", "window_id", "agent", "brand", "source", "state", "since",
            "title", "tab_title", "cwd", "project", "session", "question", "progress",
-           "limit_reset", "error", "action", "muted", "account", "published_at")
+           "limit_reset", "error", "action", "muted", "account", "published_at", "machine", "block", "run")
 HEARTBEAT_S = 10.0     # a kitty with rows rewrites at least this often, so its rows' published_at stays fresh
 STALE_S = 30.0         # another kitty's rows this long unpublished are dropped, even while its PID lives (a frozen scanner)
 # The variable that picks an agent's config dir, and that dir's default (relative to home): another dir is another account.
@@ -161,6 +161,9 @@ def _row(kitty_pid: int, spec: dict, home: str) -> dict | None:
         "muted": bool(spec.get("muted")),     # `kittymux mute`: still listed, never "needs you", no popup or bell
         "account": _LABEL_CHARS.sub("", str(spec.get("account") or ""))[:32],   # account_label: "" is the default config dir
         "published_at": None,                 # set by publish: when this kitty last wrote its rows (readers drop stale ones)
+        "machine": _text(spec.get("machine") or "", 80),     # the other computer its program runs on, "" for this one
+        "block": _text(spec.get("block") or "", 64),         # the Rex block the pane shows, "" for a pane of its own
+        "run": spec.get("run") if isinstance(spec.get("run"), int) else 0,    # counts the agents this pane has had: another one is another run
     }
     return {k: row[k] for k in _FIELDS}
 

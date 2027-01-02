@@ -27,8 +27,8 @@ if not hasattr(_S, "view"):
 
 def rex_hosts() -> tuple:
     feed = getattr(_S, "rex_feed", None)
-    if feed is not None and not getattr(feed, "window_rows", False):
-        # A pre-window feed (and its running worker methods) survived a hot upgrade.
+    if feed is not None and not getattr(feed, "block_rows", False):
+        # An older feed (and its running worker methods) survived a hot upgrade: its rows do not say which blocks there are.
         stop_rex()
         feed = None
     if feed is None:
@@ -37,12 +37,18 @@ def rex_hosts() -> tuple:
     return feed.hosts()
 
 
+def want_rex(wanted: bool) -> None:
+    """Somebody other than the picture needs to know what runs in Rex (kittymux_awake): the feed then lives without a picture too."""
+    _S.rex_wanted = wanted
+
+
 def changed_rex_windows() -> tuple:
     feed = getattr(_S, "rex_feed", None)
     if feed is None:
         return ()
     if not _S.windows:
-        stop_rex()
+        if not getattr(_S, "rex_wanted", False):
+            stop_rex()
         return ()
     hosts = feed.hosts()
     if hosts == getattr(_S, "rex_snapshot", None):
@@ -254,7 +260,9 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
-    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
+    import kittymux_awake
+    foot = kittymux_awake.lines()
+    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene, foot)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
         return False
@@ -264,7 +272,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
         pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale,
                         scale=scale, **({"encode": encode} if encode else {}),
-                        resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
+                        resources=_resources(), start=view["start"], alpha=alpha, activity=activity, foot=foot)
         i = next((k for k, r in enumerate(rows) if r and r.tab_id == active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
             break
@@ -272,7 +280,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         margin = min(MARGIN, max(0, shown - 1) // 2)          # a little context around the active tab, never past the ends
         view["start"] = max(0, i - margin) if i < pic.start else max(0, i - shown + 1 + min(margin, len(rows) - 1 - i))
     view["start"] = pic.start
-    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
+    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene, foot)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
     hook_exit(get_boss())
     get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
@@ -281,7 +289,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     _S.last_ms = (time.perf_counter() - t0) * 1000
     inset = max(scene[1].margin, scene[1].tile_rows) if scene else 0
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
-                              "right": right, "shown": pic.shown, "total": pic.total}
+                              "foot": foot, "right": right, "shown": pic.shown, "total": pic.total}
     try:
         import kittymux_peek
         kittymux_peek.observe(os_window_id, rail)

@@ -101,6 +101,8 @@ CATALOG: tuple[Switch, ...] = (
            **_legacy_on("KITTYMUX_USAGE_LIVE", ("1", "on", "true", "yes"), "usage-live-on")),
     Switch("trail", "Opt-in", "Cursor trail", "When the cursor jumps, a short trail follows it (kitty's own, drawn on the GPU).", False,
            flag_on="cursor-trail-on"),
+    Switch("awake", "Opt-in", "Stay awake while agents work",
+           "On mains power only, until the last agent stops. Some desktops lock later meanwhile.", False),
     Switch("rex-persist", "Opt-in", "Persistent Rex panes", "New tabs and agents use Rex. Splits follow the current pane.", False,
            flag_on="rex-persist-on"),
     Switch("rex-autoreattach", "Opt-in", "Auto-reattach Rex on start", "Return to your last local Rex workspace when kitty starts.", False,
