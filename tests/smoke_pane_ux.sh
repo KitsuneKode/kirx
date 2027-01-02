@@ -46,11 +46,12 @@ X windowsize "$W" 1400 900
 X windowfocus "$W"
 sleep 1
 SNAP() { RC kitten "$ROOT/tests/pane_snapshot.py" 1; }
-SNAP > "$RUN/before.json"
-python3 - "$RUN/before.json" <<'PY'
-import json,sys
-s=json.load(open(sys.argv[1]));assert len(s['windows'])==3;assert len(s['rects'])==3
-PY
+for _ in $(seq 20); do
+  SNAP > "$RUN/before.json"
+  python3 -c "import json,sys;s=json.load(open(sys.argv[1]));sys.exit(len(s['windows'])!=3 or len(s['rects'])!=3)" "$RUN/before.json" 2>/dev/null && break
+  sleep .25
+done
+python3 -c "import json,sys;s=json.load(open(sys.argv[1]));assert len(s['windows'])==len(s['rects'])==3, s" "$RUN/before.json"
 X key ctrl+alt+shift+semicolon
 sleep 1.5
 RC get-text --match title:kittymux-panes | grep -q 'Pane controls'

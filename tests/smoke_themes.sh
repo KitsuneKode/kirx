@@ -36,7 +36,7 @@ bg_color() { kitty @ --to "$SOCK" get-colors 2>/dev/null | awk '$1=="background"
 K ctrl+alt+shift+space
 for _ in $(seq 40); do screen | grep -q "Search tabs" && break; sleep 0.25; done
 X type --delay 60 "change theme"; sleep 0.5; K Return
-for _ in $(seq 40); do screen | grep -q "Themes  " && break; sleep 0.25; done
+for _ in $(seq 40); do screen | grep -q "kirX Dark" && break; sleep 0.25; done      # the heading comes before its rows
 screen | grep -q "Themes  " || fail "Change theme did not open the Theme Picker card"
 screen | grep -q "kirX Dark" || fail "Theme Picker did not list kirX Dark"
 echo "  ok   palette 'Change theme' opens the Theme Picker card"

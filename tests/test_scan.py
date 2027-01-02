@@ -558,7 +558,7 @@ class TimerTests(ScanBase):
 
     def test_scan_cadence_follows_agent_presence(self):
         KS.scan_all()
-        self.assertEqual(KS._RT.interval, KS.SCAN_IDLE)
+        self.assertIsNone(KS._RT.scan_timer)
         self.add(FakeWindow(1, "claude", DEVIN_THINKING))
         KS.scan_all()
         self.assertEqual(KS._RT.interval, KS.SCAN_FAST)

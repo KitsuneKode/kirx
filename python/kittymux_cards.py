@@ -616,9 +616,19 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         kittymux_diag.log_failure(kittymux_layout.state_dir(), "cards", f"{lost} of {height} rows of a {viewport} px window with "
                                   f"{len(panes)} panes have no quick lookup, so the graphics chip works harder there")
     side.flush()
-    buf = ct.create_string_buffer(min(32_000_000, 4 * width * height + height + 4096))
     src = ct.c_ubyte.from_buffer(side.get_data())
-    size = encoder()(ct.byref(src), width, height, buf, len(buf))
-    if not size:
-        raise ValueError("cards PNG rejected")
-    return buf[:size]
+    return _png(ct.byref(src), width, height)
+
+
+def _png(src, width, height):
+    # The atlas is usually tens of KiB. Don't zero an entire uncompressed second
+    # surface for the encoded result. Keep the original bound for dense images.
+    limit = min(32_000_000, 4 * width * height + height + 4096)
+    for cap in (min(256 << 10, limit), limit):
+        buf = ct.create_string_buffer(cap)
+        size = encoder()(src, width, height, buf, cap)
+        if size:
+            return buf[:size]
+        if cap == limit:
+            break
+    raise ValueError("cards PNG rejected")
