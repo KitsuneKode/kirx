@@ -200,14 +200,14 @@ def menu_items(title, tab_id, sections):
     return result
 
 
-def tab(got: dict) -> list:
+def tab(got: dict, mine=()) -> list:
     """The slow and fast tab menus share the same choices and keys."""
     if not got:
         return []
-    return sidebar_menu(got)
+    return sidebar_menu(got, mine=mine)
 
 
-def sidebar_menu(got: dict, *, pane=False) -> list:
+def sidebar_menu(got: dict, *, pane=False, mine=()) -> list:
     """One place for tab and pane groups. Restore and user actions belong before the close group."""
     if pane:
         floating = got["floating"]
@@ -226,4 +226,8 @@ def sidebar_menu(got: dict, *, pane=False) -> list:
              got.get("folder") and ("Copy folder path", "copy")],
         ]
         closing = [got.get("others") and ("Close other tabs", "others"), ("Close", "close")]
-    return menu_items(got["title"], got["id"], [*groups, closing])
+    rows = menu_items(got["title"], got["id"], [*groups, closing])
+    if mine:
+        at = next(i for i, row in enumerate(rows) if row["danger"])
+        rows[at:at] = [dict(row, divider=i == 0) for i, row in enumerate(mine)]
+    return rows

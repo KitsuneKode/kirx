@@ -591,6 +591,13 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
     if (op == "fork" and set(obj) == {"op", "tree", "stamp"} and type(obj["tree"]) is bool
             and isinstance(obj["stamp"], str) and re.fullmatch("[a-f0-9]{64}", obj["stamp"])):
         return dict(obj)
+    if op == "custom":
+        import kittymux_custom
+        if kittymux_custom.valid_name(obj.get("name")) and num(obj.get("tab")):
+            if set(obj) == {"op", "name", "tab"} or (set(obj) == {"op", "name", "tab", "window"}
+                    and obj["tab"] and num(obj["window"]) and obj["window"]):
+                return dict(obj)
+        return None
     if op == "project":
         import kittymux_projectcard
         return kittymux_projectcard.validate(obj)
@@ -778,7 +785,7 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
     bg = T.blend(p.text, p.bar, 0.14) if selected else p.bar
     left = [U.S("  ", None, bg)] + _mark(kit, it, bg)
     for piece, hit in match_spans(it["title"], query):
-        left.append(U.S(piece, kit.ink(p.text if hit or not query else p.muted, bg), bg, bold=hit))
+        left.append(U.S(piece, kit.ink(p.faint if it.get("disabled") else p.text if hit or not query else p.muted, bg), bg, bold=hit))
     project = it.get("project") if it["group"] in ("Needs you", "Tabs") else ""
     if it["detail"] and it["detail"] != project:
         limit = AWAY_DETAIL_MAX if it.get("away_state") else DETAIL_MAX

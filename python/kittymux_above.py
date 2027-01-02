@@ -97,7 +97,8 @@ def drawn() -> bool:
     return True
 
 
-def launch(boss, origin, kit, words, pointer):
+def launch(boss, origin, kit, words, pointer, question=False):
+    """`question`: a card that waits for an answer about this pane. It opens over it and no page replaces it."""
     if not usable(boss):
         return False
     try:
@@ -108,6 +109,7 @@ def launch(boss, origin, kit, words, pointer):
     # Bypass the screen-ansi input of the old overlay entirely.
     overlay = kittymux_warm.run(boss, origin, kit, (*words, "--above", json.dumps(view)))
     if overlay:
+        overlay._kirx_question = question
         Layer(boss, origin, overlay, view, pointer)
     return True
 
@@ -204,6 +206,12 @@ class Layer:
         if self.size:
             width, height, _, atlas, inset = view
             cw, ch = min(width, self.size[0]), min(height, self.size[1])
+            if getattr(a, "_kirx_question", False):
+                from kittymux_cards import outer_box
+                from kittymux_small import beside
+                x, y = beside("pane", outer_box(w.geometry), cw, ch, height, 0)
+                # Both copies of the header ink stay clear, as for a page.
+                self.pointer = (max(atlas, min(x, width - atlas - cw)), y)
             left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, inset,
                                        scale=getattr(self, "menu_scale", 1))
             self.place = (left, top)

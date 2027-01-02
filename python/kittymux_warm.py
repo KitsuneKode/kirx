@@ -234,7 +234,7 @@ def run(boss, origin, kit: str, words: tuple):
             overlay = boss.run_kitten_with_metadata(kit, window=origin, input_data=b"", args=words)
         if overlay and tell:
             overlay._kirx_page = words[words.index("--page") + 1] if "--page" in words else None
-            send(overlay, tell[0], words, listing(boss) if "--page" not in words or overlay._kirx_page == "palette" else None)
+            send(overlay, tell[0], words, listing(boss) if "--dialog" not in words and ("--page" not in words or overlay._kirx_page == "palette") else None)
             tell.clear()                         # thread_write owns it now
     finally:
         Child.fork = original

@@ -50,6 +50,7 @@ PR = {
     "answer": 7,         # reject changed permission before typing (inbox)
     "answers": 40,       # card allow, deny, reply, hook consent by effect (answer)
     "board": 4,          # one panel, one paste without Enter, and every agent in a saved session
+    "actions": 12,       # approval, key, script input and cancellation (palette)
     "palette": 28,       # search, activation, hostile payloads (above)
     "projects": 11,      # save, reuse and rebuild splits (resume)
     "closeguard": 40,    # key confirmation, held keys, lapse, disable (card_clicks)
