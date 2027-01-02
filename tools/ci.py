@@ -27,6 +27,7 @@ PR = {
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "compact": 20,       # narrow rail dwell, dismissal, drop and close (toggle)
+    "frames": 60,        # one frame for a typed letter, by count (cost)
     "windows": 45,       # a window without the focus after a reload, and beside larger ones (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
     "ask": 67,           # the close question from every door, keys and clicks (closeguard)
@@ -96,7 +97,7 @@ FULL = {
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "kept", "ports"}
-NEWEST = {"compact", "rail_windows", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "cards", "cards_ink", "windows", "toggle", "agents", "rest"}
+NEWEST = {"compact", "rail_windows", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "cards", "cards_ink", "windows", "toggle", "agents", "rest"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 
@@ -116,7 +117,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"compact", "rail_windows", "close_actions", "card_clicks", "cards", "cards_ink", "windows", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "start", "rest"})}
+             "cargo": bool(set(names) & {"compact", "rail_windows", "close_actions", "card_clicks", "cards", "cards_ink", "windows", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "start", "rest"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

@@ -29,6 +29,7 @@ SAFE_RT = {
     ("kittymux_focushist.py", "_kittymux_focus_rt.bookmarks"): "one pending focus per endpoint and session, capped at BOOKMARK_MAX",
     ("kittymux_focushist.py", "_kittymux_focus_rt.closed"): "capped at CLOSED_MAX and CLOSED_MAX_AGE_S by remember_closed",
     ("kittymux_focushist.py", "_kittymux_focus_rt.cwds"): "popped in on_close, swept against window_id_map and capped at CWDS_MAX",
+    ("kittymux_letter.py", "_kittymux_letter_rt.slow"): "emptied when it passes 64 panes; an entry goes when its pane answers",
     ("kittymux_psp.py", "_kittymux_psp_rt.seen"): "capped at 1024 by kittymux_bounded.cap_newest",
     ("kittymux_reopen.py", "_kittymux_reopen_rt.claims"): "the open lock of the one layout this kitty took while it started; kept until it ends",
     ("kittymux_psp.py", "_kittymux_psp_rt.stale"): "capped at 256 by kittymux_bounded.cap_newest",
