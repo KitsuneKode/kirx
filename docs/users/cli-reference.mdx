@@ -199,6 +199,22 @@ kirx changes [--window ID] [--files] [--diff] [--json] [--all]
 
 `--diff` shows the patch between the run baseline and the current private checkpoint. Output stops at 256 KiB or 2000 lines; `--json --diff` includes the patch and truncation metadata. Choose one window; `--all --diff` is rejected.
 
+## `kirx continue`
+
+Shows what would go to another computer with a project, and what stays. Nothing is sent: sending is not built yet.
+
+```sh
+kirx continue --dry-run [DIR]
+```
+
+It makes the same copy that sending will use, prints the report and deletes the copy. The report lists:
+
+- **What goes.** The current branch with its history, what is staged, what is changed, and new files git does not ignore.
+- **What stays.** Ignored files, submodules, other branches, stashes and git settings. So do files that hold a secret: by their name (everything that begins with `.env`, private keys, `.npmrc` and similar), because there is a key inside, or because they are another name or a copy of such a file. If an older version without your changes exists, that version goes and your changes stay.
+- **What goes that you may want to know about.** Files named like a secret that are already committed or still in the history, files too large to search to the end, and links that lead out of the project.
+
+The project is only read. No file in it changes, and nothing in `.git` changes. The command refuses while a merge, rebase or conflict is open, and when part of the history or a file was never downloaded. Key search covers known formats in your uncommitted work, and only the first 4 MB of each file. What was committed before is checked by file name only, not for keys inside. Read the report before you trust it with unusual secrets. Exit status is 1 when the project cannot be packed and 2 for a wrong argument.
+
 ## `kirx reopen`
 
 Reopens the most recently closed agent conversation in a new tab. It asks before resuming.

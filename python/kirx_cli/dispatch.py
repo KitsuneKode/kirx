@@ -25,6 +25,7 @@
                          fanout "fix the login bug" claude,codex,devin [--name N] [--base REF]    fanout list | compare NAME | clean NAME [--yes] [--force]
   kirx changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
+  kirx continue    see what would go to another computer with a project, and what stays (secrets, ignored files): continue --dry-run [DIR]   (nothing is sent)
   kirx rex         optional persistence: attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
                          rex status [--json] | rex setup [--start] | rex rename LABEL | rex zoom | rex sync-theme
                          rex workspace [SESSION] [--new] | rex mode [on|off] | rex restore [--all] | rex running [--json]
@@ -239,6 +240,9 @@ def _dispatch_actions(cmd: str, argv: list[str]) -> int:
     if cmd == "changes":
         from .changes import changes_cmd
         return changes_cmd(argv[1:])
+    if cmd == "continue":
+        from .continue_on import continue_cmd
+        return continue_cmd(argv[1:])
     if cmd in ("pin", "unpin", "settle", "unsettle"):
         from .history import lifecycle_verb
         return lifecycle_verb(cmd, argv[1:])

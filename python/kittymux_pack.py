@@ -1,0 +1,588 @@
+"""A branch with its uncommitted work, as one file another computer can unpack (assets/remote/unpack.sh). No kitty imports.
+
+Nothing is written into the repository: no object, index, ref, lock or log. Git reads it with a PRIVATE index and object folder
+under kirX's state folder, and none of its filters, hooks or helpers run. The steps that write objects do not even see the
+repository's own ones (`alone`): git sets the time of an object it finds there already.
+A pack that is killed leaves only that private folder, which the next one removes.
+
+What goes: this branch's history, what is staged, what is changed, and new files git does not ignore.
+What stays: ignored files, other branches, stashes, `.git/config` (a token inside a remote's address stays with it), submodules,
+and every version of a file that by its name or its words holds a secret, unless that very version is already committed.
+
+An agent may be writing meanwhile, so a path that was looked at proves nothing about what git read a moment later. First git reads
+the files into the private folder (`_capture`); then the captured OBJECTS are judged, with the rules as they are by then (`_judge`);
+the two commits are made from what passed and nothing else. `pack()` says all of it, so a person can read it before it is sent.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+
+TIMEOUT_S = 600
+ROUNDS = 3                    # an agent may be writing: a file that changed while it was read is read again this often
+SCAN_MAX = 4 * 1024 * 1024    # of a larger file only this much is searched for keys, and it is named
+WHO = {f"GIT_{role}_{what}": value for role in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "kirx"), ("EMAIL", "kirx@localhost"))}
+
+# file names, as patterns
+SECRET_NAMES = """
+    .env* *.env *.pem *.key *.p12 *.pfx *.ppk *.jks *.keystore *.kdbx id_rsa* id_dsa* id_ecdsa* id_ed25519*
+    .npmrc .yarnrc.yml .pypirc .netrc _netrc .git-credentials .htpasswd .pgpass .vault-token .vault_pass* credentials
+    credentials.json credentials.toml secrets.y*ml secrets.json secrets.toml secrets.txt service-account*.json
+    service_account*.json client_secret*.json kubeconfig *.tfvars *.tfstate *.tfstate.*
+""".split()
+SAMPLES = ("*.example", "*.sample", "*.template", "*.dist", "*.pub", "*.example.*")
+SECRET_WORDS = re.compile(
+    rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}"
+    rb"|\bglpat-[\w-]{20,}|\bsk-[A-Za-z0-9_-]{24,}|\bsbp_[a-z0-9]{24,}|\bxox[abprs]-[\w-]{12,}|\bAIza[\w-]{35}|\bnpm_[A-Za-z0-9]{36}"
+    rb"|[a-z][a-z0-9+.-]*://[^\s/:@'\"]+:[^\s/@'\"{}$<>]{6,}@(?!localhost|127\.)")
+
+
+RAW_FILTERS = ("lfs", "nbstripout")     # what these hide from git is size or noise. Any other may hide a secret: git-crypt, age, sops
+
+
+class CannotPack(Exception):
+    """One sentence for the person. Nothing was made."""
+
+
+@dataclass
+class Pack:
+    top: str = ""                                       # the project's own folder; the one that was asked for may be inside it
+    branch: str = ""                                    # "" when no branch is checked out
+    head: str = ""                                      # "" before the first commit
+    changes: int = 0                                    # files that differ from the last commit and go
+    bytes: int = 0
+    stays: list = field(default_factory=list)           # (path, why): not in the file
+    goes: list = field(default_factory=list)            # (path, why): in the file, and a person may want to know
+    moving: list = field(default_factory=list)          # still changing after ROUNDS: send again once the agent has stopped
+
+
+def secret_name(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1].lower()
+    return any(fnmatchcase(name, p) for p in SECRET_NAMES) and not any(fnmatchcase(name, p) for p in SAMPLES)
+
+
+def _split(out: bytes) -> list[str]:
+    return [os.fsdecode(x) for x in out.split(b"\0") if x]
+
+
+def _joined(paths) -> bytes:
+    return b"".join(os.fsencode(p) + b"\0" for p in paths)
+
+
+class _Git:
+    """The source repository, read only, with everything git would like to write sent to `tmp`."""
+
+    def __init__(self, folder: str, tmp: str):
+        self.tmp = tmp
+        self.objects = os.path.join(tmp, "objects")
+        os.makedirs(os.path.join(self.objects, "pack"))
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith("GIT_CONFIG_GLOBAL")}
+        self.env.update(WHO, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", LC_ALL="C")
+        self.cwd = folder
+        out = self("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--absolute-git-dir", ok=(0, 128)).split(b"\n")
+        if len(out) < 4:
+            raise CannotPack("Git cannot read this folder as a project.")
+        self.top, self.common, self.dir = (os.fsdecode(x) for x in out[:3])
+        self.cwd = self.top
+        self.filters()
+        self.env.update(GIT_OBJECT_DIRECTORY=self.objects, GIT_ALTERNATE_OBJECT_DIRECTORIES=self._quoted(os.path.join(self.common, "objects")))
+        self.snapshot()
+
+    def snapshot(self) -> None:
+        """From here on git reads a copy of the index: merely reading a split or a sparse one sets file times in .git."""
+        snap = os.path.join(self.tmp, "snap")
+        os.mkdir(snap)
+        copy = self.env["GIT_INDEX_FILE"] = os.path.join(snap, "index")
+        try:
+            shutil.copy2(os.path.join(self.dir, "index"), copy)         # with its time: git compares files with it
+        except FileNotFoundError:
+            return                                                      # nothing staged, ever
+        shared = [x for x in os.listdir(self.dir) if x.startswith("sharedindex.")]
+        for name in shared:
+            shutil.copy2(os.path.join(self.dir, name), snap)
+        # a git folder of our own, the rest of it theirs: git looks for the shared part there and nowhere else
+        here = {"GIT_DIR": snap, "GIT_COMMON_DIR": self.common, "GIT_WORK_TREE": self.top}
+        if shared:
+            shutil.copy2(os.path.join(self.dir, "HEAD"), snap)
+            self("update-index", "--no-split-index", "--force-write-index", env=here, alone=True)
+        with open(copy, "rb") as f:
+            if b"sdir\0\0\0\0" not in f.read():                        # the mark of a sparse index
+                return
+        listed = _split(self("-c", "index.sparse=true", "ls-files", "--sparse", "--stage", "-z", alone=True))
+        folders = {x.split(" ")[1] for x in listed if x.startswith("040000 ")}
+        if folders:                                                     # git writes trees to open it up: it gets copies of them
+            inner = (x for f in folders for x in _split(self("ls-tree", "-r", "-t", "-d", "-z", f)))
+            _borrow(self, folders | {x.split("\t")[0].split(" ")[2] for x in inner})
+            self("update-index", "--force-write-index", alone=True)
+
+    @staticmethod
+    def _quoted(path: str) -> str:
+        """An alternates entry: a path with a colon or a quote would end early."""
+        return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"' if set(path) & set(':"\n') else path
+
+    def filters(self) -> None:
+        """A clean filter is a program of the repository's, and git-lfs's writes into .git. None may run."""
+        names = {n.rsplit(".", 1)[0] for n in _split(self("config", "-z", "--name-only", "--get-regexp", r"^filter\.", ok=(0, 1)))}
+        pairs = [("core.fsmonitor", "false"), ("core.splitIndex", "false"), ("core.untrackedCache", "false"), ("core.hooksPath", "/dev/null"), ("index.sparse", "false"),
+                 ("gc.auto", "0"), ("maintenance.auto", "false"), ("core.safecrlf", "false"), ("log.showRoot", "true")]
+        pairs += [(f"{n}.{key}", value) for n in sorted(names) for key, value in (("clean", ""), ("process", ""), ("required", "false"))]
+        self.env["GIT_CONFIG_COUNT"] = str(len(pairs))
+        for i, (key, value) in enumerate(pairs):
+            self.env[f"GIT_CONFIG_KEY_{i}"], self.env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+
+    def start_of(self, oid: str) -> bytes:
+        """The first SCAN_MAX bytes of an object."""
+        with subprocess.Popen(["git", "cat-file", "blob", oid], cwd=self.cwd, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as r:
+            words = r.stdout.read(SCAN_MAX)
+            r.kill()
+        if not words:
+            raise _Failed("read", 1, "missing")
+        return words
+
+    def __call__(self, *args, feed: bytes = b"", ok=(0,), index: str = "", env: dict | None = None, alone: bool = False) -> bytes:
+        env = self.env | ({"GIT_INDEX_FILE": index} if index else {}) | (env or {}) | ({"GIT_ALTERNATE_OBJECT_DIRECTORIES": ""} if alone else {})
+        try:
+            r = subprocess.run(["git", *args], cwd=self.cwd, env=env, input=feed, capture_output=True, timeout=TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            raise CannotPack("Git took longer than ten minutes.") from None
+        except OSError:
+            raise CannotPack("Git is not installed, or the folder is gone.") from None
+        if r.returncode not in ok:
+            raise _Failed(args[0], r.returncode, r.stderr.decode("utf-8", "replace"))
+        return r.stdout
+
+
+class _Failed(Exception):
+    """A git command failed; its words stay out of what the person sees (they can hold a remote's address)."""
+
+
+def _busy(git: _Git) -> None:
+    for name, words in (("MERGE_HEAD", "the merge"), ("rebase-merge", "the rebase"), ("rebase-apply", "the rebase"),
+                        ("CHERRY_PICK_HEAD", "the cherry-pick"), ("REVERT_HEAD", "the revert")):
+        if os.path.lexists(os.path.join(git.dir, name)):
+            raise CannotPack(f"Finish {words} first.")
+
+
+def _state(top: str, path: str):
+    """What tells that a file was written to, or None when there is none at that path."""
+    try:
+        st = os.lstat(os.path.join(top, path))
+    except (OSError, ValueError):
+        return None
+    return st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino
+
+
+def _readable(top: str, path: str) -> bool:
+    full = os.path.join(top, path)
+    try:
+        mode = os.lstat(full).st_mode
+    except OSError:
+        return False
+    return stat.S_ISLNK(mode) or stat.S_ISREG(mode) and os.access(full, os.R_OK)
+
+
+def _leads_out(path: str, links: dict) -> bool:
+    """Does this link, followed inside a tree with these `links` ({path: target}), leave the project? An absolute one always does
+    there, also when it points into the project here."""
+    at, todo, hops = path.split("/")[:-1], links[path].split("/"), 0
+    if links[path].startswith("/"):
+        return True
+    while todo:
+        name = todo.pop(0)
+        if name == "..":
+            if not at:
+                return True
+            at.pop()
+        elif name not in ("", "."):
+            at.append(name)
+            target = links.get("/".join(at))
+            if target is not None:
+                hops += 1
+                if target.startswith("/"):
+                    return True
+                if hops > 40:
+                    return False                        # a circle: it leads nowhere
+                at.pop()
+                todo = target.split("/") + todo
+    return False
+
+
+@contextlib.contextmanager
+def private(state_dir: str):
+    """A folder of our own, and the ones of packs that were killed gone."""
+    base = os.path.join(state_dir, "pack-tmp")
+    os.makedirs(base, mode=0o700, exist_ok=True)
+    for name in os.listdir(base):
+        pid = name.split("-", 1)[0]
+        if pid.isdigit() and not os.path.exists(f"/proc/{pid}") and not _alive(int(pid)):
+            shutil.rmtree(os.path.join(base, name), ignore_errors=True)
+    tmp = tempfile.mkdtemp(prefix=f"{os.getpid()}-", dir=base)
+    try:
+        yield tmp
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def pack(folder: str, out: str, state_dir: str) -> Pack:
+    """Write `folder`'s project to the file `out` (0600, complete or not there). Raises CannotPack with the reason."""
+    with private(state_dir) as tmp:
+        try:
+            return _pack(_Git(folder, tmp), out)
+        except _Failed as e:
+            step, code, words = e.args
+            if "No space left" in words:
+                raise CannotPack("This computer has no room for the copy.") from None
+            if "missing" in words or "bad object" in words or "unable to read" in words:
+                raise CannotPack("Part of this project was never downloaded, so it cannot be copied whole.") from None
+            raise CannotPack(f"Git could not {step.replace('-', ' ')} here.") from None
+
+
+def _pack(git: _Git, out: str) -> Pack:
+    p = Pack(git.top)
+    _busy(git)
+    p.head = git("rev-parse", "-q", "--verify", "HEAD^{commit}", ok=(0, 1)).decode().strip()
+    p.branch = os.fsdecode(git("symbolic-ref", "-q", "--short", "HEAD", ok=(0, 1)).strip())
+    committed = _tree(git, p.head)
+    staged = _staged(git)
+    filters = _filters(git, staged, "--cached")
+    index = os.path.join(git.tmp, "index")
+    _fill(git, index, staged)
+    work, held, p.moving = _capture(git, index, staged, filters)
+    staged, work = _judge(git, p, index, committed, staged, work, held, filters)
+    _fill(git, index, staged)
+    c_staged = _commit(git, index, p.head, "staged")
+    _fill(git, index, work)
+    c_work = _commit(git, index, c_staged, "work")
+
+    p.goes += [(path, "committed") for path in sorted(committed) if secret_name(path)]
+    shallow = git("rev-parse", "--is-shallow-repository").strip() == b"true"
+    if shallow:                                         # its older commits were never downloaded: a pack of them would not open
+        p.goes.append(("", "only the last version"))
+    elif p.head:
+        p.goes += [(path, "in the history") for path in _once_committed(git, p.head, committed)]
+    p.goes += [(path, "link to outside") for path in sorted(_outward(git, committed) | _outward(git, staged) | _outward(git, work))]
+    same = {x for x, f in filters.items() if f in RAW_FILTERS} - _changed(git).keys()
+    names = {x for a, b in ((p.head, c_staged), (c_staged, c_work)) for x in _differ(git, a, b)}
+    p.changes = len(names - {x for x in same if staged.get(x) == committed.get(x)})
+    _bundle(git, p, out, c_staged, c_work, shallow)
+    return p
+
+
+def _differ(git: _Git, a: str, b: str) -> list:
+    return _split(git("diff-tree", "-r", "--no-renames", "--no-commit-id", "--name-only", "-z", *((a, b) if a else ("--root", b))))
+
+
+def _tree(git: _Git, head: str) -> dict:
+    """{path: (mode, object)} of the last commit."""
+    got = {}
+    for line in _split(git("ls-tree", "-r", "-z", "--full-tree", head)) if head else ():
+        meta, path = line.split("\t", 1)
+        mode, _kind, oid = meta.split(" ")
+        got[path] = mode, oid
+    return got
+
+
+def _entries(git: _Git, index: str = "") -> dict:
+    """An index as {path: (mode, object)}. Read as text, so a split, sparse or cached one is all the same."""
+    got = {}
+    for line in _split(git("ls-files", "--stage", "-z", index=index)):
+        meta, path = line.split("\t", 1)
+        mode, oid, stage = meta.split(" ")
+        if stage != "0":
+            raise CannotPack("Resolve the conflicts first.")
+        got[path] = mode, oid
+    return got
+
+
+def _staged(git: _Git) -> dict:
+    promised = {path for path, letter in _changed(git).items() if letter == "A"}       # `git add -N`: a promise, not a staged file
+    return {path: entry for path, entry in _entries(git).items() if path not in promised}
+
+
+def _contents(git: _Git, oids):
+    """(object, its bytes, were those all) for each of them. Of one larger than SCAN_MAX only the beginning."""
+    sizes = [x.split() for x in git("cat-file", "--batch-check=%(objectname) %(objectsize)", feed="".join(f"{x}\n" for x in oids).encode()).decode().splitlines()]
+    if any(not size.isdigit() for _oid, size in sizes):
+        raise _Failed("read", 1, "missing")
+    batch, full = [], 0
+    for oid, size in [*sizes, ("", "0")]:
+        if int(size) > SCAN_MAX:
+            yield oid, git.start_of(oid), False
+            continue
+        if batch and (not oid or full > 8 * SCAN_MAX):
+            out, at = git("cat-file", "--batch", feed="".join(f"{x}\n" for x in batch).encode()), 0
+            while at < len(out):                        # "<object> blob <size>\n", the words, "\n"
+                start = out.index(b"\n", at) + 1
+                name, _kind, length = out[at:start].decode().split()
+                at = start + int(length) + 1
+                yield name, out[start:at - 1], True
+            batch, full = [], 0
+        batch.append(oid)
+        full += int(size)
+
+
+def _outward(git: _Git, entries: dict) -> set:
+    """The links of this tree that lead out of the project."""
+    of = {path: oid for path, (mode, oid) in entries.items() if mode == "120000"}
+    to = {oid: os.fsdecode(words) for oid, words, _all in _contents(git, set(of.values()))} if of else {}
+    links = {path: to[oid] for path, oid in of.items()}
+    return {path for path in links if _leads_out(path, links)}
+
+
+def _overlooked(git: _Git) -> list:
+    """Files git was told to pretend are unchanged (`skip-worktree`, `assume-unchanged`), often to keep a local value out of a commit."""
+    tags = (x.split(" ", 1) for x in _split(git("ls-files", "-v", "-z")))
+    return [path for tag, path in tags if (tag == "S" or tag.islower()) and _state(git.top, path) is not None]
+
+
+def _filters(git: _Git, paths, *where: str, index: str = "") -> dict:
+    """{path: filter} for files git does not store the way they are on disk (git-lfs, git-crypt)."""
+    out = _split(git("check-attr", *where, "-z", "--stdin", "filter", feed=_joined(paths), index=index))
+    return {path: value for path, _, value in zip(out[::3], out[1::3], out[2::3]) if value not in ("unspecified", "unset", "set")}
+
+
+def _fill(git: _Git, index: str, entries: dict) -> None:
+    feed = b"".join(f"{mode} {oid} 0\t".encode() + os.fsencode(path) + b"\0" for path, (mode, oid) in entries.items())
+    git("read-tree", "--empty", index=index)
+    git("update-index", "-z", "--replace", "--index-info", feed=feed, index=index)
+
+
+def _commit(git: _Git, index: str, parent: str, name: str) -> str:
+    tree = git("write-tree", "--missing-ok", index=index, alone=True).decode().strip()
+    return git("commit-tree", tree, *(("-p", parent) if parent else ()), "-m", name).decode().strip()
+
+
+def _changed(git: _Git) -> dict:
+    """{path: letter} of tracked files whose file is not what is staged. Files left out on purpose (sparse checkout) are not among them."""
+    parts = _split(git("diff-files", "--raw", "--no-renames", "--ignore-submodules=all", "-z"))
+    return {path: meta.rsplit(" ", 1)[-1][:1] for meta, path in zip(parts[::2], parts[1::2])}
+
+
+def _capture(git: _Git, index: str, staged: dict, filters: dict) -> tuple[dict, dict, list]:
+    """Read what is on disk into the private index, over what is staged: (its entries, {path: why it was not read}, what never settled).
+
+    Each lap looks at every file's state BEFORE it is read, and the next lap compares: one written to meanwhile is read again. One
+    that never settles is left as it was staged: half a file never goes. Nothing here decides what may leave; `_judge` does."""
+    raw, over, done = {x for x, f in filters.items() if f in RAW_FILTERS}, dict.fromkeys(_overlooked(git), "git overlooks its changes"), {}
+    for lap in range(ROUNDS + 1):
+        changed = _changed(git)
+        gone = {x for x, letter in changed.items() if letter == "D"}
+        look = {*changed, *raw, *_split(git("ls-files", "-o", "--exclude-standard", "-z"))} - gone - over.keys()
+        rules, held, todo = _filters(git, look), dict(over), {}
+        for path in look:
+            now = _state(git.top, path)
+            why = "" if now is None else _barred(git.top, path, filters.get(path), rules.get(path))
+            if why:
+                held[path] = why
+            elif now is not None and done.get(path) != now:
+                todo[path] = now
+        if lap == ROUNDS or not todo:
+            break
+        todo = _take(git, index, staged, todo, lap == ROUNDS - 1)
+        done.update(todo)
+    work = _entries(git, index)
+    for path in gone:
+        work.pop(path, None)
+    for path in {*held, *todo}:
+        _back(work, staged, path)
+    return work, held, sorted(todo)
+
+
+def _barred(top: str, path: str, *filters) -> str:
+    """Why this file is not even read."""
+    if path.endswith("/"):
+        return "another project"
+    if secret_name(path):
+        return "secret"
+    if {*filters} - {None, *RAW_FILTERS}:               # open on disk, perhaps closed in git: only git's own version may go
+        return "changed by a git filter"
+    return "" if _readable(top, path) else "cannot be read"
+
+
+def _back(entries: dict, older: dict, path: str) -> None:
+    """The older version of this file instead, or none."""
+    if path in older:
+        entries[path] = older[path]
+    else:
+        entries.pop(path, None)
+
+
+def _judge(git: _Git, p: Pack, index: str, committed: dict, staged: dict, work: dict, held: dict, filters: dict) -> tuple[dict, dict]:
+    """What may leave of the captured versions: the entries of both commits. Everything is decided from the objects themselves and
+    from git's rules as they are now, after the last file was read; what it says in `p` is what it did."""
+    staged, work = dict(staged), dict(work)
+    tracked = set(_split(git("ls-files", "-z")))
+    new = set(_split(git("ls-files", "-o", "--exclude-standard", "-z")))
+    hidden = set(_split(git("ls-files", "-o", "-i", "--exclude-standard", "-z")))
+    ignored = _split(git("ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z"))
+    out = set(ignored)
+    for path in [x for x in work if x not in tracked and (x not in new or _inside(x, out))]:
+        del work[path]                                  # ignored, deleted or in a project of its own by now
+    rules = [filters, _filters(git, work), _filters(git, work, "--cached", index=index)]
+    stays = {x: why for x, why in held.items() if x in tracked or x in new}
+    stays |= {x: "another project" for x in new if x.endswith("/")} | {x: "submodule" for x, (mode, _oid) in staged.items() if mode == "160000"}
+    for path in [x for x in work if x not in stays and work[x] != staged.get(x) and {r.get(x) for r in rules} - {None, *RAW_FILTERS}]:
+        stays[path] = "changed by a git filter"
+        _back(work, staged, path)
+
+    fresh = {oid: path for entries in (staged, work) for path, (mode, oid) in entries.items()
+             if mode != "160000" and entries[path] != committed.get(path) and not secret_name(path)}
+    keys, long = _search(git, fresh)
+    twins, nodes = _secrets(git.top, [x for x in stays if not x.endswith("/")] + [x for x in hidden if secret_name(x)])
+    twins |= {oid for path, (_mode, oid) in staged.items() if secret_name(path) and staged[path] != committed.get(path)}
+    twins -= {oid for _mode, oid in committed.values()}
+    fell = set()
+    for entries, older, where in ((staged, committed, "staged"), (work, staged, "work")):
+        for path, entry in list(entries.items()):
+            if entry == committed.get(path) or entry[0] == "160000":
+                continue
+            if secret_name(path):
+                why = "secret"
+            elif entry[1] in keys:
+                why = "key in the staged version" if where == "staged" else "looks like a key"
+            elif entry[1] in twins or where == "work" and nodes and _node(git.top, path) in nodes:
+                why = "the same as a secret"
+            else:
+                continue
+            _back(entries, older, path)
+            fell.add(path)
+            if stays.get(path, "key in the staged version") == "key in the staged version":
+                stays[path] = why
+    for path, why in stays.items():                     # an older version goes: say so
+        if path in work:
+            stays[path] = {"secret": "secret changes", "looks like a key": "key in the changes"}.get(why, why)
+    p.stays = list(stays.items()) + [(x, "ignored") for x in ignored]
+    older = {x: committed[x][1] for x in fell if committed.get(x) in (staged.get(x), work.get(x)) and x in committed}
+    found = _search(git, set(older.values()))[0]
+    p.goes += [(path, "looks like a key") for path in sorted(older) if older[path] in found]
+    p.goes += [(path, "too large to search") for path in sorted({x for e in (staged, work) for x in e if e[x][1] in long and e[x] != committed.get(x)})]
+    return staged, work
+
+
+def _inside(path: str, listed: set) -> bool:
+    """Is this path one of these, or in a folder ("a/b/") that is?"""
+    return path in listed or any(path[:i + 1] in listed for i, x in enumerate(path) if x == "/")
+
+
+def _search(git: _Git, oids) -> tuple[set, set]:
+    """(the objects with a key inside, the ones too large to search to the end)."""
+    keys, long = set(), set()
+    for oid, words, whole in _contents(git, oids) if oids else ():
+        if SECRET_WORDS.search(words):
+            keys.add(oid)
+        if not whole:
+            long.add(oid)
+    return keys, long
+
+
+def _node(top: str, path: str):
+    """(device, file number) of a file that has more than one name, else None."""
+    try:
+        st = os.lstat(os.path.join(top, path))
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino) if stat.S_ISREG(st.st_mode) and st.st_nlink > 1 else None
+
+
+def _secrets(top: str, paths: list) -> tuple[set, set]:
+    """What the files that stay hold, to know it again under another name: (object names of their words, their hard links)."""
+    oids, nodes = set(), set()
+    for path in paths:
+        nodes.add(_node(top, path))
+        full = os.path.join(top, path)
+        with contextlib.suppress(OSError):
+            if not stat.S_ISREG(os.lstat(full).st_mode) or os.path.getsize(full) > SCAN_MAX:
+                continue
+            with open(full, "rb") as f:
+                words = f.read()
+            if words.strip():
+                oids |= {kind(b"blob %d\0" % len(x) + x).hexdigest() for x in (words, words.replace(b"\r\n", b"\n")) for kind in (hashlib.sha1, hashlib.sha256)}
+    return oids, nodes - {None}
+
+
+def _take(git: _Git, index: str, staged: dict, todo: dict, last: bool) -> dict:
+    """Read these files into the private index, and give back the ones it has now.
+
+    Git reads all of them or none: one that was cut short under it, or became a folder, is put aside so that the rest still go. The
+    next lap looks at it again. A failure while nothing moved is git's own, and after the last lap it is the answer."""
+    while todo:
+        try:
+            _borrow(git, {staged[x][1] for x in staged if x in todo or x.endswith(".gitattributes")})
+            git("update-index", "-z", "--add", "--remove", "--replace", "--stdin", feed=_joined(todo), index=index, alone=True)
+            break
+        except _Failed as e:
+            still = {x: was for x, was in todo.items() if _state(git.top, x) == was}
+            if "No space left" in e.args[2] or last and len(still) == len(todo):
+                raise
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(index + ".lock")              # git that died of a file cut short under it leaves this
+            todo = still if len(still) < len(todo) else {}
+    return todo
+
+
+def _borrow(git: _Git, blobs: set) -> None:
+    """Copy these into our own store: git looks at a file's staged version, and at .gitattributes, to decide about line ends."""
+    if blobs:
+        git("pack-objects", "-q", os.path.join(git.objects, "pack", "pack"), feed="\n".join(blobs).encode())
+
+
+def _once_committed(git: _Git, head: str, committed: dict) -> list:
+    """Secret-looking files an earlier commit of this branch has and the last one does not. History goes whole, so these go too.
+    `-c`: one that only a merge brought counts as well."""
+    names = set(_split(git("log", "--format=", "--name-only", "-c", "--no-renames", "-z", head)))
+    return sorted({n.lstrip("\n") for n in names if secret_name(n)} - committed.keys())
+
+
+def _bundle(git: _Git, p: Pack, out: str, c_staged: str, c_work: str, shallow: bool) -> None:
+    """One file with the branch and our two commits. Made by a bare repository of our own, whose config is empty."""
+    bare = os.path.join(git.tmp, "bare")
+    kind = git("rev-parse", "--show-object-format").decode().strip()
+    git("init", "-q", "--bare", "--template=", f"--object-format={kind}", bare)
+    here = {"GIT_DIR": bare}
+    head = p.head
+    if shallow:
+        head = _rebuilt(git, p.head, "")
+        c_staged = _rebuilt(git, c_staged, head)
+        c_work = _rebuilt(git, c_work, c_staged)
+    refs = {"refs/kirx/staged": c_staged, "refs/kirx/work": c_work}
+    if head:
+        refs["refs/kirx/head"] = head
+        if p.branch:
+            refs[f"refs/heads/{p.branch}"] = head
+    for name, oid in refs.items():
+        git("update-ref", name, oid, env=here)
+    made, part = os.path.join(git.tmp, "bundle"), out + ".part"        # git's lock file goes with our folder when this is killed
+    git("bundle", "create", "-q", made, *refs, env=here)
+    try:
+        with open(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as to, open(made, "rb") as it:
+            os.fchmod(to.fileno(), 0o600)
+            shutil.copyfileobj(it, to)
+            p.bytes = to.tell()
+        os.replace(part, out)
+    except OSError:
+        raise CannotPack("The copy could not be written.") from None
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(part)
+
+
+def _rebuilt(git: _Git, commit: str, parent: str) -> str:
+    return git("commit-tree", f"{commit}^{{tree}}", *(("-p", parent) if parent else ()), "-m", "kirx").decode().strip() if commit else ""
