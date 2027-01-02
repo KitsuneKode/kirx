@@ -398,7 +398,7 @@ class GlassTest(unittest.TestCase):
 class ActionsTest(unittest.TestCase):
     def test_hide_toggles_activity_reorders_and_search_runs_its_keys_action(self):
         from unittest.mock import patch
-        tm = types.SimpleNamespace(active_tab=None)
+        tm = types.SimpleNamespace(active_tab=None, os_window_id=1)
         ran, drawn = [], []
         boss = types.SimpleNamespace(combine=lambda action, window_for_dispatch=None: ran.append(action))
         with patch.object(BS, "_toggle_collapsed") as tog, \

@@ -16,4 +16,5 @@ tripwire() {
 }
 trap tripwire EXIT
 export KMX_ABOVE=$PWD/tests/above.py KMX_ABOVE_FRAMES=$frames
+export KMX_OFF=motion       # a card opened with the mouse fades in: smoke_motion.sh has those pictures, here every one is the first or the last
 bash tests/look.sh "${THEME:-dark}" "$out" "${ABOVE_SCENE:-cards-4}"

@@ -275,6 +275,21 @@ int main(int c, char **v) { // device panes shader gap_ms, or: device scenes LIS
     set("central_area_0", ce, 16);
     set("mouse_pos_0", mo, 16);
     set("viewport_size_pixels_0", sz, 8);
+    // Something moves: the four numbers around the focused pane (kittymux_motion.py), in pixels. The clock stands at 0, so the start in
+    // them says how long ago it was. The same picture at rest is drawn in turns with it: the chip's clock changes from run to run.
+    GLuint still;
+    glGenBuffers(1, &still);
+    glBindBuffer(GL_UNIFORM_BUFFER, still);
+    glBufferData(GL_UNIFORM_BUFFER, 4096, ub, GL_STATIC_DRAW);
+    float mv[4];
+    const char *moving = getenv("CARDS_GPU_MOVE");
+    if (moving) {
+        if (sscanf(moving, "%f %f %f %f", mv, mv + 1, mv + 2, mv + 3) != 4)
+            return 2;
+        for (int i = 0; i < 4; i++)
+            mv[i] /= i % 2 ? H : W;
+        set("active_window_padding_0", mv, 16);
+    }
     glGenBuffers(1, &U);
     glBindBuffer(GL_UNIFORM_BUFFER, U);
     glBufferData(GL_UNIFORM_BUFFER, 4096, ub, GL_STATIC_DRAW);
@@ -303,8 +318,13 @@ int main(int c, char **v) { // device panes shader gap_ms, or: device scenes LIS
     GLuint qy;
     glGenQueries(1, &qy);
     int gap = atoi(v[4]), N = gap ? 40 : 300;
-    double r[300];
+    double r[300], beside[300];
     for (int i = -20; i < N; i++) {
+        if (moving) {
+            glBindBufferBase(GL_UNIFORM_BUFFER, 0, still);
+            beside[i < 0 ? 0 : i] = timed(qy);
+            glBindBufferBase(GL_UNIFORM_BUFFER, 0, U);
+        }
         double ms = timed(qy);
         if (i >= 0)
             r[i] = ms;
@@ -313,7 +333,7 @@ int main(int c, char **v) { // device panes shader gap_ms, or: device scenes LIS
     }
     // A disabled or bypassed shader can be very fast. Require the atlas
     // metadata to be masked and the header above the first pane to have ink.
-    if (!strcmp(v[3], "kittymux-pxbar-cards")) {
+    if (!strcmp(v[3], "kittymux-pxbar-cards") && !moving) {
         unsigned char strip[200 * 48 * 4], marker[4];
         glReadPixels(4, H - 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, marker);
         glReadPixels(ff + 24, H - 59, 200, 48, GL_RGBA, GL_UNSIGNED_BYTE, strip);
@@ -330,6 +350,8 @@ int main(int c, char **v) { // device panes shader gap_ms, or: device scenes LIS
         fputs("OpenGL query failed\n", stderr);
         return 3;
     }
-    printf("%s %d %s %d %.4f %.4f\n", renderer, np, v[3], gap, r[N / 2], r[N * 95 / 100]);
+    if (moving)
+        qsort(beside, N, sizeof(double), cmp);
+    printf("%s %d %s %d %.4f %.4f\n", renderer, np, v[3], gap, r[N / 2], moving ? beside[N / 2] : r[N * 95 / 100]);
     return 0;
 }

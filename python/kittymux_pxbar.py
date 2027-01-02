@@ -363,8 +363,10 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
                               "right": right, "shown": pic.shown, "total": pic.total, "rows": raw_rows}
     try:
+        import kittymux_motion as motion
         import kittymux_peek
-        kittymux_peek.observe(os_window_id, rail)
+        motion.published(tm)
+        kittymux_peek.observe(os_window_id, rail or motion.observes(tm), rail)
     except (ImportError, AttributeError, OSError):
         pass
     return True

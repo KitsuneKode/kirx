@@ -253,6 +253,7 @@ Choose **Settings** in the palette or run `kirx settings`. The ones that change 
 | Switch | What it does | Default |
 |---|---|---|
 | `pxbar` | draw the sidebar and the palette as a picture (off: plain text) | on |
+| `motion` | with pane cards (`cards`): short fades after a click, and one light when an agent needs you, finished or failed | on |
 | `folder` | the project and branch line under each tab of the plain-text bar | on |
 | `panetitle` | name, place and state in each pane's header (kitty ≥ 0.49.2) | on |
 | `titles` | a tab is called by its task, or by its project when the title is only a product name or an agent's reply; titles are cut at a word | on |
@@ -261,7 +262,7 @@ Choose **Settings** in the palette or run `kirx settings`. The ones that change 
 | `pkgprompt` | the same for `pacman`/`paru`/`yay`/`apt`/`dnf` waiting for a yes or a no | on |
 | `socketlink` | a link at `/tmp/mykitty-<pid>` to kitty's real control socket, so scripts written for `listen_on unix:/tmp/mykitty` still find it | on |
 
-A setting from an older kirX that no longer exists (`hue`, `density`, `motion`, …) still answers, with one line that says why.
+A setting from an older kirX that no longer exists (`hue`, `density`, `hover`, …) still answers, with one line that says why.
 
 ```bash
 kirx settings                 # what is on, and where each setting comes from

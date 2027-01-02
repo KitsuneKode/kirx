@@ -376,7 +376,10 @@ def mapped_action(chord: str, tpl_text: str, home: str) -> str:
 
 def _px_action(tm, name: str) -> None:
     """The pixel bar's controls: collapse to the rail (and back); the others dispatch their key's action through kitty."""
+    import kittymux_motion as motion
+    motion.pressed(tm)
     if name == "collapse":
+        motion.resized(tm)
         _toggle_collapsed(tm)
         return
     if name == "undo":
@@ -442,6 +445,8 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
             if osw == last_osw and tid != what and now - at <= get_click_interval() and (x - px)**2 + (y - py)**2 < 25:
                 return True
             _S.last_cross = osw, what, now, x, y
+            import kittymux_motion
+            kittymux_motion.pressed(tm)
             PX.close_tab(get_boss(), what)
         elif kind == "rex-session":
             band = PX.band_at(osw, x, y)
@@ -489,6 +494,8 @@ def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
         if action == GLFW_RELEASE and _S.peek_down:
             down, _S.peek_down = _S.peek_down, 0
             if target and down == (tm.os_window_id, target):
+                import kittymux_motion
+                kittymux_motion.pressed(tm)
                 if target[0] == "tab":
                     kittymux_tabmenu.open_tab(get_boss(), tm, target[1], x, y)
                 else:

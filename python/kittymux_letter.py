@@ -87,6 +87,8 @@ def key_pressed(boss, event) -> None:
     from kitty.fast_data_types import get_options, is_modifier_key
     window = boss.active_window
     if _S.on and window is not None and get_options().custom_shaders and not is_modifier_key(event.key):
+        import kittymux_motion
+        kittymux_motion.typed(window.os_window_id)
         pressed(lambda w: shown(boss, w), window.id)
 
 

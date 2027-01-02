@@ -30,6 +30,7 @@ PR = {
     "painter": 15,       # no cairo: kirX's own library, a new and a wrong build (reload)
     "compact": 20,       # narrow rail dwell, dismissal, drop and close (toggle)
     "frames": 60,        # one frame for a typed letter, by count (cost)
+    "motion": 75,        # every movement has a start, a middle and an end, then nothing (above)
     "windows": 45,       # a window without the focus after a reload, and beside larger ones (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
     "ask": 67,           # the close question from every door, keys and clicks (closeguard)
@@ -119,7 +120,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"compact", "rail_windows", "close_actions", "card_clicks", "cards", "cards_ink", "windows", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "start", "rest", "painter"})}
+             "cargo": bool(set(names) & {"compact", "rail_windows", "close_actions", "card_clicks", "cards", "cards_ink", "windows", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "motion", "start", "rest", "painter"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

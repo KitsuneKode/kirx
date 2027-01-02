@@ -226,10 +226,14 @@ class Layer:
             left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, inset,
                                        scale=getattr(self, "menu_scale", 1))
             self.place = (left, top)
+            import kittymux_motion as motion
+            if not getattr(self, "complete", False):
+                self.complete = True
+                motion.opens(self)
             # These spaces only reach the shaders. Pane cards already have
             # the active pane in the atlas. The ordinary outline needs its
             # outer box (bottom-up), tagged with an extra viewport of width.
-            spaces = (1, 2, 3, 4)
+            spaces = (motion.opening(self), 2, 3, 4)
             if not atlas:
                 from kittymux_cards import outer_box
                 l, t, r, b = outer_box(w.geometry)
@@ -245,7 +249,9 @@ class Preview:
         from base64 import standard_b64encode
         from kitty.fast_data_types import Screen, add_window, mark_os_window_dirty, set_window_render_data, wakeup_main_loop
         left, top, width, height = rect
+        import kittymux_motion
         osw, tab = origin.os_window_id, origin.tab_id
+        kittymux_motion.stop(osw)
         wid = add_window(osw, tab, "")
         if not wid:
             raise RuntimeError("missing preview tab")

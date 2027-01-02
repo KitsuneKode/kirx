@@ -1,6 +1,49 @@
 #language slang 2026
 import kitty_custom_shader_types;
 
+// What moves now: python/kittymux_motion.py writes it where kitty keeps the space around the focused cells, which reaches nothing but
+// this shader. So a movement needs no new picture, no texture and no second pass, and at rest it costs a comparison. In pixels:
+//   .x  bits 0-11 when it started (1/1024 s, over and over), 12-15 a number of its own, 16-18 what moves, 20 always
+//   .y .z .w  up to 20 bits each (.w 19, plus bit 19), what they say is beside each use, here or in kittymux-pxbar.slang
+static const int FOCUS = 1, BAR = 2, HOVER = 3, LIGHT = 4, OPEN = 5, LAND = 6, DROP = 7;
+struct Move {
+    int kind, number;
+    float age;              // seconds
+    int3 more;              // .y .z .w
+};
+// `nudge` is 0 or a little more, and changes nothing but that the compiler reads the numbers a second time instead of holding them over
+// the loops, for which the laptop's chip has no registers left (tests/probe_cards_gpu.sh says when they run out).
+Move moving(KittyCustomShaderData d, float nudge) {
+    Move v = { 0, 0, 0, int3(0) };
+    float word = d.active_window_padding.x * float(d.viewport_size_pixels.x) + nudge;
+    if (word < 1048575) return v;
+    int w = int(round(word));
+    v.kind = (w >> 16) & 7;
+    v.number = (w >> 12) & 15;
+    // A frame can be a moment older than the start it is told about: that is the start, not the end of the round before.
+    float at = float(d.timestamp_seconds & 3) * 1024 + d.timestamp_fraction * 1024 - float(w & 4095);
+    if (at < 0) at += 4096;
+    v.age = at > 3584 ? 0 : at / 1024;
+    v.more = int3(round(d.active_window_padding.yzw * float3(d.viewport_size_pixels.yxy) + nudge));
+    return v;
+}
+// What is left of a movement: 1 at its start, 0 at its end, fast first.
+float left(float age, float lasts) {
+    float u = saturate(1 - age / lasts);
+    return u * u * u;
+}
+// Mixed as the eye sees it, like the picture's own rows. In linear light a small step is a bright one on a dark theme.
+float3 lift(float3 base, float3 ink, float amount) {
+    float3 c = lerp(sqrt(max(base, 0.0)), sqrt(max(ink, 0.0)), amount);          // a square for the eye's curve: a third of the work
+    return c * c;
+}
+// LIGHT, and HOVER in kittymux-pxbar.slang: .y the row's last pixel, .z its first, from bit 12 the pane + 1 and from bit 16 its strength in
+// hundredths, .w the colour in 6, 7 and 6 bits.
+float3 lightColour(Move v) {
+    float3 c = float3(int3(v.more.z >> 13, v.more.z >> 6, v.more.z) & int3(63, 127, 63)) / float3(63, 127, 63);
+    return c * c;
+}
+
 // How far from a cut or the window's edge every pixel is only text: kittymux_atlas.clear_of.
 float clearOf(float2 size) { return max(24, size.y / 52); }
 // The header ink beside the sidebar's rows is never wider than this: kittymux_atlas.margin_limit.
@@ -105,19 +148,14 @@ float4 ground(KittyTextures t, float2 size) {
     return float4(gap.rgb / max(0.001, gap.a), gap.a);
 }
 bool hasCards(KittyTextures t, float2 size) { return all(abs(sampleField(t, size, 0, 4096) * 15 - float3(11, 3, 8)) < 0.5); }
-// The floating reader tags its render rectangle, never a pane's padding.
+// The floating reader tags its render rectangle, never a pane's padding. Something that moves takes the first of the four.
 bool reader(KittyCustomShaderData d) {
-    return all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels) - float4(1, 4, 3, 2)) < 0.1);
+    return all(abs(d.active_window_padding.yzw * float3(d.viewport_size_pixels.yxy) - float3(4, 3, 2)) < 0.1);
 }
-public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+float4 cards(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float4 box = d.active_window_geometry, room = d.central_area;
     float2 size = float2(d.viewport_size_pixels);
     float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
-    // A passive Preview preserves the real active window and its focus.
-    if (d.active_window_padding.x >= 2.0) {
-        float4 peek = round((d.active_window_padding - float4(2, 0, 0, 0)) * size.xyxy);
-        if (all(p >= peek.xy) && all(p < peek.zw)) return color;
-    }
     // Most of a window is settled here, in no read or one: the focused pane's cells, and the ground of the others, are not changed,
     // whether this picture has cards or not. Reads and arithmetic are what a laptop's GPU has least of, at 165 frames a second.
     float2 rim = min(t.pos - room.xy, room.xy + room.zw - t.pos) * size;
@@ -169,6 +207,11 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     float2 center = float2(a.x, 1.0 - a.y) * size;
     // The low nibble identifies the origin even on a buttonless header.
     bool active = modal ? (int(field(t, size, 5)) & 15) == i + 1 : all(center > lo) && all(center < hi);
+    // How much of a focused pane this is. FOCUS: 5 bits for each pane say where it started, four panes in .z, four in .y.
+    Move v = moving(d, 0.0625);
+    float lit = float(active);
+    if (v.kind == FOCUS)
+        lit = lerp(lit, float(((i < 4 ? v.more.y : v.more.x) >> (5 * (i & 3))) & 31) / 31, left(v.age, 0.12));
     float4 ink = color;
     float3 bg = d.background.rgb;
     float2 q = p - lo;
@@ -185,7 +228,7 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
                 index = int(field(t, size, 1)) * title * strip + row * int(field(t, size, 42, stride)) + int(140 * sc - right);
             float mask = coverage(t, size, int(field(t, size, 4)), int(field(t, size, 2)), index, modal, box);
             bool muted = button || q.x >= field(t, size, 43 + i, stride);
-            ink.rgb = lerp(bg, sampleField(t, size, muted ? 55 : 54, stride), mask);
+            ink.rgb = lerp(bg, sampleField(t, size, muted ? 55 : 54, stride), button ? mask * lit : mask);
         }
         if (button) {
             // Kitty supplies both the current pointer and the left press origin.
@@ -205,13 +248,45 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
             }
         }
     }
-    if (!active) ink.rgb = dimmed(bg, ink.rgb);
+    // The text of a pane dims at once: only the line and the header cross over, for half the reads.
+    float full = q.y < h ? lit : float(active);
+    if (full < 1) ink.rgb = lerp(dimmed(bg, ink.rgb), ink.rgb, full);
+    if (v.kind == LIGHT && q.y < h && ((v.more.y >> 12) & 15) == i + 1) {
+        Move light = moving(d, 0.03);          // read again, or a frame at rest costs more (see `nudge`)
+        float amount = 0.0113 * float(light.more.y >> 16) * left(light.age - 0.029, 0.155);
+        ink.rgb = lift(ink.rgb, lightColour(light), amount * saturate(1.6 - 1.6 * q.y / h));     // no edge under the header
+    }
     float radius = min(10 * sc, 0.5 * min(hi.x - lo.x, hi.y - lo.y));
     float dist = length(p - clamp(p, lo + radius, hi - radius)) - radius;
     // Integral bounds and whole device pixels at both edges of the stroke.
-    float stroke = max(1.0, round(sc * (active ? 1.5 : 0.75)));
+    float stroke = lerp(max(1.0, round(sc * 0.75)), max(1.0, round(sc * 1.5)), lit);
     if (dist < -stroke - 0.5) return ink;
-    float3 line = sampleField(t, size, active ? 52 : 53, stride);
+    float3 line = sampleField(t, size, lit > 0.5 ? 52 : 53, stride);
+    if (lit > 0 && lit < 1) line = lerp(sampleField(t, size, lit > 0.5 ? 53 : 52, stride), line, max(lit, 1 - lit));
     ink.rgb = lerp(ink.rgb, line, smoothstep(-stroke - 0.5, 0.5 - stroke, dist));
     return lerp(ink, ground(t, size), smoothstep(-0.5, 0.5, dist));
+}
+public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+    float2 size = float2(d.viewport_size_pixels);
+    if (d.active_window_padding.x >= 2) {
+        float4 box = d.active_window_geometry;
+        if (d.active_window_padding.x < 4) {
+            // A passive Preview preserves the real active window and its focus.
+            float4 peek = round((d.active_window_padding - float4(2, 0, 0, 0)) * size.xyxy);
+            float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
+            if (all(p >= peek.xy) && all(p < peek.zw)) return color;
+        } else if (((int(round(d.active_window_padding.x * size.x)) >> 16) & 7) == OPEN) {
+            // The card is there at once, in its own colour, and what it says comes out of that from the corner it was opened at. What
+            // was under it is gone from the picture kitty hands over, so the card itself cannot fade.
+            float2 near = min(t.pos - box.xy, box.xy + box.zw - t.pos) * size;
+            if (min(near.x, near.y) >= 3) {
+                Move v = moving(d, 0);
+                float2 corner = box.xy + box.zw * float2(v.number & 1, v.number >> 1);
+                float away = length((t.pos - corner) * size) / length(box.zw * size);
+                float4 face = t.backbuffer.tex.Load(int3(int2((box.xy + box.zw * float2(0.5, 1)) * size) - int2(0, 5), 0));
+                return lerp(color, float4(face.rgb / max(face.a, 0.001), face.a), left(v.age - 0.04 * away, 0.1));
+            }
+        }
+    }
+    return cards(color, t, d);
 }
