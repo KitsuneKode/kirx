@@ -51,7 +51,7 @@ kirx worktree put-away fix-login        # move the folder to the Trash
 kirx worktree restore fix-login         # bring it back
 ```
 
-`put-away` prints one line first: the size and how many commits are not pushed. If agents or other programs run in that folder in this kitty, it names each of them with its pane and asks before it stops anything. Only typing `y` or `yes` does that, and only for what it named. Before it closes a pane it looks there again, and leaves the pane open if something else runs in it. kitty closes a pane, not a program, so one that starts in the instant between that look and the close is closed too. A shell that waits at its prompt stays open.
+`put-away` prints one line first: the size and how many commits are not pushed. If agents or other programs run in that folder in this kitty, it names each of them with its pane and asks before it stops anything. Only typing `y` or `yes` does that, and only for what it named. Before it closes a pane it looks there again, and leaves the pane open if something else runs in it. kitty closes a pane, not a program, so one that starts in the instant between that look and the close is closed too. A shell that waits at its prompt stays open. A program in a tab or pane you closed a moment ago, which undo can still bring back, counts as well: kirX says "in a tab you just closed", and after your `yes` only that program ends.
 
 With `--yes`, or outside a terminal, it never asks and never stops an agent or a running program. If one is there, it moves nothing and tells you which pane to close. If one starts while the folder moves, kirX finds it afterwards: the command fails, the folder is already in the Trash and the program keeps running there. `kirx worktree restore NAME` brings the folder back.
 

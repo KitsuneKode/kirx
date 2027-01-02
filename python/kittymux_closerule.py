@@ -49,9 +49,12 @@ def _ended(window, panes: dict) -> str:
 
 
 def card(window) -> bool:
-    """A pager or a card of ours over a pane, or Ideas beside one. Closing it takes nothing away: Ideas saves as you go, an unfinished line too."""
-    if getattr(window, "overlay_parent", None) is not None:
-        return True
+    """A pager or a card of ours over a pane, or Ideas beside one: closing it takes nothing away."""
+    return getattr(window, "overlay_parent", None) is not None or ideas(window)
+
+
+def ideas(window) -> bool:
+    """The Ideas panel. It saves as you go, and a line still being typed when it ends."""
     if not (getattr(window, "user_vars", None) or {}).get("kittymux_ideas_project"):
         return False
     from kittymux_board import is_board

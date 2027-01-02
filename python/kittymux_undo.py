@@ -219,6 +219,15 @@ def windows() -> set[str]:
     return {str(w.id) for e in _RT.kept for w in e.windows}
 
 
+def panes() -> list[dict]:
+    """Every kept pane as `kitty @ ls` would give it, which does not see them, and whether its tab was closed or only the pane. For `kirx worktree
+    put-away`, which asks before it stops a program. Not Ideas, which loses nothing when it ends. It holds command
+    lines, so it is only ever said to who asks, never written to a file."""
+    from kittymux_closerule import ideas
+    found = [(e, w.as_dict()) for e in kept() for w in e.windows if not ideas(w)]
+    return [{**{k: d[k] for k in ("id", "pid", "cwd", "user_vars", "foreground_processes")}, "closed": e.what} for e, d in found]
+
+
 def _place(tm, tab, index: int) -> None:
     for i in range(tm.tabs.index(tab), min(index, len(tm.tabs) - 1), -1):
         tm.swap_tabs(i, i - 1)
@@ -295,10 +304,21 @@ def expire(timer_id=None) -> None:
     _changed(boss)
 
 
-def _end(boss, entry) -> None:
-    """Close it the ordinary way. It stays in the list of kept ones, unseen, until kitty has let go of its last window."""
-    entry.ending = True
-    for w in entry.windows:
+def end(boss, wid: int, pid: int) -> bool:
+    """End one kept pane before its time. The other panes of its tab can still come back. False when that program is not kept."""
+    entry, window = next(((e, w) for e in kept() for w in e.windows if w.id == wid and w.as_dict()["pid"] == pid), (None, None))
+    if entry is None:
+        return False
+    _end(boss, entry, (window,))
+    _changed(boss)
+    return True
+
+
+def _end(boss, entry, windows=()) -> None:
+    """Close it, or only these panes of it, the ordinary way. It stays in the list of kept ones, unseen, until kitty has let go of its last window."""
+    windows = windows or entry.windows
+    entry.ending = len(windows) == len(entry.windows)
+    for w in windows:
         boss.mark_window_for_close(w)            # kittymux_ending writes down what runs there
     if not entry.windows:
         _RT.kept.remove(entry)
