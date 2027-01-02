@@ -1,5 +1,6 @@
 """For tests/undo_rig.py, inside kitty: `seconds N` makes the 30 second choice shorter, `state` says what is kept and how the tabs lie."""
 import json
+import sys
 
 from kittens.tui.handler import result_handler
 
@@ -31,6 +32,9 @@ def handle_result(args, answer, wid, boss):
         import kittymux_tabmenu
         tm = boss.active_tab_manager
         kittymux_tabmenu.open_tab(boss, tm, tm.active_tab.id, 40, 90)
+    elif args[1] == "compact":
+        import kittymux_barsize
+        kittymux_barsize._toggle_collapsed(boss.active_tab_manager)
     elif args[1] == "expire":
         for entry in U.kept():
             entry.until = 0
@@ -39,7 +43,9 @@ def handle_result(args, answer, wid, boss):
     keys = vars(boss.mappings).get("dispatch_possible_special_key")
     grabs = [layer.overlay.id for fn in (keys, boss.mouse_handler)
              if (layer := getattr(fn, "__self__", None)) and hasattr(layer, "overlay")]
+    peek = sys.modules.get("_kittymux_peek_rt")
     return json.dumps({
+        "peek": sum(s.layer is not None for s in peek.windows.values()) if peek else 0,
         "grabs": grabs, "ids": sorted(boss.window_id_map), "held": [w.id for e in U._RT.kept for w in e.windows],
         "cards": any(w.get("cards") for w in PX._S.windows.values()),
         "row": row, "drawn": bool(PX._S.windows),

@@ -438,6 +438,11 @@ def drawn_groups(os_window_id: int):
     return list(sig[0]) if sig else None
 
 
+def row(os_window_id: int, tab_id: int):
+    """What the bar knows about a tab, drawn or not (the compact bar draws no text), or None."""
+    return ((_S.windows.get(os_window_id) or {}).get("rows") or {}).get(tab_id)
+
+
 def drop_spans(bar, y, coordinate, spans):
     """Absolute row bands for a drawn rail. Elsewhere trim the first cell
     span so the header cannot shift the insertion boundary."""

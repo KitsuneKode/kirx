@@ -84,6 +84,10 @@ def tabs():
     return {t["id"]: [w["id"] for w in t["windows"]] for t in json.loads(kitty("ls"))[0]["tabs"]}
 
 
+def menu():
+    return json.loads(kitty("kitten", str(Path(__file__).with_name("probe_open.py"))))["menu"]
+
+
 def active():
     return next(w["id"] for t in json.loads(kitty("ls"))[0]["tabs"] if t["is_active"]
                 for w in t["windows"] if w["is_active"])
@@ -149,16 +153,19 @@ for offset, action in enumerate((("click", 4), ("mousemove", width + 80, y))):
 assert active() == focused and tabs() == before
 print("PASS: dwell, immediate switch, no focus, motion, key and wheel dismissal", flush=True)
 
-# A gap cannot invoke kitty's empty-space actions.
+# A gap opens the sidebar's own menu, never kitty's empty-space action.
 pointer("mousemove", x, (first[2] + second[1]) // 2, "click", 3)
-time.sleep(.35)
-assert tabs() == before and not changed()
-pointer("mousemove", *cross(unknown), "click", 1)
-del before[unknown[3]]
-until("cross did not remove the selected idle tab", lambda: tabs() == before)
-pointer("mousemove", x, center(shell), "click", 2)
-del before[shell[3]]
-until("middle click did not close the shell", lambda: tabs() == before)
+until("no sidebar menu over the gap", lambda: "Compact" in menu().get("labels", ()))
+pointer("key", "Escape")
+until("the sidebar menu stayed", lambda: not menu() and tabs() == before)
+# One rule for the cross and the middle button: a program that still runs is asked about first.
+for row, at, button in ((unknown, cross(unknown), 1), (shell, (x, center(shell)), 2)):
+    pointer("mousemove", *at, "click", button)
+    until("no question before a program ends", lambda: "running" in str(menu().get("said")))
+    assert tabs().keys() == before.keys()
+    pointer("key", "y")
+    del before[row[3]]
+    until("the row under the pointer did not close", lambda: tabs() == before)
 print("PASS: gap, close cross and middle click", flush=True)
 
 # Drag one actual pane by its native title to the centre of a different tab.
@@ -181,19 +188,13 @@ for font in ("14", "10.5"):
     assert actual % cw == 0 and actual <= 56 * scale and actual + cw > 48 * scale, (cw, actual)
 print("PASS: font changes refit the viewport", flush=True)
 
-# Both builds call the same close guard. The integration run must see the
-# shared question and Cancel must preserve every pane.
+# A busy agent: the question, and its Cancel keeps every pane.
 busy = next(h for h in rows() if h[3] == first[3])
 before = tabs()
 pointer("mousemove", *cross(busy), "click", 1)
-time.sleep(.65)
-assert first[3] in tabs(), "busy tab closed without asking"
-if os.environ.get("KMX_RAIL_ASK"):
-    until("busy close did not show the shared question", lambda: tabs() != before)
-    screen().save(out / f"{theme}-question.png")
-    pointer("key", "Escape")
-    until("Cancel lost a pane", lambda: tabs() == before)
-    print("PASS: shared question and cancel", flush=True)
-else:
-    print("PASS: protected busy tab", flush=True)
+until("busy close did not ask", lambda: "working" in str(menu().get("said")))
+screen().save(out / f"{theme}-question.png")
+pointer("key", "Escape")
+until("Cancel lost a pane", lambda: not menu() and tabs() == before)
+print("PASS: question and cancel", flush=True)
 (out / "compact.ok").touch()

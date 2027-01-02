@@ -341,7 +341,7 @@ def _many(boss, tabs, always: bool, batch="") -> None:
             import kittymux_pxbar as px
             from kittymux_place import clean
             tab = tabs[0]
-            name = next((r.title for g in px.drawn_groups(tab.os_window_id) or () for r in g.rows if r.tab_id == tab.id), "")
+            name = getattr(px.row(tab.os_window_id, tab.id), "title", "")
             name = clean(name or getattr(tab, "name", "") or getattr(tab, "effective_title", ""))
             title = f"Close {name}?" if name else "Close this tab?"
         elif batch == "others":

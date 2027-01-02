@@ -111,6 +111,8 @@ def leaving(boss, os_window_id=0) -> None:
                 layer.finish()
             except Exception:
                 _log()
+    if peek := sys.modules.get("kittymux_peek"):
+        peek.cancel()                            # kitty frees a card's screen after its graphics are gone, and crashes
     closing(windows)
     kittymux_undo.leaving(boss, os_window_id)
 

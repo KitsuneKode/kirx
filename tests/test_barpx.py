@@ -134,7 +134,7 @@ class DrawnTest(unittest.TestCase):
     def rows(self, **over):
         states = ("working", "waiting", "limited", "error", "done", "idle", "", "unread")
         return [G.Row(**{**dict(tab_id=i, title=f"Task {i}", project="web", state=s, active=i == 1, mark="claude", tint=0xD97757,
-                                meta="Reading part 1", meta_tone="working", age="5m", path="src", muted=i == 9), **over})
+                                meta="Reading part 1", meta_tone="working", age="5m", path="src", progress=(1, 40), muted=i == 9), **over})
                 for i, s in enumerate(states + ("waiting",), 1)]
 
     def test_the_picture_is_the_same_without_what_it_does_not_show(self):
@@ -152,6 +152,9 @@ class DrawnTest(unittest.TestCase):
         for kw, same in (({}, True), (dict(rail=True), True), (dict(activity=True, rail=True), True), (dict(activity=True), False)):
             with self.subTest(**kw):
                 self.assertEqual(G.drawn(G.group(before), **kw) == G.drawn(G.group(step), **kw), same)
+        count = [replace(r, title=f"{r.title} 7%", path="lib", progress=(1, 7)) for r in before]
+        for kw in ({}, dict(activity=True), dict(rail=True), dict(activity=True, rail=True)):       # the compact bar has no room for them
+            self.assertEqual(G.drawn(G.group(before), **kw) == G.drawn(G.group(count), **kw), "rail" in kw, kw)
         asked = [replace(r, meta="Which plan?") if r.state == "waiting" and not r.muted else r for r in before]
         self.assertNotEqual(G.drawn(G.group(before)), G.drawn(G.group(asked)))       # a question is drawn in every full bar
 

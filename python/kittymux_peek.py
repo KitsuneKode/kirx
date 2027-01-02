@@ -199,8 +199,8 @@ def show(state):
     origin = tm.active_tab.active_window
     if not origin or origin.overlay_parent is not None or getattr(origin, "_kirx_above", False):
         return
-    groups, pal, _, _, scale = picture["sig"][:5]
-    row = (picture.get("rows") or {}).get(state.row) or next((r for g in groups for r in g.rows if r.tab_id == state.row), None)
+    _, pal, _, _, scale = picture["sig"][:5]
+    row = px.row(osw, state.row)
     band = next((h for h in picture["hits"] if h.tab_id == state.row), None)
     if not row or not band:
         return
