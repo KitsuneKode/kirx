@@ -8,7 +8,7 @@ non-empty path (None clears it) and needs `mark_os_window_dirty` + `wakeup_main_
 1.5 to 3.5 ms and happens only when what the picture shows changed.
 
 State lives in sys.modules["_kittymux_pxbar_rt"]: a config reload re-runs this module, and the picture's hit bands and
-signature must survive it. No timers.
+signature and a pending reorder must survive it.
 """
 from __future__ import annotations
 
@@ -28,6 +28,10 @@ if not hasattr(_S, "folds"):
     _S.folds = {}                         # preferences survive picture resets on config reload
 if not hasattr(_S, "view"):
     _S.view = {}                          # os window id → {"start", "user", "active"}: where the picture is scrolled to; dropped by clear()
+if not hasattr(_S, "step_at"):
+    _S.step_at = None                     # monotonic time of the last sidebar draw showing working steps (all agents together)
+if not hasattr(_S, "step_timer"):
+    _S.step_timer = None                  # one-shot timer id while a visible working step waits for STEP_S
 
 
 _no_painter = ""                          # why nothing here can draw, once that is known; a reload, which may bring a library, asks again
@@ -168,6 +172,7 @@ def prune(live) -> None:
     for table in (_S.windows, _S.view, _S.folds):
         for osw in [k for k in table if k not in live]:
             table.pop(osw, None)
+    _cancel_step_timer_if_idle()
 
 
 ORDER_FLAG = "bar-activity"       # $KITTYMUX_STATE/bar-activity present: the sidebar orders its rows by activity, not by project
@@ -282,6 +287,111 @@ def _upload(boss, os_window_id: int, png: bytes) -> None:
         send()
 
 
+REST_S = 0.45
+STEP_S = 2.0                              # at most one working-step redraw every 2 s for all agents together
+
+
+def _window_hidden(os_window_id: int) -> bool:
+    """True when kitty reports this OS window is hidden or minimized."""
+    try:
+        from kitty.fast_data_types import os_window_is_invisible
+        return bool(os_window_is_invisible(os_window_id))
+    except Exception:
+        return False
+
+
+def _without_steps(groups) -> tuple:
+    """Groups with working-row step text cleared so step-only updates stay distinct from state, title or layout changes."""
+    from dataclasses import replace
+    return tuple(
+        replace(g, rows=tuple(
+            replace(r, meta="", meta_tone="") if r.state == "working" and r.meta_tone != "waiting" else r
+            for r in g.rows
+        ))
+        for g in groups
+    )
+
+
+def _cancel_step_timer_if_idle() -> None:
+    if any(v.get("step_dirty") for v in _S.view.values()):
+        return
+    timer, _S.step_timer = getattr(_S, "step_timer", None), None
+    if timer is not None:
+        try:
+            from kitty.fast_data_types import remove_timer
+            remove_timer(timer)
+        except Exception:
+            pass
+
+
+def _step_flush(timer_id) -> None:
+    if timer_id != getattr(_S, "step_timer", None):
+        return
+    _S.step_timer = None
+    try:
+        from kitty.fast_data_types import get_boss
+        import kittymux_scan
+        boss = get_boss()
+    except Exception:
+        return
+    for osw, view in tuple(_S.view.items()):
+        if view.pop("step_dirty", False):
+            tm = boss.os_window_map.get(osw)
+            if tm is not None:
+                kittymux_scan.refresh_bar(tm)
+
+
+def _settle_peek(os_window_id: int) -> None:
+    peek = sys.modules.get("kittymux_peek")
+    if peek and os_window_id in peek._RT.windows:
+        peek.settle(peek._RT.windows[os_window_id])
+
+
+def toggle_section(osw, project):
+    view = _S.view[osw]
+    folds(osw).symmetric_difference_update({project})
+    view.update(immediate=True, user=True)
+
+
+def _settle(timer):
+    from kitty.fast_data_types import get_boss
+    import kittymux_scan
+    for osw, view in tuple(_S.view.items()):
+        if view.get("pending") == timer:
+            view.pop("pending")
+            tm = get_boss().os_window_map.get(osw)
+            if tm:
+                kittymux_scan.refresh_bar(tm)
+
+
+def _defer(view, old, groups):
+    """Coalesce only background reorders. A later change never moves the first deadline."""
+    def snapshot(seq):
+        order = tuple((g.project, g.members, tuple((r.tab_id, r.pane) for r in g.rows)) for g in seq)
+        active = next(((r.tab_id, r.pane) for g in seq for r in g.rows if r.active), None)
+        urgent = tuple(group for group in order if group[0] in ("Needs you", "Failed"))
+        return order, active, urgent
+
+    def members(order):
+        return {key for _, folded, rows in order for key in (rows or folded)}
+
+    before, focus, urgent = snapshot(old)
+    after, selected, requests = snapshot(groups)
+    if (view.pop("immediate", False) or not old or before == after or focus != selected or urgent != requests
+            or not members(before).issubset(members(after))):
+        view.pop("deadline", None)
+        return False
+    now = time.monotonic()
+    wait = view.setdefault("deadline", now + REST_S) - now
+    if wait <= 0:
+        view.pop("deadline", None)
+        return False
+    if not view.get("pending"):
+        import kittymux_timers
+        view["pending"] = kittymux_timers.add(__name__, "_settle", wait, False)
+    return bool(view.get("pending"))
+
+
 def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     """Render and show the picture when what it shows changed. Returns True when it swapped."""
     try:
@@ -321,20 +431,62 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
             hidden.intersection_update(g.project for g in groups)
             groups = [g.fold()
                       if g.project in hidden and g.rows and not g.heading else g for g in groups]
+    render_groups = tuple(groups)
     groups = kittymux_groups.drawn(groups, activity=activity, rail=rail)
+    if activity or rail:
+        render_groups = groups
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
-    active = next((r.tab_id for r in rows if r and r.active), 0)
+    active = next(((r.tab_id, r.pane) for r in rows if r and r.active), None)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
+    prior = _S.windows.get(os_window_id, {}).get("sig")
+    if activity and not rail and prior and len(prior) >= 10 and prior[8] and prior[1:5] == (pal, right, fb_h, scale):
+        if _defer(view, prior[0], groups):
+            # Headers may already need a new atlas. Keep only the sidebar in its old order.
+            render_groups = groups = prior[0]
+            rows = [r for g in groups for r in g.rows]
+            active = view["active"]
+    else:
+        view.pop("cache", None)
+        view.pop("deadline", None)
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
     sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene, closed)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
+        view.pop("step_dirty", None)
+        _cancel_step_timer_if_idle()
         w["rows"] = raw_rows
-        peek = sys.modules.get("kittymux_peek")
-        if peek and os_window_id in peek._RT.windows:
-            peek.settle(peek._RT.windows[os_window_id])
+        _settle_peek(os_window_id)
         return False
+    step_only = (w is not None and prior is not None and len(prior) == len(sig)
+                 and prior[1:] == sig[1:] and _without_steps(prior[0]) == _without_steps(groups))
+    if step_only:
+        if _window_hidden(os_window_id):
+            view.pop("step_dirty", None)
+            _cancel_step_timer_if_idle()
+            w["rows"] = raw_rows
+            _settle_peek(os_window_id)
+            return False
+        start, shown = view["start"], int(w.get("shown") or 0)
+        prior_rows = [r for g in prior[0] for r in (g.rows or ((None,) if rail else ()))]
+        if not any(a != b for a, b in zip(prior_rows[start:start + shown], rows[start:start + shown])):
+            view.pop("step_dirty", None)
+            _cancel_step_timer_if_idle()
+            w["rows"] = raw_rows
+            _settle_peek(os_window_id)
+            return False
+        now = time.monotonic()
+        last = getattr(_S, "step_at", None)
+        wait = 0.0 if last is None else (last + STEP_S - now)
+        if wait > 0.01:
+            if getattr(_S, "step_timer", None) is None:
+                import kittymux_timers
+                _S.step_timer = kittymux_timers.add(__name__, "_step_flush", wait, False)
+            if getattr(_S, "step_timer", None) is not None:
+                view["step_dirty"] = True
+                w["rows"] = raw_rows
+                _settle_peek(os_window_id)
+                return False
     try:
         import kittymux_paint  # noqa: F401
     except (ImportError, ValueError) as e:       # not an error: the sidebar is text, and `kirx doctor` says why
@@ -346,10 +498,11 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     t0 = time.perf_counter()
     pic = None
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
-        pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale,
+        pic = bp.render(render_groups, pal, width=right / scale, height=fb_h / scale,
                         scale=scale, **{name: v for name, v in (("encode", encode), ("closed", closed)) if v},
+                        **({"row_cache": view.setdefault("cache", {})} if activity and not rail else {}),
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
-        i = next((k for k, r in enumerate(rows) if r and r.tab_id == active), None)
+        i = next((k for k, r in enumerate(rows) if r and r.active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
             break
         shown = max(1, pic.shown)
@@ -363,9 +516,16 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
+    rest = sys.modules.get("kittymux_rest")
+    if rest is not None and hasattr(rest, "note_activity"):
+        rest.note_activity()
     inset = scene[1].margin if scene else 0
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
                               "right": right, "shown": pic.shown, "total": pic.total, "rows": raw_rows}
+    view.pop("step_dirty", None)
+    _cancel_step_timer_if_idle()
+    if step_only or (not rail and any(r and r.state == "working" and not r.muted for r in rows[view["start"]:view["start"] + pic.shown])):
+        _S.step_at = time.monotonic()
     try:
         import kittymux_peek
         kittymux_peek.observe(os_window_id, rail)
@@ -460,8 +620,13 @@ def clear(os_window_id: int) -> None:
     if peek and os_window_id in peek._RT.windows:
         peek.observe(os_window_id, False)
     _S.view.pop(os_window_id, None)
+    _cancel_step_timer_if_idle()
     if _S.windows.pop(os_window_id, None) is None:
         return
+    restore_background(os_window_id)
+
+
+def restore_background(os_window_id):
     try:
         from kitty.fast_data_types import get_boss, get_options, mark_os_window_dirty, wakeup_main_loop
         path, layout = configured_background(get_options())
@@ -553,8 +718,8 @@ def cross_shown(opts=None) -> bool:
         return False
 
 
-def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
-    """The tab whose close cross is under a window-pixel point, else 0 (also when the cross is not drawn)."""
+def close_hit(os_window_id: int, x_px: float, y_px: float):
+    """The window, tab and pane whose close cross is under a window-pixel point, else 0 (also when the cross is not drawn)."""
     if not cross_shown():
         return 0
     w = _S.windows.get(os_window_id)
@@ -565,10 +730,10 @@ def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
     if w["right"] / scale < RAIL_MAX:
         # The cross replaces the tile's badge. Keep the centre free for selection.
         left = min(w["right"] - 20 * scale, w["right"] / 2 + 2 * scale)
-        return band.tab_id if left <= x_px < left + 20 * scale and y_px < band.y0 + 20 * scale else 0
+        return (os_window_id, band.tab_id, 0) if left <= x_px < left + 20 * scale and y_px < band.y0 + 20 * scale else 0
     if x_px < w["right"] - CLOSE_W * scale or y_px >= band.y0 + TITLE_LINE * scale:
         return 0
-    return band.tab_id
+    return os_window_id, band.tab_id, getattr(band, "pane", 0)
 
 
 def toggle_group(project: str, osw=None) -> None:

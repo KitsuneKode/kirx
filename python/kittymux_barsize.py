@@ -387,6 +387,14 @@ def _px_action(tm, name: str) -> None:
         import kittymux_scan
         kittymux_pxbar.toggle_order()
         kittymux_scan.refresh_bar(tm)
+    if name == "read-done":
+        import kittymux_pxbar as px
+        import kittymux_scan
+        groups = px.drawn_groups(tm.os_window_id) or ()
+        import kittymux_read
+        kittymux_read.mark_read([r.pane for g in groups if g.project == "Done" for r in g.rows if r.pane], done_only=True)
+        kittymux_scan.refresh_bar(tm)
+        return
     chord = PX_CONTROL_KEYS.get(name)
     if not chord:
         return
@@ -403,70 +411,8 @@ def _px_action(tm, name: str) -> None:
 
 
 def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
-    """The pixel tab bar's own targets (kittymux_pxbar): a press then a release on the same close cross closes that tab
-    (busy agents ask first); a click on a folded group's label opens it. True when the event was ours."""
-    import kittymux_pxbar as PX
-    from kitty.fast_data_types import GLFW_PRESS, GLFW_RELEASE, get_boss
-    osw = tm.os_window_id
-    if not PX.active(osw):
-        return False
-    if action == GLFW_PRESS:
-        tid = PX.close_hit(osw, x, y)
-        if _in_divider(tm, x) and not (tid and PX.rail(osw)):
-            return False
-        band = PX.band_at(osw, x, y)
-        if tid:
-            _S.px_down = ("close", tid)
-            return True
-        if band is not None and band.kind == "rex-session":
-            _S.px_down = ("rex-session", (osw, band.rex_session))
-            return True
-        if band is not None and band.kind == "group":
-            _S.px_down = ("group", band.project)
-            return True
-        if band is not None and band.kind in ("up", "down"):
-            _S.px_down = ("page", band.kind)
-            return True
-        if band is not None and band.kind == "act":
-            _S.px_down = ("act", band.project)
-            return True
-        return False
-    if action == GLFW_RELEASE and getattr(_S, "px_down", None):
-        kind, what = _S.px_down
-        _S.px_down = None
-        if kind == "close" and PX.close_hit(osw, x, y) == what:
-            from kitty.fast_data_types import get_click_interval
-            now = time.monotonic()
-            last_osw, tid, at, px, py = getattr(_S, "last_cross", (0, 0, 0, 0, 0))
-            # A double click still belongs to the first row, even after it slides away.
-            if osw == last_osw and tid != what and now - at <= get_click_interval() and (x - px)**2 + (y - py)**2 < 25:
-                return True
-            _S.last_cross = osw, what, now, x, y
-            PX.close_tab(get_boss(), what)
-        elif kind == "rex-session":
-            band = PX.band_at(osw, x, y)
-            window = tm.active_tab.active_window if tm.active_tab is not None else None
-            if band is not None and band.kind == kind and (osw, band.rex_session) == what and window is not None:
-                host, sid = band.rex_session
-                root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-                kit = os.path.join(root, "python", "modal-kit.py")
-                get_boss().run_kitten_with_metadata(kit, args=("palette", "--rex-detail", host, sid), window=window)
-        elif kind == "group":
-            band = PX.band_at(osw, x, y)
-            if band is not None and band.kind == "group" and band.project == what:
-                PX.toggle_group(what, osw)
-                tm.mark_tab_bar_dirty()
-        elif kind == "page":
-            band = PX.band_at(osw, x, y)
-            if band is not None and band.kind == what:
-                PX.page(osw, -1 if what == "up" else 1)
-                tm.mark_tab_bar_dirty()
-        elif kind == "act":
-            band = PX.band_at(osw, x, y)
-            if band is not None and band.kind == "act" and band.project == what:     # released on the same control
-                _px_action(tm, what)
-        return True
-    return False
+    import kittymux_sidebar
+    return kittymux_sidebar.click(tm, x, y, action)
 
 
 def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
@@ -480,6 +426,10 @@ def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
         tm._kirx_press = None
         set_window_being_dragged()
         return True
+    frame = getattr(tm.tab_bar, "_kirx_strip", None)
+    if frame and not tm.tab_bar.is_vertical:
+        import kittymux_topbar
+        return kittymux_topbar.mouse(tm, frame, x, y, button, action)
     if button == GLFW_MOUSE_BUTTON_RIGHT and tm.tab_bar.is_vertical:
         import kittymux_tabmenu
         target = kittymux_tabmenu.target_at(tm, x, y)
@@ -550,6 +500,9 @@ def make_tab_id_at(original):
     falls back to kitty's own answer."""
     def tab_id_at(self, x, y):
         try:
+            frame = getattr(self, "_kirx_strip", None)
+            if frame and not self.is_vertical:
+                return frame.at(x, y)[1]
             px = pxbar_tab_at(self, x, y)
             if px is not None:
                 return px
@@ -639,6 +592,9 @@ def make_on_tab_drop_move(original):
 
 def make_drop_spans(original):
     def _drop_spans(self, x, y):
+        frame = getattr(self, "_kirx_strip", None)
+        if frame and not self.is_vertical:
+            return x, frame.drop_spans(x)
         import kittymux_pxbar as px
         return px.drop_spans(self, y, *original(self, x, y))
     return _drop_spans
@@ -875,6 +831,9 @@ def pxbar_after_layout(tm) -> None:
     its picture away at once. The picture is the OS window's background image, so it would stay behind the terminal's
     text as a ghost sidebar. (A redraw of a hidden bar must not bring it back either: tab_bar._draw_px checks bar_shown.)"""
     import kittymux_pxbar as PX
+    if not bar_shown(tm) and getattr(getattr(tm, "tab_bar", None), "_kirx_strip", None):
+        import kittymux_topbar
+        kittymux_topbar.clear(tm.tab_bar)
     if PX.active(tm.os_window_id) and not bar_shown(tm):
         PX.clear(tm.os_window_id)
 

@@ -419,8 +419,8 @@ def scan_window(window, now: float) -> bool:
     book = _RT.book.setdefault(wid, {})
     view = {**entry, **book}
     focused = bool(getattr(window, "is_focused", False))
-    # What the agent itself reported (OSC 7501: kitty's own records on 0.50+ first, else bin/mux-pty's user variable): the
-    # strongest evidence, folded in like a hook.
+    # OSC 7501 (native or relayed) enters the resolver like a hook.
+    rec = None
     try:
         import kittymux_psp
         rec = kittymux_psp.read_window(window, now)
@@ -471,18 +471,15 @@ def scan_window(window, now: float) -> bool:
     why = view.get("why", "")
     _RT.verdicts[wid] = {"state": new, "reason": reason, "agent": agent, "why": why,
                          "ts_state": now if changed else prev.get("ts_state", now), "ts_scan": now}
+    if new == "waiting":
+        _RT.verdicts[wid]["wait_kind"] = st.wait_kind(rec, entry.get("msg") or reason)
+        changed |= _RT.verdicts[wid]["wait_kind"] != prev.get("wait_kind", "")
     show_work = new == "working" and not _private()
     window._kirx_busy = (window.title, hash(text)) if show_work and screen_marker == "working" else None
-    if show_work:
-        # Keep the last busy line across a repaint gap without restarting the state clock.
-        if screen_marker == "working" and text:
-            doing = st.activity(text)
-        else:
-            doing = prev.get("activity", "") if prev.get("state") == "working" else ""
-        if doing:
-            _RT.verdicts[wid]["activity"] = doing
-    # a new or dropped activity (a new step, private mode switched on, the screen says nothing more) is rewritten and
-    # redrawn on this tick, without restarting the state's clock
+    if show_work and (doing := st.scanned_activity(screen_marker, text, rec, prev)):
+        _RT.verdicts[wid]["activity"] = doing
+    elif new == "done" and not _private() and rec and rec.get("msg"):
+        _RT.verdicts[wid]["done_msg"] = _clean(rec["msg"])
     stepped = (prev.get("activity") or "") != (_RT.verdicts[wid].get("activity") or "")
     if reset_at is not None and (marker == "limited" or new == "limited"):
         _RT.verdicts[wid]["reset_at"] = int(reset_at)
@@ -1786,7 +1783,7 @@ def ensure_started() -> bool:
     _retime(SCAN_FAST)
     try:
         import kittymux_start
-        if vars(kittymux_start._RT).get("shaders"):
+        if any(vars(kittymux_start._RT).get(key) for key in ("shaders", "cached")):
             kittymux_start.begin()                           # what a starting kitty left for later
     except Exception:
         _debug()

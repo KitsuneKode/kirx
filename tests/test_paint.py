@@ -67,6 +67,8 @@ class Painting(unittest.TestCase):
         """A missing library falls back to Cairo, and then the whole second run of these tests would prove nothing."""
         if ASKED in ("rust", "cairo"):
             self.assertEqual((dp.PAINTER, dp.WHY), (ASKED, ""))
+        elif LIB.is_file():
+            self.assertEqual((dp.PAINTER, dp.WHY), ("rust", ""))
 
     def test_pixels_can_be_written_and_come_back(self):
         surf = dp.Surface(5, 3)
@@ -207,28 +209,39 @@ class Choice(unittest.TestCase):
             self.assertEqual(SW.painter(d, {}), ("auto", "default"))
 
     def test_which_painter_is_taken(self):
-        """`auto` keeps Cairo while it is there, `rust` may fall back on it, and `cairo` may not fall back on anything."""
+        """`auto` uses Rust when its library is built, else Cairo, else text; `cairo` never falls back to Rust."""
         report = "import kittymux_paint as p; print(p.PAINTER, '|', p.WHY)"
+        maps_check = (
+            "import sys, kittymux_paint as p; "
+            "bad_mods = [m for m in sys.modules if m == 'cairo' or m == 'gi' or m.startswith('gi.')]; "
+            "maps = open('/proc/self/maps').read().lower(); "
+            "bad_maps = [k for k in ('_cairo', 'pycairo', 'libcairo', 'libpango', 'librsvg', 'libgirepository', '_gi.cpython') if k in maps]; "
+            "assert p.PAINTER == 'rust' and not bad_mods and not bad_maps, (p.PAINTER, bad_mods, bad_maps); "
+            "assert 'libkirx_paint' in maps, 'native painter not mapped'; "
+            "print('clean')"
+        )
         gone = "import sys; sys.modules['cairo'] = None; "
         unbuilt = "import sys, types, pathlib; import importlib.util as u; s = u.find_spec('kittymux_paintrust'); real = pathlib.Path.is_file; " \
                   "pathlib.Path.is_file = lambda p: p.name != 'libkirx_paint.so' and real(p); "
         has_cairo, has_rust = python(report, "cairo")[0] == 0, LIB.is_file()
         if CI:
             self.assertTrue(has_cairo and has_rust, "CI has both")
-        if has_cairo:
-            self.assertEqual(python(report), (0, "cairo |"))
-            code, out = python(unbuilt + report, "rust")
-            self.assertEqual(code, 0, out)
-            self.assertRegex(out, r"^cairo \| .*libkirx_paint\.so is not there$")
         if has_rust:
+            self.assertEqual(python(report), (0, "rust |"))
             self.assertEqual(python(report, "rust"), (0, "rust |"))
-            code, out = python(gone + report)
-            self.assertEqual((code, out.split(" | ")[0]), (0, "rust"), out)
+            self.assertEqual(python(maps_check), (0, "clean"))
+            self.assertEqual(python(gone + report), (0, "rust |"))
+        if has_cairo:
+            self.assertEqual(python(report, "cairo"), (0, "cairo |"))
+            for mode in ("", "rust"):
+                code, out = python(unbuilt + report, mode)
+                self.assertEqual(code, 0, out)
+                self.assertRegex(out, r"^cairo \| .*libkirx_paint\.so is not there$")
         code, out = python(gone + report, "cairo")
         self.assertIn("ImportError", out)
         code, out = python(gone + unbuilt + report)
         self.assertEqual(code, 1)
-        self.assertRegex(out, r"ImportError: .*cairo.*; .*is not there")
+        self.assertRegex(out, r"ImportError: .*is not there.*; .*cairo")
 
 
 @unittest.skipUnless(LIB.is_file() or CI, "kirX's painter is not built")
@@ -423,6 +436,28 @@ print("fine")
 
 
 class Compared(unittest.TestCase):
+    def test_exact_text_widths_agree_and_callers_keep_integer_boxes(self):
+        code = """
+import kittymux_paint as dp, kittymux_tabhover as th, kittymux_cardpx as cp, kittymux_theme as theme
+pal = theme.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
+for scale in (1.0, 1.33):
+    surf = dp.Surface(200, 60)
+    pt = dp.Painter(dp.Canvas(surf), scale, pal)
+    lines, w, h = th._label(pt, "Redesign the pricing page", 180 * scale)
+    assert isinstance(w, int) and isinstance(h, int) and w > 0 and h > 0, (w, h)
+    mw = cp.menu_width([{"title": "Rename…", "right": "ctrl+shift+e", "group": "Actions", "detail": "", "checked": False}], scale, pal, None)
+    assert isinstance(mw, int) and mw >= cp.MIN_CARD_W, mw
+    for text in ("infra", "web", "api", "site", "Esc Close"):
+        sw, sh = pt.size(pt.layout(text, 11.5, family=dp.UI_FONT, tnum=True))
+        assert isinstance(sw, (int, float)) and isinstance(sh, int) and sw > 0 and sh > 0
+print("ok")
+"""
+        for painter in ("cairo", "rust"):
+            rc, out = python(code, painter)
+            if rc != 0 and not CI and ("no painter" in out or "cannot be loaded" in out or "is not there" in out):
+                self.skipTest(out)
+            self.assertEqual((rc, out), (0, "ok"), painter)
+
     def test_both_painters_draw_the_same(self):
         try:
             import numpy  # noqa: F401

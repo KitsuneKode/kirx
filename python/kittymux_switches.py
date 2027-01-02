@@ -68,6 +68,7 @@ def _legacy_on(var: str, values: tuple[str, ...], flag: str) -> dict:
 CATALOG: tuple[Switch, ...] = (
     # ── Bar ────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Switch("pxbar", "Sidebar and tabs", "Drawn sidebar", "Draw the sidebar as a picture. Off, or when nothing here can draw: plain text cells.", True),
+    Switch("hide-single-tab", "Sidebar and tabs", "Hide a lone tab", "Hide the drawn top or bottom bar when only one tab is open.", False),
     Switch("cards", "Sidebar and tabs", "Pane cards", "Rounded panes with the left sidebar or rail. Requires the native encoder.", False),
     Switch("card-focus-color", "Sidebar and tabs", "Coloured focus outline", "Use kitty’s active border colour for the focused pane card.", False),
     Switch("panetitle", "Sidebar and tabs", "Task in pane headers", "Each pane's header names its task, folder and state (needs kitty 0.49.2).", True),
@@ -133,7 +134,7 @@ def get(name: str) -> Switch:
         raise ValueError(f"unknown setting {name!r} (known: {', '.join(IDS)})") from None
 
 
-# The one choice that is not on or off. `auto`: Cairo where kitty's Python has it, kirX's own library where it has not.
+# The one choice that is not on or off. `auto`: kirX's own library when built, else Cairo, else text.
 PAINTERS = ("auto", "rust", "cairo")
 
 

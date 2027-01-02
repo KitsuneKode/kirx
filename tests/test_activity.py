@@ -96,3 +96,14 @@ class PaletteActionsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SidebarRequest(unittest.TestCase):
+    def test_only_the_same_pane_and_current_kind_can_supply_an_answer(self):
+        entry = dict(state="waiting", agent="claude", reason="May I?")
+        event = dict(pid=10, w="2", kind="permission", status="unread", agent="claude", body="Run tests?")
+        for change in (dict(pid=20), dict(w="3"), dict(kind="done"), dict(status="read"), dict(agent="codex")):
+            got = A.pane_request(10, "2", entry, [event, dict(event, **change)], False)
+            self.assertIs(got, event)
+        self.assertEqual(A.pane_request(10, "2", entry, [], False)["body"], "May I?")
+        self.assertFalse(A.pane_request(10, "2", entry, [event], True)["body"])

@@ -27,6 +27,7 @@ PR = {
     "inbox": 13,         # OSC 99 delivery, focus acknowledgement (state)
     "notices": 10,       # private notification bus, replacement and withdrawal (inbox)
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
+    "topbar": 26,        # horizontal hover, paging and drag on both supported releases
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "painter": 15,       # no cairo: kirX's own library, a new and a wrong build (reload)
     "compact": 20,       # narrow rail dwell, dismissal, drop and close (toggle)
@@ -100,7 +101,7 @@ FULL = {
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "kept", "ports"}
-PICTURES = re.compile(r"\bkittymux_(?:paint|askpx|question|barpx|cardpx|findpx|cards|rail|pxbar|findview)\b")
+PICTURES = re.compile(r"\bkittymux_(?:paint|askpx|question|barpx|cardpx|findpx|cards|rail|pxbar|findview|topbar|tabhover)\b")
 NEWEST = {"compact", "rail_windows", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "cards", "cards_ink", "windows", "toggle", "agents", "rest"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
@@ -121,7 +122,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"compact", "rail_windows", "close_actions", "card_clicks", "cards", "cards_ink", "windows", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "start", "rest", "painter"})}
+             "cargo": bool(set(names) & {"compact", "rail_windows", "close_actions", "card_clicks", "cards", "cards_ink", "windows", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "start", "rest", "topbar", "painter"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 
@@ -150,10 +151,10 @@ def units(index):
     names = sorted(p.stem for p in Path("tests").glob("test*.py"))
     mine = names[index::3]
     subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in mine]], check=True)
-    # Whatever draws a picture, once more with kirX's own painter. test_paint fails when the library is not the one that drew.
+    # Default (`auto`) draws with kirX's own painter once built. Run drawing tests once more with Cairo so both stay covered.
     drawing = [n for n in mine if PICTURES.search(Path("tests", n + ".py").read_text(encoding="utf-8"))]
-    print("with kirX's painter:", *drawing, flush=True)
-    subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in drawing]], check=True, env=os.environ | {"KITTYMUX_PAINTER": "rust"})
+    print("with Cairo painter:", *drawing, flush=True)
+    subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in drawing]], check=True, env=os.environ | {"KITTYMUX_PAINTER": "cairo"})
 
 
 def local():

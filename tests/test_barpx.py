@@ -111,10 +111,16 @@ class DrawnTest(unittest.TestCase):
                     self.assertEqual(full, less)
 
     def test_a_step_or_an_age_is_news_only_where_it_shows(self):
-        before, step = self.rows(), self.rows(age="6m")
+        before, aged = self.rows(), self.rows(age="6m")
+        step = list(before)
         step[0] = replace(step[0], meta="Reading part 2")
+        # Age alone never wakes a project-order or rail redraw; only activity view redraws for age.
         for kw, same in (({}, True), (dict(rail=True), True), (dict(activity=True, rail=True), True), (dict(activity=True), False)):
-            with self.subTest(**kw):
+            with self.subTest(kind="age", **kw):
+                self.assertEqual(G.drawn(G.group(before), **kw) == G.drawn(G.group(aged), **kw), same)
+        # Working step changes are drawn in both full orders, never on the rail.
+        for kw, same in (({}, False), (dict(rail=True), True), (dict(activity=True, rail=True), True), (dict(activity=True), False)):
+            with self.subTest(kind="step", **kw):
                 self.assertEqual(G.drawn(G.group(before), **kw) == G.drawn(G.group(step), **kw), same)
         count = [replace(r, title=f"{r.title} 7%", path="lib", progress=(1, 7)) for r in before]
         for kw in ({}, dict(activity=True), dict(rail=True), dict(activity=True, rail=True)):       # the compact bar has no room for them
@@ -225,7 +231,29 @@ class ControlsTest(unittest.TestCase):
         def bands(state):
             rows = [G.Row(1, "Work", "web", state=state, meta="Run tests?"), G.Row(2, "Next", "web")]
             return B.render(G.group(rows), pal(), 260, 500).hits
-        self.assertEqual(bands("waiting"), bands("idle"))
+        base = bands("idle")
+        for state in ("working", "waiting", "limited", "error", "done"):
+            self.assertEqual(bands(state), base, state)
+
+    def test_waiting_question_gets_second_line_at_240px_cut_at_end(self):
+        rows = [
+            G.Row(1, "Review findings", "rice", branch="feat/x", state="waiting", mark="claude",
+                  meta="Allow edit to Notifs.qml?", meta_tone="waiting"),
+            G.Row(2, "Next tab", "rice", branch="feat/x", state="idle", mark="claude"),
+        ]
+        calls = []
+        with patch.object(B, "_faded", wraps=B._faded) as draw:
+            pic = B.render(G.group(rows), pal(), width=240, height=300)
+            calls = [(a[1], a[2], a[3], a[6], kw) for a, kw in draw.call_args_list]
+        title_call = next(c for c in calls if c[2] == "Review findings")
+        q_call = next(c for c in calls if c[2] == "Allow edit to Notifs.qml?")
+        self.assertGreater(q_call[1], title_call[1])          # second line below title
+        self.assertEqual(q_call[0], title_call[0])            # aligned with title column
+        self.assertGreaterEqual(q_call[3], 150)               # full row width, not squeezed beside title
+        self.assertFalse(q_call[4].get("mid", False))         # never cut in the middle
+        # Switching to idle must keep both row hit bands identical.
+        idle = B.render(G.group([replace(rows[0], state="idle", meta=""), rows[1]]), pal(), width=240, height=300)
+        self.assertEqual([h for h in pic.hits if h.kind == "tab"], [h for h in idle.hits if h.kind == "tab"])
 
     def test_folded_project_is_a_pageable_entry_and_not_a_tab(self):
         groups = [G.Group("quiet", "", (), hidden=12), *session()]
@@ -357,13 +385,47 @@ class RexBarTests(unittest.TestCase):
                 self.assertAlmostEqual(over * a + under * (1 - a), want, delta=0.002)
             self.assertEqual(B.row_fill(bar, dark, 1.0), (B.surface_bg(bar, dark), 1.0))
 
-    def test_single_and_double_tiles_share_the_title_column(self):
+    def test_all_tile_stack_counts_share_one_title_column(self):
         from unittest.mock import patch
-        rows = [G.Row(1, "single", "web"), G.Row(2, "double", "web", stack=("codex",))]
-        with patch.object(B, "_faded", wraps=B._faded) as draw:
-            B.render(G.group(rows), pal(), 240, 320)
-        x = [args[1] for args, kw in draw.call_args_list if args[3] in ("single", "double")]
-        self.assertEqual(x, [B.PAD + B.TILE + B.STACK_STEP + B.TILE_GAP] * 2)
+        stacks = ((), ("codex",), ("codex", "gemini"), ("codex", "gemini", "neovim"), ("codex", "gemini", "neovim", "docker"))
+        rows = [G.Row(i, f"Pane {i}", "web", mark="claude", stack=st) for i, st in enumerate(stacks, 1)]
+        same_rows = [G.Row(i, "Pane one", "web", mark="claude", stack=st) for i, st in enumerate(stacks, 1)]
+        names = tuple(r.title for r in rows)
+        light = th.from_colors({"background": 0xFFFFFF, "foreground": 0x1F2328, "active_border_color": 0x0969DA, "color9": 0xCF222E})
+        for theme, p in (("dark", pal()), ("light", light)):
+            for scale in (1.0, 4 / 3):
+                with self.subTest(theme=theme, scale=scale):
+                    with patch.object(B, "_faded", wraps=B._faded) as draw:
+                        B.render(G.group(rows), p, 240, 360, scale=scale)
+                    xs = [args[1] for args, _kw in draw.call_args_list if args[3] in names]
+                    self.assertEqual(xs, [B.TEXT_X] * len(rows))
+                    # The same title at the same row with 1..5 stacked tiles must produce byte-identical
+                    # pixels across the gap and title column — moved by nothing in either painter.
+                    x_gap = int(round((B.TEXT_X - 2) * scale))
+                    patches = []
+                    for st in stacks:
+                        pic = B.render(G.group([G.Row(1, "Pane one", "web", mark="claude", stack=st)]), p, 240, 180, scale=scale)
+                        _, _, px = decode_png(pic.png)
+                        bg = px[2][2][:3]
+                        hit = next(h for h in pic.hits if h.kind == "tab")
+                        patch_px = [[px[y][x][:3] for x in range(x_gap, pic.width)] for y in range(hit.y0, hit.y1)]
+                        self.assertTrue(all(line[0] == bg for line in patch_px), "tile stack bled into title gap")
+                        patches.append(patch_px)
+                    self.assertTrue(any(c != bg for line in patches[0] for c in line))
+                    for n, patch_px in enumerate(patches[1:], 2):
+                        self.assertEqual(patch_px, patches[0], (theme, scale, f"stack={n}"))
+                    if scale == 1.0:
+                        pic = B.render(G.group(same_rows), p, 240, 360, scale=1.0)
+                        _, _, px = decode_png(pic.png)
+                        bg = px[2][2][:3]
+                        tab_hits = [h for h in pic.hits if h.kind == "tab"]
+                        multi = [[[px[y][x][:3] for x in range(x_gap, pic.width)] for y in range(h.y0, h.y1)]
+                                 for h in tab_hits]
+                        for n, patch_px in enumerate(multi[1:], 2):
+                            self.assertEqual(patch_px, multi[0], (theme, f"multi stack={n}"))
+                        first_ink = next(x for x in range(x_gap, pic.width)
+                                         if any(px[y][x][:3] != bg for y in range(tab_hits[0].y0, tab_hits[0].y1)))
+                        self.assertGreaterEqual(first_ink, B.TEXT_X)
 
     def test_rex_rows_share_bar_layout_without_becoming_kitty_tabs(self):
         from kittymux_rex import Host, Session, Window
@@ -412,9 +474,86 @@ class PngTests(unittest.TestCase):
         rows = tuple(G.Row(i, f"task {i}", "web", state=s, active=i == 1, mark="claude") for i, s in enumerate(["working", "asking", "", "error"]))
         pic = B.render((G.Group("web", "main", rows),), pal(), 240, 300)
         surf = read_png(pic.png)
-        self.assertEqual(decode_png(pic.png), decode_png(B._png(surf)))
-        self.assertNotEqual(pic.png, B._png(surf))              # and it was ours that wrote it
+        painter_png = B._png(surf)
+        opaque_png = B._png(surf, True)
+        self.assertEqual(decode_png(pic.png), decode_png(painter_png))
+        self.assertEqual(decode_png(opaque_png), decode_png(painter_png))
+        self.assertNotEqual(opaque_png, painter_png)              # and it was ours that wrote it
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(B is None, "needs the pixel renderer")
+class ActivityRows(unittest.TestCase):
+    def test_messages_and_hits_belong_to_individual_panes(self):
+        from dataclasses import replace
+        rows = [G.Row(1, "長い名前", "web", state="waiting", meta="Can I run the tests? " * 8, pane=4),
+                G.Row(1, "work", "web", state="working", meta="Reading", pane=5),
+                G.Row(2, "done", "web", state="done", pane=6)]
+        cache = {}
+        def draw():
+            return B.render(G.by_activity(rows), pal(), width=200, height=560, activity=True, row_cache=cache)
+        first = draw()
+        self.assertEqual([h.pane for h in first.hits if h.kind == "tab"], [4, 5, 6])
+        self.assertEqual([h.project for h in first.hits if h.kind == "act"][-1], "read-done")
+        rows[1] = replace(rows[1], meta="Writing")
+        with patch.object(B, "_draw_row", wraps=B._draw_row) as paint:
+            second = draw()
+            self.assertEqual(paint.call_count, 1)
+        self.assertEqual(first.hits, second.hits)
+        self.assertNotEqual(first.png, second.png)
+        self.assertEqual(second.png, B.render(G.by_activity(rows), pal(), width=200, height=560, activity=True).png)
+
+
+@unittest.skipIf(B is None, "needs the pixel renderer")
+class ActivityDetail(unittest.TestCase):
+    def test_wait_kind_needs_room_and_does_not_cost_a_question_line(self):
+        from unittest.mock import Mock
+        pt = Mock()
+        pt.text_w.side_effect = lambda text, *args, **kw: len(text) * 6
+        row = G.Row(1, "test", "app", state="waiting", meta="May I run the tests once more in the other directory?", wait_kind="permission")
+        self.assertEqual(len(B._lines(pt, row, True, 110)), 2)
+        wide = B._lines(pt, row, True, 185)
+        self.assertEqual(len(wide), 3)
+        self.assertEqual(wide[0], "Waiting for permission")
+
+    def test_idle_and_plain_rows_in_other_tabs_take_one_line(self):
+        rows = [G.Row(1, "app", "web", state="idle", pane=1, age="now"), G.Row(2, "other", "web", state="unread")]
+        pic = B.render(G.by_activity(rows), pal(), width=240, height=360, activity=True)
+        self.assertEqual([h.y1 - h.y0 for h in pic.hits if h.kind == "tab"], [32, 32])
+
+    def test_project_plain_rows_are_one_line_and_agent_rows_stay_two_lines(self):
+        plain = [G.Row(1, "sh", "web", mark="", state=""), G.Row(2, "nvim", "api", mark="neovim", state="unread")]
+        agent_states = ("", "idle", "working", "waiting", "limited", "done", "error")
+        agents = [G.Row(10 + i, f"Agent {i}", "web", mark="claude", state=s) for i, s in enumerate(agent_states)]
+        pic = B.render(G.group(plain + agents), pal(), width=240, height=640)
+        heights = {h.tab_id: h.y1 - h.y0 for h in pic.hits if h.kind == "tab"}
+        self.assertEqual([heights[1], heights[2]], [32, 32])
+        self.assertEqual([heights[10 + i] for i in range(len(agent_states))], [B.PROJECT_ROW_H] * len(agent_states))
+
+    def test_project_second_line_priority_never_repeats_finished(self):
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="waiting", meta="Run it?"), ""), ("Run it?", True))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="error", meta="Timed out"), ""), ("Timed out", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="working", meta="Editing Pricing.svelte"), ""), ("Editing Pricing.svelte", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="done", meta="Wrote 3 entries", age="4m"), ""), ("Wrote 3 entries", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="done", meta="", age="4m"), ""), ("4 min ago", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="done", branch="feat/ui", path="sub"), "main"), ("feat/ui", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="done", path="sub"), "main"), ("sub", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="done"), "main"), ("", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="working"), "main"), ("Working", False))
+
+    def test_project_and_activity_views_share_one_title_column(self):
+        rows = [
+            G.Row(1, "Work task", "web", mark="claude", state="working", meta="Editing", pane=1),
+            G.Row(2, "Wait task", "api", mark="codex", state="waiting", meta="Run tests?", pane=2),
+            G.Row(3, "Split task", "web", mark="claude", stack=("codex", "gemini"), state="done", pane=3),
+            G.Row(4, "Plain shell", "web", mark="", state=""),
+        ]
+        names = {r.title for r in rows}
+        for activity, groups in ((False, G.group(rows)), (True, G.by_activity(rows))):
+            with patch.object(B, "_faded", wraps=B._faded) as draw:
+                B.render(groups, pal(), width=240, height=560, activity=activity)
+            xs = [args[1] for args, _kw in draw.call_args_list if args[3] in names]
+            self.assertEqual(xs, [B.TEXT_X] * len(rows), activity)

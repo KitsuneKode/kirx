@@ -72,15 +72,15 @@ class CloseCrossTest(unittest.TestCase):
         PX._S.windows.update(self._saved)
 
     def test_the_cross_is_the_row_end_in_its_first_line(self):
-        self.assertEqual(PX.close_hit(7, 290, 70), 11)
-        self.assertEqual(PX.close_hit(7, 270, 95), 11)
+        self.assertEqual(PX.close_hit(7, 290, 70), (7, 11, 0))
+        self.assertEqual(PX.close_hit(7, 270, 95), (7, 11, 0))
 
     def test_fractional_cross_boundaries_use_the_published_scale(self):
         for dpi in (120, 128, 144):
             s = PX.pixel_scale(dpi / 96)
             PX._S.windows[7]["sig"] = ((), None, 300, 900, s, "")
             left = 300 - PX.CLOSE_W * s
-            self.assertEqual(PX.close_hit(7, left, 70), 11)
+            self.assertEqual(PX.close_hit(7, left, 70), (7, 11, 0))
             self.assertEqual(PX.close_hit(7, left - 1, 70), 0)
             self.assertEqual(PX.close_hit(7, 290, 64 + PX.TITLE_LINE * s), 0)
 
@@ -228,7 +228,7 @@ class ViewportFollowTest(unittest.TestCase):
         PX._S.windows.clear()
         PX._S.view.clear()
 
-        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False):
+        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False, **_):
             total = sum(len(g.rows) for g in groups)
             start = max(0, min(start, total - 1))
             shown = min(10, total - start)
@@ -244,6 +244,8 @@ class ViewportFollowTest(unittest.TestCase):
     def tearDown(self):
         PX._S.windows.clear(); PX._S.windows.update(self.saved[0])
         PX._S.view.clear(); PX._S.view.update(self.saved[1])
+        PX._S.step_at = None
+        PX._S.step_timer = None
 
     def groups(self, active):
         return self.G.group([self.G.Row(tab_id=i, title="t", project="p", active=(i == active)) for i in range(1, 41)],
@@ -253,13 +255,146 @@ class ViewportFollowTest(unittest.TestCase):
         PX.publish(3, self.groups(35), None)
         self.assertEqual(PX._S.view[3]["start"], 27)          # rows 28..37: the active 35th with two more under it
 
-    def test_an_agents_next_step_draws_no_new_picture_in_the_project_order(self):
-        def rows(step):
-            return self.G.group([self.G.Row(1, "t", "p", active=True), self.G.Row(2, "u", "p", state="working", meta=step)])
-        self.assertTrue(PX.publish(3, rows("Reading a"), None))
-        self.assertFalse(PX.publish(3, rows("Reading b"), None))
-        self.assertTrue(PX.publish(3, rows("Reading b"), None, True))           # the activity order says it
-        self.assertTrue(PX.publish(3, rows("Reading c"), None, True))
+    def test_an_age_tick_draws_no_new_picture_in_project_order_while_steps_update(self):
+        from unittest.mock import patch
+        def rows(step, age="4m"):
+            return self.G.group([self.G.Row(1, "t", "p", active=True),
+                                 self.G.Row(2, "u", "p", state="working", meta=step),
+                                 self.G.Row(3, "v", "p", state="done", age=age)])
+        now = [10.0]
+        with patch.object(PX.time, "monotonic", side_effect=lambda: now[0]), \
+                patch("kittymux_timers.add", return_value=77) as add_timer:
+            self.assertTrue(PX.publish(3, rows("Reading a", "4m"), None))
+            self.assertFalse(PX.publish(3, rows("Reading a", "5m"), None))          # age changes only when the bar draws anyway
+            self.assertFalse(PX.publish(3, rows("Reading b", "5m"), None))          # within STEP_S: deferred, timer armed
+            add_timer.assert_called_once()
+            now[0] += PX.STEP_S
+            self.assertTrue(PX.publish(3, rows("Reading b", "5m"), None))           # after STEP_S: working step updates 2nd line
+            self.assertTrue(PX.publish(3, rows("Reading b", "5m"), None, True))     # activity order shows both step and age
+            self.assertTrue(PX.publish(3, rows("Reading c", "6m"), None, True))
+
+    def test_steps_never_draw_when_hidden_folded_rail_scrolled_out_or_one_line(self):
+        from unittest.mock import patch
+        now = [10.0]
+        with patch.object(PX.time, "monotonic", side_effect=lambda: now[0]), \
+                patch("kittymux_timers.add", return_value=88) as add_timer:
+            # 1. Rail: steps are not shown
+            with patch.object(PX, "metrics", return_value=(60, 900, 1.0)):
+                self.assertTrue(PX.publish(3, self.G.group([self.G.Row(1, "u", "p", state="working", meta="Step 1")]), None))
+                now[0] += 5.0
+                self.assertFalse(PX.publish(3, self.G.group([self.G.Row(1, "u", "p", state="working", meta="Step 2")]), None))
+            PX.clear(3)
+            # 2. Folded group (project and activity)
+            PX.fold_project(3, "p", True)
+            self.addCleanup(lambda: PX._S.folds.pop(3, None))
+            self.assertTrue(PX.publish(3, self.G.group([self.G.Row(1, "u", "p", state="working", meta="Step 1")]), None))
+            now[0] += 5.0
+            self.assertFalse(PX.publish(3, self.G.group([self.G.Row(1, "u", "p", state="working", meta="Step 2")]), None))
+            PX.fold_project(3, "p", False)
+            PX.clear(3)
+            # 3. One-line rows (plain program, muted agent, Other tabs)
+            plain = lambda m: self.G.group([self.G.Row(1, "sh", "p", state="", meta=m),
+                                            self.G.Row(2, "u", "p", state="working", meta=m, muted=True)])
+            self.assertTrue(PX.publish(3, plain("Step 1"), None))
+            now[0] += 5.0
+            self.assertFalse(PX.publish(3, plain("Step 2"), None))
+            PX.clear(3)
+            # 4. Scrolled out (row 15 when rows 0..9 are shown)
+            def scrolled(step):
+                return self.G.group([self.G.Row(i, f"t{i}", "p", active=(i == 1),
+                                                state="working" if i == 15 else "", meta=step if i == 15 else "")
+                                     for i in range(1, 21)], collapse_after=99)
+            self.assertTrue(PX.publish(3, scrolled("Step 1"), None))
+            now[0] += 5.0
+            self.assertFalse(PX.publish(3, scrolled("Step 2"), None))
+            self.assertFalse(PX.publish(3, scrolled("Step 3"), None))
+            PX.page(3, 1)  # scroll row 15 into view -> draws newest step immediately
+            self.assertTrue(PX.publish(3, scrolled("Step 3"), None))
+            self.assertEqual(PX.drawn_groups(3)[0].rows[14].meta, "Step 3")
+            PX.clear(3)
+            # 5. Hidden OS window
+            rows = lambda m: self.G.group([self.G.Row(1, "u", "p", state="working", meta=m)])
+            self.assertTrue(PX.publish(3, rows("Step 1"), None))
+            now[0] += 5.0
+            with patch.object(PX, "_window_hidden", return_value=True):
+                self.assertFalse(PX.publish(3, rows("Step 2"), None))
+            # Shown again -> draws newest words immediately
+            self.assertTrue(PX.publish(3, rows("Step 2"), None))
+            add_timer.assert_not_called()
+
+    def test_visible_steps_throttle_to_two_seconds_end_on_newest_and_never_delay_state_changes(self):
+        from unittest.mock import patch
+        now = [100.0]
+        timers, removed = [], []
+        def add_t(mod, fn, wait, repeat):
+            tid = 100 + len(timers)
+            timers.append((tid, wait, repeat))
+            return tid
+        fdt = sys.modules["kitty.fast_data_types"]
+        fdt.remove_timer = lambda tid: removed.append(tid)
+        def make(s1, s2="Idle", st1="working", tone1="working"):
+            return self.G.group([
+                self.G.Row(1, "a", "p", active=True, state=st1, meta=s1, meta_tone=tone1),
+                self.G.Row(2, "b", "p", state="working", meta=s2, meta_tone="working"),
+            ])
+        with patch.object(PX.time, "monotonic", side_effect=lambda: now[0]), \
+                patch("kittymux_timers.add", side_effect=add_t):
+            self.assertTrue(PX.publish(3, make("Step 1", "Other 1"), None))
+            # Rapid steps from both agents over 1.5 s share one 2 s budget and one one-shot timer
+            for dt, s1, s2 in ((0.4, "Step 2", "Other 1"), (0.8, "Step 2", "Other 2"), (1.2, "Step 3", "Other 3")):
+                now[0] = 100.0 + dt
+                self.assertFalse(PX.publish(3, make(s1, s2), None))
+            self.assertEqual(len(timers), 1)
+            self.assertFalse(timers[0][2])  # one-shot timer, never repeating
+            # Flush fires at t = 102.0 and draws the newest words of both agents, leaving no timer running
+            now[0] = 102.0
+            flushed = []
+            tm3 = types.SimpleNamespace(os_window_id=3)
+            fdt.get_boss = lambda: types.SimpleNamespace(os_window_map={3: tm3}, set_background_image=lambda *a, **k: None)
+            with patch.dict(sys.modules, {"kittymux_scan": types.SimpleNamespace(
+                    refresh_bar=lambda tm: flushed.append(PX.publish(tm.os_window_id, make("Step 3", "Other 3"), None)))}):
+                PX._step_flush(timers[0][0])
+            self.assertEqual(flushed, [True])
+            self.assertEqual([r.meta for r in PX.drawn_groups(3)[0].rows], ["Step 3", "Other 3"])
+            self.assertIsNone(PX._S.step_timer)
+            # No timer armed while nothing changes
+            now[0] = 102.5
+            self.assertFalse(PX.publish(3, make("Step 3", "Other 3"), None))
+            self.assertIsNone(PX._S.step_timer)
+            # Step 4 arms a timer, then an urgent state change draws immediately and cancels the timer
+            self.assertFalse(PX.publish(3, make("Step 4", "Other 3"), None))
+            self.assertIsNotNone(PX._S.step_timer)
+            pending_id = PX._S.step_timer
+            now[0] = 102.6
+            for st, meta, tone in (("waiting", "Allow?", "waiting"), ("error", "Boom", "alert"), ("done", "All pass", "diff")):
+                self.assertTrue(PX.publish(3, make(meta, "Other 3", st1=st, tone1=tone), None))
+            self.assertIn(pending_id, removed)
+            self.assertIsNone(PX._S.step_timer)
+            # Close-guard question on a working row also draws immediately
+            self.assertTrue(PX.publish(3, make("Step 5", "Other 3"), None))
+            now[0] = 102.7
+            self.assertTrue(PX.publish(3, make("Close?", "Other 3", st1="working", tone1="waiting"), None))
+
+    def test_step_throttle_is_shared_across_multiple_windows(self):
+        from unittest.mock import patch
+        now = [50.0]
+        timers = []
+        rows = lambda m: self.G.group([self.G.Row(1, "a", "p", state="working", meta=m)])
+        with patch.object(PX.time, "monotonic", side_effect=lambda: now[0]), \
+                patch("kittymux_timers.add", side_effect=lambda *a: (timers.append(a), len(timers))[1]):
+            self.assertTrue(PX.publish(3, rows("A1"), None))
+            self.assertTrue(PX.publish(4, rows("B1"), None))
+            now[0] = 50.5
+            self.assertFalse(PX.publish(3, rows("A2"), None))
+            self.assertFalse(PX.publish(4, rows("B2"), None))
+            self.assertEqual(len(timers), 1)
+            now[0] = 52.0
+            self.assertTrue(PX.publish(3, rows("A2"), None))
+            # Second window still obeys the shared 2 s interval for all agents together
+            self.assertFalse(PX.publish(4, rows("B2"), None))
+            now[0] = 54.0
+            self.assertTrue(PX.publish(4, rows("B2"), None))
+            self.assertIsNone(PX._S.step_timer)
 
     def test_a_page_click_scrolls_and_stays_until_you_change_tab(self):
         PX.publish(3, self.groups(5), None)
@@ -328,7 +463,7 @@ class UiScaleTest(unittest.TestCase):
         from unittest.mock import patch
         seen = {}
 
-        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False):
+        def fake_render(groups, pal, width, height, scale, resources, start, alpha=1.0, activity=False, **_):
             seen.update(width=width, height=height, scale=scale)
             return types.SimpleNamespace(png=b"", hits=(), start=0, shown=1, total=1)
         fdt = types.SimpleNamespace(get_boss=lambda: types.SimpleNamespace(set_background_image=lambda *a, **k: None),
@@ -466,7 +601,7 @@ class RailCrossTest(unittest.TestCase):
         try:
             PX._S.windows[8] = {"sig": ((), None, 60, 900, 1.0, ""), "right": 60, "hits": (Hit("tab", 64, 98, 11, ""),)}
             with patch.object(PX, "cross_shown", return_value=True):
-                self.assertEqual(PX.close_hit(8, 50, 70), 11)
+                self.assertEqual(PX.close_hit(8, 50, 70), (8, 11, 0))
                 self.assertEqual(PX.close_hit(8, 30, 80), 0)
                 self.assertEqual(PX.close_hit(8, 48, 86), 0)
             with patch.object(PX, "cross_shown", return_value=False):
@@ -693,9 +828,9 @@ class ClickAreasAtEveryScaleTest(unittest.TestCase):
                     self.assertEqual(PX.band_at(7, w_px // 2, hb.y1 - 1).tab_id, hb.tab_id)
                     with patch.object(PX, "cross_shown", return_value=True):
                         x_edge = w_px - PX.CLOSE_W * sc
-                        self.assertEqual(PX.close_hit(7, x_edge, hb.y0 + 1), hb.tab_id)
+                        self.assertEqual(PX.close_hit(7, x_edge, hb.y0 + 1), (7, hb.tab_id, 0))
                         self.assertEqual(PX.close_hit(7, x_edge - 1, hb.y0 + 1), 0)
-                        self.assertEqual(PX.close_hit(7, w_px - 2, hb.y1 - 1), hb.tab_id)
+                        self.assertEqual(PX.close_hit(7, w_px - 2, min(hb.y1, hb.y0 + PX.TITLE_LINE * sc) - 1), (7, hb.tab_id, 0))
                 # Multi-line activity row: the second line of the same row is not the close cross.
                 act = G.by_activity([G.Row(1, "Alpha", "web", active=True, mark="claude", state="waiting", age="2m", message="Run tests?")])
                 aout = bar.render(act, pal, w_px / s, h_px / s, scale=s, activity=True)
@@ -703,7 +838,7 @@ class ClickAreasAtEveryScaleTest(unittest.TestCase):
                 self.assertGreater(atab.y1 - atab.y0, PX.TITLE_LINE * sc)
                 PX._S.windows[7] = {"sig": (act, pal, w_px, h_px, s, ""), "right": w_px, "hits": aout.hits}
                 with patch.object(PX, "cross_shown", return_value=True):
-                    self.assertEqual(PX.close_hit(7, w_px - 2, atab.y0 + PX.TITLE_LINE * sc - 1), 1)
+                    self.assertEqual(PX.close_hit(7, w_px - 2, atab.y0 + PX.TITLE_LINE * sc - 1), (7, 1, 0))
                     self.assertEqual(PX.close_hit(7, w_px - 2, atab.y0 + PX.TITLE_LINE * sc), 0)
 
                 # 3. Rail (compact sidebar): shader scale, footer buttons, row markers and corner cross.
@@ -718,9 +853,9 @@ class ClickAreasAtEveryScaleTest(unittest.TestCase):
                 rtab = next(hb for hb in rout.hits if hb.kind == "tab")
                 with patch.object(PX, "cross_shown", return_value=True):
                     start = min(rw_px - 20 * rsc, rw_px / 2 + 2 * rsc)
-                    self.assertEqual(PX.close_hit(8, start, rtab.y0 + 1), rtab.tab_id)
+                    self.assertEqual(PX.close_hit(8, start, rtab.y0 + 1), (8, rtab.tab_id, 0))
                     self.assertEqual(PX.close_hit(8, start - 1, rtab.y0 + 1), 0)
-                    self.assertEqual(PX.close_hit(8, start + 1, rtab.y0 + 20 * rsc - 1), rtab.tab_id)
+                    self.assertEqual(PX.close_hit(8, start + 1, rtab.y0 + 20 * rsc - 1), (8, rtab.tab_id, 0))
                     self.assertEqual(PX.close_hit(8, start + 1, rtab.y0 + 20 * rsc), 0)
 
                 # 4. Pane card header buttons match kittymux-cards.slang button boxes.

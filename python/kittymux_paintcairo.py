@@ -81,11 +81,12 @@ def line(cr, text: str, px: float, weight: int, family: str, width: float | None
     return lo
 
 
-def size(cr, lo) -> tuple[int, int]:
-    """Its width and height in device pixels."""
+def size(cr, lo) -> tuple[float, int]:
+    """Its width and height in device pixels (exact width avoids 1 px ceil cliffs on right-aligned labels)."""
     PangoCairo.update_layout(cr, lo)
+    exact = lo.get_extents()[1]
     logical = lo.get_pixel_extents()[1]
-    return logical.width, logical.height
+    return exact.width / Pango.SCALE, logical.height
 
 
 def show(cr, lo, x: float, y: float, rgba, fade: tuple[float, float] | None = None) -> None:

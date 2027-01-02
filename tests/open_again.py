@@ -146,10 +146,13 @@ def check():
     time.sleep(2)                                            # it has loaded
     (parent,) = waiting()
     assert len(list(Path(f"/proc/{parent}/task").iterdir())) == 1, "a copy has no second thread, and would wait for it"
-    if os.environ.get("KITTYMUX_PAINTER") == "rust":
-        # Asked for Rust, kittymux_paint loads Pango's half only when it then has to draw with Cairo.
-        maps = Path(f"/proc/{parent}/maps").read_text()
-        assert "libkirx_paint" in maps and "libpangocairo" not in maps, "the waiting program draws with another painter than its kitty"
+    if os.environ.get("KITTYMUX_PAINTER") != "cairo":
+        # Asked for auto/rust, neither kitty nor the waiting helper may load Cairo/GI/Pango/rsvg.
+        for label, proc_pid in (("kitty", pid), ("waiting helper", parent)):
+            maps = Path(f"/proc/{proc_pid}/maps").read_text().lower()
+            assert "libkirx_paint" in maps, f"{label} did not map kirX's native painter"
+            bad = [k for k in ("_cairo", "pycairo", "libpango", "librsvg", "libgirepository", "_gi.cpython") if k in maps]
+            assert not bad, f"{label} loaded Cairo/GI/Pango/rsvg under default Rust painter: {bad}"
     seen = set()
     for n in range(TIMES):
         at = key(CHORD)

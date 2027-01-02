@@ -252,7 +252,7 @@ def _check_requirements(r) -> None:
     painter, why = probe.get("paint", ""), probe.get("why", "kitty's Python did not answer")
     wanted = kittymux_switches.painter(kittymux_layout.state_dir())[0]
     if painter and why and wanted == "rust":
-        r.warning(f"pictures are drawn with Cairo, not with kirX's painter: {why}", "build it again with ./install.sh --painter, or run `kirx settings painter auto`")
+        r.warning(f"pictures are drawn with Cairo, not with kirX's painter: {why}", "build it again with ./install.sh --painter, or run `kirx settings set painter cairo`")
     elif painter:
         r.ok({"rust": "pictures: kirX's painter", "cairo": "pictures: cairo, Pango and librsvg"}[painter] + " (optional)")
     else:

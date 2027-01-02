@@ -112,6 +112,62 @@ class SettleTest(unittest.TestCase):
             Terminal(1).key(window=window)
         self.assertLessEqual(len(L._S.slow), 65)
 
+    def test_warm_card_waits_for_first_frame_and_stops_once_ready(self):
+        now = [0.0]
+        layer = types.SimpleNamespace(size=None)
+        overlay = types.SimpleNamespace(destroyed=False, _kirx_layer=layer)
+        def read():
+            if now[0] >= 0.008:
+                layer.size = [330, 400, 100]
+        def sleep(s):
+            now[0] += s
+        L.wait_card(overlay, clock=lambda: now[0])
+        L.settle_card(read, clock=lambda: now[0], sleep=sleep)
+        self.assertIsNotNone(layer.size)
+        self.assertLess(now[0], 0.012)
+        before = now[0]
+        L.settle_card(read, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(now[0], before, "waits at most once per warm card")
+
+    def test_warm_card_stops_holding_after_two_slow_or_dead_openings_and_probes_later(self):
+        L._S.card_missed = 0
+        self.addCleanup(setattr, L._S, "card_missed", 0)
+
+        def run_once(ready_at):
+            now = [0.0]
+            layer = types.SimpleNamespace(size=None, floats=True)
+            overlay = types.SimpleNamespace(destroyed=False, _kirx_layer=layer)
+            def read():
+                if ready_at is not None and now[0] >= ready_at:
+                    layer.size = [330, 400, 100]
+            L.wait_card(overlay, clock=lambda: now[0])
+            L.settle_card(read, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+            return now[0]
+
+        waited = [run_once(None) > 0 for _ in range(L.ASK_AGAIN + 4)]
+        self.assertEqual(waited[:3], [True, True, False], "must stop holding after 2 misses")
+        self.assertLessEqual(sum(waited), 3)
+        self.assertTrue(any(waited[3:]), "probes again after ASK_AGAIN openings")
+        # Once fast again, holding resumes immediately.
+        L._S.card_missed = L.ASK_AGAIN
+        self.assertGreater(run_once(0.005), 0)
+        self.assertEqual(L._S.card_missed, 0)
+        self.assertGreater(run_once(0.005), 0)
+
+    def test_warm_card_stops_waiting_immediately_on_text_fallback(self):
+        L._S.card_missed = 0
+        self.addCleanup(setattr, L._S, "card_missed", 0)
+        now = [0.0]
+        layer = types.SimpleNamespace(size=None, floats=True)
+        overlay = types.SimpleNamespace(destroyed=False, _kirx_layer=layer)
+        def read():
+            if now[0] >= 0.002:
+                layer.floats = False
+        L.wait_card(overlay, clock=lambda: now[0])
+        L.settle_card(read, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+        self.assertLess(now[0], 0.005)
+        self.assertEqual(L._S.card_missed, 0)
+
 
 class HookTest(unittest.TestCase):
     """kitty's own method in place of ours would be a frame more for every letter, and nobody would see why."""

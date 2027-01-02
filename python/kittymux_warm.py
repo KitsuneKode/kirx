@@ -38,9 +38,13 @@ AFTER_CARD = 0.6                 # and after a card that had to start the ordina
 ENV = ("KITTYMUX_STATE", "KITTYMUX_PAINTER", "KITTYMUX_READY_S", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
        "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "HOME", "SHELL", "LANG", "LANGUAGE",
        "FONTCONFIG_FILE", "FONTCONFIG_PATH", "PYTHONPYCACHEPREFIX", "PYTHONPATH", "PYTHONHOME", "GI_TYPELIB_PATH", "LD_LIBRARY_PATH")
-MODULES = ("kittymux_cardpx", "kittymux_above", "kittymux_tabsnap", "kittymux_pick", "kittymux_sockets", "kittymux_projectcard", "kittymux_setups", "kittymux_forks",
-           "kittymux_ports", "kittymux_away")
-_RT = sys.modules.setdefault("_kittymux_warm_rt", types.SimpleNamespace(conn=None, name="", ready=False, timer=None, code=None))
+MODULES = ("kittymux_cardpx", "kittymux_above", "kittymux_tabsnap", "kittymux_pick", "kittymux_sockets", "kittymux_projectcard", "kittymux_away",
+           "kittymux_left", "kittymux_undo", "kittymux_inbox", "kittymux_keymap", "kittymux_files", "kittymux_float")
+_RT = sys.modules.setdefault("_kittymux_warm_rt", types.SimpleNamespace(conn=None, name="", ready=False, timer=None, code=None, mod=None))
+_RT.code = _RT.mod = None        # drop any cached kitten module on hot reload so updated helpers take effect
+_SHELLS = frozenset(("sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"))
+_PROC_SCAN_MAX = 4096
+_PGRP_MAX = 64
 
 
 # ── inside kitty ──────────────────────────────────────────────────────────────
@@ -120,6 +124,18 @@ def keep(delay: float = AFTER_START) -> None:
         _RT.timer = kittymux_timers.add(__name__, "_start", delay, False)
 
 
+def hint() -> None:
+    """Entering leader mode or the rail's Search button. An expired parent can still have an unread READY."""
+    if _RT.conn is not None:
+        import select
+        poll = select.poll()
+        poll.register(_RT.conn, 0)               # only hangup/error, never consume the greeting
+        if not poll.poll(0):
+            return
+        drop()
+    keep(0.0)
+
+
 def _start(timer_id=None) -> None:
     """Connect to the parent another kitty started, or start it. A connection is also what keeps it alive."""
     if timer_id is not None and timer_id != _RT.timer:
@@ -168,11 +184,21 @@ def drop() -> None:
         conn.close()
 
 
+def _hung_up(conn) -> bool:
+    import select
+    poll = select.poll()
+    poll.register(conn, 0)                       # only hangup/error, never consume bytes
+    return bool(poll.poll(0))
+
+
 def ready() -> bool:
     """A parent that has finished loading this very code."""
     if _RT.conn is not None and _RT.name != name():
         drop()
     if _RT.conn is None:
+        return False
+    if _hung_up(_RT.conn):
+        drop()
         return False
     if not _RT.ready:
         try:
@@ -183,8 +209,9 @@ def ready() -> bool:
             return False
         except OSError:
             pass
-        if not _RT.ready:
+        if not _RT.ready or _hung_up(_RT.conn):
             drop()
+            return False
     return _RT.ready
 
 
@@ -227,7 +254,13 @@ def fork(child) -> int | None:
 def run(boss, origin, kit: str, words: tuple):
     """`boss.run_kitten_with_metadata` for a card over `origin`, in a copy of the parent when there is one. The overlay window."""
     from kitty.child import Child
+    import kittymux_panecwd
     original, tell = Child.fork, []
+    want_ls = "--dialog" not in words and ("--page" not in words or words[words.index("--page") + 1] == "palette")
+    warm_up = kit == KIT and ready()
+    ls_text = listing(boss) if want_ls else None
+    cold_data = (ls_text or "").encode() if not warm_up and want_ls and "--above" in words else b""
+    cwd = kittymux_panecwd.cwd(getattr(origin, "child", None))
 
     def forked(child):
         try:
@@ -242,10 +275,11 @@ def run(boss, origin, kit: str, words: tuple):
     Child.fork = forked
     try:
         with _compiled():
-            overlay = boss.run_kitten_with_metadata(kit, window=origin, input_data=b"", args=words)
+            overlay = boss.run_kitten_with_metadata(kit, window=origin, input_data=cold_data, args=words, cwd=cwd)
         if overlay and tell:
+            overlay._kirx_warm = True
             overlay._kirx_page = words[words.index("--page") + 1] if "--page" in words else None
-            send(overlay, tell[0], words, listing(boss) if "--dialog" not in words and ("--page" not in words or overlay._kirx_page == "palette") else None)
+            send(overlay, tell[0], words, ls_text if want_ls else None)
             tell.clear()                         # thread_write owns it now
     finally:
         Child.fork = original
@@ -257,23 +291,164 @@ def run(boss, origin, kit: str, words: tuple):
 
 @contextmanager
 def _compiled():
-    """kitty reads and compiles the card's file again at every opening (10 ms on its main thread). Compile the same text once."""
+    """kitty reads, compiles and execs the card's file at every opening on its main thread. Cache both while the file is unchanged."""
     from kittens import runner
+    orig_import = getattr(runner, "import_kitten_main_module", None)
 
     def once(text, *how):
         if _RT.code is None or _RT.code[0] != (text, how):
             _RT.code = (text, how), compile(text, *how)
         return _RT.code[1]
+
+    def load(cfg, path):
+        if path == KIT:
+            try:
+                key = cfg, path, _version(os.stat(path))
+            except OSError:
+                key = None
+            cached = getattr(_RT, "mod", None)
+            if key is not None and cached is not None and cached[0] == key:
+                return cached[1]
+            mod = orig_import(cfg, path)
+            if key is not None:
+                _RT.mod = key, mod
+            return mod
+        return orig_import(cfg, path)
+
     runner.compile = once
+    if orig_import is not None:
+        runner.import_kitten_main_module = load
     try:
         yield
     finally:
         del runner.compile
+        if orig_import is not None:
+            runner.import_kitten_main_module = orig_import
+
+
+def _read_cmdline(pid: int) -> list[str]:
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return [a.decode("utf-8", "replace") for a in f.read(8192).split(b"\0") if a]
+    except OSError:
+        return []
+
+
+def _is_plain_shell(cmd: list[str]) -> bool:
+    """An interactive shell with no script or `-c` command: nothing else is wrapped inside its pgrp."""
+    if not cmd:
+        return False
+    base = os.path.basename(cmd[0]).lstrip("-").lower()
+    return base in _SHELLS and all(a.startswith("-") and a != "-c" for a in cmd[1:])
+
+
+def _pgrp_members(pgrp: int, fallback_cwd: str, cache: dict | None = None) -> list[dict]:
+    """Bounded scan of processes in foreground process group `pgrp`, leader first."""
+    if cache is not None and "pgrps" in cache:
+        by_pgrp = cache["pgrps"]
+    else:
+        by_pgrp: dict[int, list[int]] = {}
+        try:
+            with os.scandir("/proc") as entries:
+                scanned = 0
+                for entry in entries:
+                    if not entry.name.isdigit():
+                        continue
+                    scanned += 1
+                    if scanned > _PROC_SCAN_MAX:
+                        break
+                    try:
+                        with open(f"{entry.path}/stat", "rb") as f:
+                            stat = f.read(512)
+                        i = stat.rfind(b")")
+                        if i < 0:
+                            continue
+                        pg = int(stat[i + 1:].split(None, 3)[2])
+                        bucket = by_pgrp.setdefault(pg, [])
+                        if len(bucket) < _PGRP_MAX:
+                            bucket.append(int(entry.name))
+                    except (OSError, ValueError, IndexError):
+                        pass
+        except OSError:
+            pass
+        if cache is not None:
+            cache["pgrps"] = by_pgrp
+    pids = sorted(by_pgrp.get(pgrp, ()), key=lambda p: (0 if p == pgrp else 1, p))
+    out = []
+    for pid in pids:
+        cmd = _read_cmdline(pid)
+        if not cmd:
+            continue
+        try:
+            pcwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            pcwd = fallback_cwd
+        out.append({"pid": pid, "cmdline": cmd, "cwd": pcwd})
+    return out
+
+
+def _fg_proc(child, cwd: str, cache: dict | None = None) -> list:
+    try:
+        pgrp = os.tcgetpgrp(child.child_fd)
+        if pgrp > 0:
+            cmd = _read_cmdline(pgrp)
+            if cmd:
+                import kittymux_agents
+                if _is_plain_shell(cmd) or kittymux_agents.agent_in(cmd):
+                    return [{"pid": pgrp, "cmdline": cmd, "cwd": cwd}]
+                members = _pgrp_members(pgrp, cwd, cache)
+                return members or [{"pid": pgrp, "cmdline": cmd, "cwd": cwd}]
+    except (OSError, AttributeError, TypeError, ValueError):
+        pass
+    argv = list(getattr(child, "argv", None) or ())
+    pid = getattr(child, "pid", 0) or 0
+    return [{"pid": pid, "cmdline": argv, "cwd": cwd}] if argv else []
 
 
 def listing(boss) -> str | None:
-    """What `kitty @ ls` would answer the palette, without the process that asks. No environment: the palette has no use for it."""
+    """What `kitty @ ls` would answer the palette, without scanning every process on the machine or leaking env."""
     try:
+        if hasattr(boss, "os_window_map"):
+            import kittymux_panecwd
+            try:
+                from kitty.fast_data_types import current_focused_os_window_id
+                focused_id = current_focused_os_window_id()
+            except Exception:
+                focused_id = None
+            active_tm = getattr(boss, "active_tab_manager", None)
+            data, proc_cache = [], {}
+            for osw, tm in list(boss.os_window_map.items()):
+                is_foc = (osw == focused_id) if focused_id is not None else (tm is active_tm)
+                active_tab = getattr(tm, "active_tab", None)
+                tabs = []
+                for tab in list(getattr(tm, "tabs", None) or ()):
+                    lead = getattr(tab, "active_window", None)
+                    while getattr(lead, "overlay_parent", None) is not None:
+                        lead = lead.overlay_parent
+                    wins = []
+                    for w in list(tab):
+                        if getattr(w, "overlay_parent", None) is not None:
+                            continue
+                        child = getattr(w, "child", None)
+                        cwd = kittymux_panecwd.cwd(child) if child is not None else ""
+                        wins.append({
+                            "id": w.id, "title": getattr(w, "title", "") or "", "cwd": cwd,
+                            "is_active": w is lead, "is_focused": bool(getattr(w, "is_focused", False)) or (w is lead and tab is active_tab and is_foc),
+                            "pid": getattr(child, "pid", 0) or 0,
+                            "cmdline": list(getattr(child, "argv", None) or ()),
+                            "foreground_processes": _fg_proc(child, cwd, proc_cache) if child is not None else [],
+                            "user_vars": dict(getattr(w, "user_vars", None) or {}),
+                            "session_name": getattr(w, "session_name", "") or "",
+                        })
+                    tabs.append({
+                        "id": tab.id, "title": getattr(tab, "name", "") or getattr(lead, "title", "") or getattr(tab, "title", "") or "",
+                        "is_active": tab is active_tab, "is_focused": tab is active_tab and is_foc,
+                        "session_name": getattr(tab, "session_name", "") or "", "windows": wins,
+                    })
+                if tabs:
+                    data.append({"id": osw, "is_active": tm is active_tm, "is_focused": is_foc,
+                                 "wm_class": getattr(tm, "wm_class", "") or "", "tabs": tabs})
+            return json.dumps(data)
         data = list(boss.list_os_windows())
         for window in (w for o in data for t in o["tabs"] for w in t["windows"]):
             window.pop("env", None)
@@ -286,9 +461,22 @@ def listing(boss) -> str | None:
 def send(overlay, fd: int, args: tuple, ls: str | None = None) -> None:
     """What varies from card to card. The program is the helper's own. The environment is what kitty gives any child, so that the tenth card finds
     the same programs (an agent in ~/.local/bin) as the first."""
-    from kitty.fast_data_types import thread_write
     words = {"ls": ls, "window": overlay.id, "args": args, "cwd": overlay.child.cwd, "env": overlay.child.final_env}
-    thread_write(fd, json.dumps(words).encode())
+    payload = json.dumps(words).encode()
+    try:
+        os.set_blocking(fd, False)
+        sent = os.write(fd, payload)
+        if sent == len(payload):
+            os.close(fd)
+            return
+        payload = payload[sent:]
+    except BlockingIOError:
+        pass
+    except OSError:
+        os.close(fd)
+        return
+    from kitty.fast_data_types import thread_write
+    thread_write(fd, payload)
 
 
 def _log() -> None:
@@ -380,11 +568,25 @@ def _load(config: str, kit: str):
         except ImportError:
             pass
     try:
-        ctypes.CDLL("libfontconfig.so.1").FcInit()
+        paint = sys.modules.get("kittymux_paint")
+        if paint is not None and paint.PAINTER == "rust":
+            # Rust's painter has no background font thread, so pre-matching UI/mono faces and common marks is fork-safe and shared COW.
+            for fam, weight in ((paint.UI_FONT, 400), (paint.UI_FONT, 500), (paint.UI_FONT, 600), (paint.MONO_FONT, 400)):
+                paint._back.line(None, "A", 13.0, weight, fam, None, False, False)
+            import kittymux_logos as logos
+            for p in (os.path.join(logos.LOGOS_DIR, "shell.svg"), os.path.join(logos.LOGOS_DIR, "claude.svg"),
+                      os.path.join(logos.LOGOS_DIR, "codex.svg"), os.path.join(logos.ICONS_DIR, "search.svg")):
+                if os.path.isfile(p):
+                    paint.ink_box(p)
+        else:
+            ctypes.CDLL("libfontconfig.so.1").FcInit()
+        import kittymux_modal as M
+        tpl = os.path.join(os.path.dirname(HERE), "kittymux-keys.conf.tpl")
+        M.cached_action_keys(config, tpl)
         gc.collect()
         gc.freeze()                              # the copies share these pages; the collector would touch them all
         ctypes.CDLL(None).malloc_trim(0)
-    except (OSError, AttributeError):
+    except (OSError, AttributeError, KeyError):
         pass
     return start
 
@@ -455,4 +657,5 @@ def _answered(ui, text: str) -> None:
             return ask(cmd, **how)
         ui.remote_control = ask
         return subprocess.CompletedProcess(cmd, 0, text, "")
+    remote_control._kirx_cached_ls = True
     ui.remote_control = remote_control

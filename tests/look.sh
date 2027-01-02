@@ -4,7 +4,7 @@
 #   bash tests/look.sh dark|light OUT_DIR [SCENE...]      no scene = all of them (about 40 s)
 #   KMX_TREE=/other/checkout draws another tree (before/after); KMX_SIZE=2000x1400 KMX_DPI=192 draws at twice the size; KMX_CPU=10 also prints the idle CPU, memory and redraw time
 #   KMX_FONT=24 is the font size: cells so wide leave the narrowest rail
-#   KMX_OPACITY=0.85 draws the cards-* scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
+#   KMX_OPACITY=0.85 draws the scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
 # HOME, state, cache, sockets and the Rex endpoint are all private: nothing of yours can appear in a picture. Invented names only.
 # Needs Xvfb, xdotool, kitty, git, ImageMagick (`import`); else SKIP.
 set -u
@@ -44,7 +44,7 @@ cat > "$STATE/agent-usage.json" <<C
  {"name": "devin", "rows": [{"label": "today", "text": "5 sess · 37.6M tok", "tok": 37600000, "sess": 5}]}]}
 C
 cp "$TREE/assets/kittymux-icons.ttf" "$T/data/fonts/"
-if [[ " $SCENES " == *" projects "* ]] && command -v fc-match >/dev/null; then
+if [[ " $SCENES " == *" projects "* || "$SCENES" == *agents-* ]] && command -v fc-match >/dev/null; then
   cjk=$(fc-match -f '%{file}' ':lang=ja')
   [ -f "$cjk" ] && ln -s "$cjk" "$T/data/fonts/"
 fi
@@ -137,6 +137,10 @@ fi
 if [[ -n ${KMX_ABOVE:-} ]]; then exec python3 "$KMX_ABOVE" writer; fi
 sleep "${6:-0.4}"
 r=; [ "$2" = idle ] || r=$(printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")")
+if [[ -n ${KMX_TOP_WORK:-} && "$3" == "Redesign the pricing page" && "$2" == working ]]; then
+  # Keep the task name steady while the agent streams output and reports work.
+  exec -a "$1" bash -c 'printf %s "$1"; for i in {1..600}; do printf "Checking module %s\n\033]7501;state=working:app=%s:msg=%s\033\\" "$i" "$0" "$(printf "%s" "Checking module $i" | base64 | tr -d "\n")"; sleep .2; done; exec -a "$0" sleep 86400' "$1" "$r"
+fi
 # Report under the agent's own name, as agents do: a report from before the exec is taken for one a dead agent left behind.
 exec -a "$1" bash -c 'printf %s "$1"; exec -a "$0" sleep 86400' "$1" "$r"
 A
@@ -160,6 +164,14 @@ session() {   # the one window a group of scenes needs
       if [[ $1 == rail-30 ]]; then
         for i in {9..30}; do A infra "codex working 'Build $i' 'Compiling'"; done
       fi
+    fi ;;
+  agents-1|agents-8|agents-30)
+    A web "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
+    P vsplit "codex blocked 'データ移行の確認' 'Run the migration against the staging copy before we switch the new region?' permission"
+    if [[ $1 != agents-1 ]]; then
+      A api "claude error 'Upgrade the bundler' 'npm registry timed out'"
+      A web "codex done 'Fix the flaky sync test' 'All tests pass'"
+      for ((i=4; i<=${1#agents-}; i++)); do A infra "gemini idle 'Δοκιμή $i with a very long title for a narrow window' ''"; done
     fi
     printf 'focus_tab 0\n' ;;
   projects)
@@ -237,6 +249,8 @@ import kittymux_layout as L, kittymux_switches as S
 state, pid, cols = sys.argv[2], int(sys.argv[3]), sys.argv[4]
 if cols == "preset":
     S.apply_preset(state, "kirx")      # an older tree drew nothing by default; this one always looks like this
+elif cols in ("top", "bottom"):
+    L.save(state, pid, L.Layout(cols, "full"))
 elif cols == "rail":
     L.save(state, pid, L.Layout("left", "compact", 22))
 else:
@@ -244,7 +258,7 @@ else:
 PY
 python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
 
-# the server picks a free display itself, so several of these can run side by side
+# Choose an explicit high display. The readiness signal alone can replace an Xwayland socket.
 bash "$REPO/tests/xvfb.sh" -noreset -screen 0 "${KMX_SIZE:-1240x800}"x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
 for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
 [ -s "$T/display" ] || fail "no display"
@@ -264,7 +278,7 @@ boot() {
 session "$1" > "$T/session"
 cp "$T/kitty.base" "$CFG/kitty.conf"      # a card scene adds options: the next scene starts clean
 local cards=""
-if [[ "$1" == cards-* || "$1" == rail-* ]]; then
+if [[ "$1" == cards-* || "$1" == rail-* || "$1" == agents-* ]]; then
   cards=1
   touch "$STATE/cards-on"
   if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
@@ -291,6 +305,7 @@ if [[ "$1" == cards-* || "$1" == rail-* ]]; then
 else
   rm -f "$STATE/cards-on"
 fi
+echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
 local audit=""
 if [[ -n ${KMX_RAIL_BENCH:-} || -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || -n ${KMX_SHIFT:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
@@ -300,7 +315,7 @@ if [[ -n ${KMX_COST:-}${KMX_WINDOWS:-}${KMX_KEYS:-} ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/gl_count.c" -o "$T/gl.so" || fail compiler
   audit=$T/gl.so
 fi
-env -i KMX_RAIL_BENCH="${KMX_RAIL_BENCH:-}" KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" KMX_SHIFT="${KMX_SHIFT:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
+env -i KMX_TOP_WORK="${KMX_TOP_WORK:-}" KMX_RAIL_BENCH="${KMX_RAIL_BENCH:-}" KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" KMX_SHIFT="${KMX_SHIFT:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_READY_S="${KMX_ABOVE:+30}" KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_PAINTER="${KITTYMUX_PAINTER:-}" KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
@@ -405,12 +420,7 @@ idle() {   # CPU over KMX_CPU seconds with nothing happening (kitty stops its cu
   if [ -n "${KMX_HOOK:-}" ]; then "$KMX_HOOK" "$KPID" "$T"; fi      # a profiler of your own: gets kitty's pid and the rig's folder
 }
 other_panes() {
-  for sock in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do
-    if [ -S "$sock" ] && [ ! "$sock" -ef "${SOCK#unix:}" ]; then
-      kitty @ --to "unix:$sock" ls 2>/dev/null | python3 -c 'import json,sys
-print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null || true
-    fi
-  done
+  python3 "$REPO/tests/kitty_tripwire.py" "$SOCK" "$@"
 }
 resized() {   # resized W H: size the window, then wait until kitty has laid out every pane again and two pictures agree
   local was now last="" laid=""
@@ -426,7 +436,7 @@ resized() {   # resized W H: size the window, then wait until kitty has laid out
 }
 projects() {
   local before
-  before=$(other_panes)
+  before=$(other_panes) || fail "other kitty snapshot"
   # Use the same fake agents as the palette. Never open a saved command from the picture fixture.
   PYTHONPATH="$TREE/python" python3 - "$STATE" "$W" <<'PY' || fail "projects fixture"
 import sys, time
@@ -484,9 +494,9 @@ PY
   page project-narrow projects web Return
   page project-long-narrow projects "" "Down Down Down Down Return"
   resized "$SW" "$SH"
-  [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
+  other_panes "$before" || fail "another kitty changed"
 }
-group() { case $1 in rail-*|projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
+group() { case $1 in rail-*|projects|one|empty|two|four|cards-*|agents-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
 # shellcheck source=tests/others.sh
 source "$REPO/tests/others.sh"
@@ -568,13 +578,49 @@ PYBOARD
       if [ -n "${KMX_CARDS_CHECK:-}" ]; then
         bash "$REPO/tests/cards-check" "$DISP" "$SOCK" "$OUT" "$s" "$REPO" "$(win)" "$STATE" "$KPID" "$CFG" || fail "$s check"
       fi ;;
+    top|bottom)
+      cols "$s"; snap "$s"
+      if [[ -n ${KMX_TOP_BENCH:-} ]]; then
+        sleep 3
+        K kitten "$REPO/tests/probe_topbar.py" start || fail "start CPU sample"
+        sleep "$KMX_TOP_BENCH"
+        echo -n "$s "
+        K kitten "$REPO/tests/probe_topbar.py" stop || fail "stop CPU sample"
+        if [[ -z ${KMX_IDLE_ONLY:-} ]]; then K kitten "$REPO/tests/probe_topbar.py" bench || fail "update time"; fi
+      fi
+      resized "$((480 * ${KMX_DPI:-96} / 96))" "$SH"
+      snap "$s-narrow"
+      if [[ -n ${KMX_TOP_TEXT:-} ]]; then
+        [[ $(K kitten "$REPO/tests/probe_topbar.py") == null ]] || fail "expected text tabs"
+      elif [[ -n ${KMX_TOP_CHECK:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/check_topbar.py" "$SOCK" "$OUT" "$s" || fail "$s pointer"
+      fi
+      resized "$SW" "$SH" ;;
+    agents-*)
+      : > "$STATE/bar-activity"
+      K load-config
+      sleep 1
+      widths="25 30 41"
+      if [[ ${KMX_DPI:-96} == 128 ]]; then widths="19 23 30"; fi
+      for width in $widths; do
+        cols "$width"
+        K kitten "$REPO/tests/probe_sidebar.py" | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+assert d["width"] and "Needs you" in d["groups"], "activity sidebar missing (build the cards encoder for one tab)"
+print("sidebar", d["width"], "px")' || fail "activity geometry"
+        snap "$s-$width"
+      done
+      if [[ $s == agents-8 ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/sidebar_pointer.py" "$SOCK" "$OUT" "$THEME" || fail "activity pointer events"
+      fi
+      rm "$STATE/bar-activity" ;;
     projects) projects ;;
     empty)
       if [[ -n ${KMX_REAL_APPS:-} ]]; then
-        before=$(other_panes)
+        before=$(other_panes) || fail "other kitty snapshot"
         DISPLAY=$DISP python3 "$REPO/tests/real_apps.py" "$SOCK" "$(win)" "$T" "$KMX_REAL_APPS"
         status=$?
-        [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
+        other_panes "$before" || fail "another kitty changed"
         [ "$status" = 0 ] || fail "real apps"
       else
         cols 30; snap "$s"

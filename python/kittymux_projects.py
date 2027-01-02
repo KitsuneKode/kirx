@@ -16,7 +16,6 @@ import kittymux_files as files
 import kittymux_journal as journal
 import kittymux_palette as palette
 import kittymux_place as place
-import kittymux_rex as rex
 
 MAX_BYTES = 512 * 1024
 MAX_PROJECTS = 128
@@ -124,6 +123,7 @@ def _valid_plan(plan, away):
         if p["where"] not in (("vsplit", "hsplit", "split") if i else ("tab",)):
             return False
         if away:
+            import kittymux_rex as rex
             if not rex.valid_target(*p["target"], allow_unplaced=True):
                 return False
         elif not valid_path(p["cwd"]) or (p["argv"] != [] and p["argv"] != _program(p["argv"])):

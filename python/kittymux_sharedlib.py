@@ -47,7 +47,7 @@ def encode_png(encode, src, width, height):
     for cap in (min(256 << 10, limit), limit):
         buf = ct.create_string_buffer(cap)
         size = encode(src, width, height, buf, cap)
-        if size:
+        if 0 < size <= cap:
             return buf[:size]
         if cap == limit:
             break

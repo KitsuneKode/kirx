@@ -829,7 +829,7 @@ class AboveTests(unittest.TestCase):
         import kittymux_above as above
         reader = types.SimpleNamespace(_kirx_page="usage")
         for value, left in (("palette", "usage"), ("usage", None)):
-            above.Layer.page_open(None, None, reader, {"key": M.MODAL_KIND_VAR, "value": value})
+            above.Layer.page_open(types.SimpleNamespace(overlay=reader), None, reader, {"key": M.MODAL_KIND_VAR, "value": value})
             self.assertEqual(reader._kirx_page, left)
 
     def test_enter_waits_until_the_new_list_is_on_screen(self):

@@ -393,7 +393,7 @@ pub fn line(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Line> {
     Ok(Line {
         glyphs,
         size: style.size,
-        width: shaped.width.ceil(),
+        width: shaped.width,
         ascent: shaped.ascent,
         height: shaped.ascent + shaped.descent,
     })

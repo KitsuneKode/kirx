@@ -1,0 +1,3 @@
+### Changed
+
+- **Per-agent activity sidebar, drawn top and bottom tabs, clear urgent ink, aligned titles, and informative agent rows.** Activity order gives each agent its own row with working steps, foldable sections, selectable request text, and a Done heading action. Top and bottom tab bars give agent tabs uniform widths that shrink and collapse to icons together, with equal gaps, a clear working-dots cutout, hover titles, and shared close confirmation. Urgent tabs stay clear across projects with continuous smooth corners; stacked pane tiles keep one title column in both the sidebar and the palette; plain programs stay compact on one line while agent rows hold a fixed two-line pitch showing questions, errors, active work, or finished details.

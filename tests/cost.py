@@ -139,10 +139,10 @@ def main():
     measure("titles-spinner", 50, titles("'⠋⠙⠹⠸⠼⠴⠦⠧'[i%8] + ' Build the docs'"))
     measure("titles-new", 50, titles("'Building file %d' % i"))
 
-    def steps():                        # an agent in another tab moves to its next step twice a second
+    def run_steps(script, *, wait_final=""):
         agent = Path(ROOT, "steps.sh")
         Path(ROOT, "steps.done").unlink(missing_ok=True)
-        agent.write_text("for i in $(seq 20); do printf '\\033[2J\\033[H* Reading part %s of the tree... (12s \u00b7 esc to interrupt)\\n' $i; sleep .5; done\n: > steps.done\nsleep 99\n")
+        agent.write_text(script)
         pane = k("launch", "--type=tab", "--keep-focus", "--cwd", ROOT, "bash", "-c", f"exec -a claude bash {agent}")
         seen, scan = set(), next(Path(ROOT, "world/state").glob("scan-*.json"))
 
@@ -151,10 +151,45 @@ def main():
             if entry.get("state") == "working" and entry.get("activity"):
                 seen.add(entry["activity"])
             return Path(ROOT, "steps.done").exists()
-        wait(done, "20 steps of an agent")
+        wait(done, "steps of an agent")
+        final = ""
+        if wait_final:
+            end = time.monotonic() + 3.5
+            while time.monotonic() < end:
+                shown = json.loads(probe("shown"))
+                if wait_final in shown:
+                    final = wait_final
+                    break
+                time.sleep(0.1)
+            if not final:
+                shown = json.loads(probe("shown"))
+                final = shown[-1] if shown else ""
         k("close-window", "--match", f"id:{pane}")
-        return {"read": len(seen)}
+        return {"read": len(seen), **({"final": final} if wait_final else {})}
+
+    step_script = "for i in $(seq 20); do printf '\\033[2J\\033[H* Reading part %s of the tree... (12s \u00b7 esc to interrupt)\\n' $i; sleep .5; done\n: > steps.done\nsleep 99\n"
+    clock_script = "for i in $(seq 12); do printf '\\033[2J\\033[H* Checking build... (%ss \u00b7 %s%% \u00b7 %s/12 \u00b7 esc to interrupt)\\n' $i $((i*8)) $i; sleep .4; done\n: > steps.done\nsleep 99\n"
+
+    def steps():                        # view WITH steps: full sidebar shows the agent's second line, capped at 1 picture / 2 s
+        if os.environ.get("SMOKE_COST_CONTROL") == "unthrottled":
+            probe("unthrottle")
+        return run_steps(step_script, wait_final="Reading part 20 of the tree...")
     measure("steps", 20, steps)
+
+    def steps_clock():                  # same words with changing clock/counter/percentage draw nothing extra
+        return run_steps(clock_script)
+    measure("steps-clock", 12, steps_clock)
+
+    if not ONLY or "steps-rail" in ONLY:
+        if os.environ.get("SMOKE_COST_CONTROL") != "rail":
+            probe("toggle")
+            time.sleep(0.6)
+        try:
+            measure("steps-rail", 20, lambda: run_steps(step_script))
+        finally:
+            if os.environ.get("SMOKE_COST_CONTROL") != "rail":
+                probe("toggle")
+                time.sleep(0.6)
     if os.environ.get("COST_IDLE"):
         xdo("mousemove", w - 300, 400)
         time.sleep(3)

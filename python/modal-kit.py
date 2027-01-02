@@ -30,6 +30,15 @@ def _colors() -> str:
     return json.dumps(T.colors_from_options(o, color_as_int(o.background), color_as_int))
 
 
+def _font_pt() -> str:
+    try:
+        from kitty.fast_data_types import get_options
+        pt = getattr(get_options(), "font_size", 0)
+        return str(float(pt)) if pt and pt > 0 else ""
+    except Exception:
+        return ""
+
+
 @result_handler(no_ui=True)
 def handle_result(args, answer, target_window_id, boss):
     here = _paths()
@@ -49,6 +58,9 @@ def handle_result(args, answer, target_window_id, boss):
         del args[i:i+3]
     if "tab" in args[:-1] and args[-1].isdigit():             # a right-click on that tab in the sidebar
         kind, extra = "tab", ("--page", "tab", "--tab", args[-1])
+    requested = M.word_after(args, "--request-pane")
+    if requested.isdigit() and int(requested) in boss.window_id_map:
+        kind, extra = "request", ("--page", "request", "--request-pane", requested)
     if "--rex-detail" in args:
         from kittymux_palette import validate_action
         host, sid = (args[args.index("--rex-detail") + 1:] + ["", ""])[:2]
@@ -113,7 +125,8 @@ def handle_result(args, answer, target_window_id, boss):
     if plan.get("action") != "open":
         return
     host = boss.window_id_map.get(plan["host"]) or origin
-    words = ("--origin", str(plan["origin"]), "--colors", _colors(), *extra)
+    font_pt = _font_pt()
+    words = ("--origin", str(plan["origin"]), "--colors", _colors(), *(("--font-pt", font_pt) if font_pt else ()), *extra)
     pane = boss.window_id_map.get(plan["origin"])
     if kind == "tab":
         import kittymux_tabmenu

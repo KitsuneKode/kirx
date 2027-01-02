@@ -147,6 +147,51 @@ class ActivityReviewTest(unittest.TestCase):
     def test_no_busy_line_no_activity(self):
         self.assertEqual(S.activity("Do you want to proceed?\n❯ 1. Yes\n", "Do you want to proceed?"), "")
 
+    def test_clock_counter_and_percentage_ticks_stay_identical(self):
+        for a, b, expect in (
+            ("Running tests 3s", "Running tests 1m 42s", "Running tests"),
+            ("Running tests 12%", "Running tests 88.5%", "Running tests"),
+            ("Running tests 3/10", "Running tests 9/10", "Running tests"),
+            ("Running tests (01:02)", "Running tests (12:34)", "Running tests"),
+            ("Running tests [3/10]", "Running tests [8/10]", "Running tests"),
+            ("Running tests · 12s · ↓ 1.2k tokens", "Running tests · 45s · ↓ 4.8k tokens", "Running tests"),
+            ("Indexing | 25%", "Indexing | 75%", "Indexing"),
+            ("Working (12s · ↓ 500 tokens)", "Working (45s · ↓ 2k tokens)", ""),
+        ):
+            self.assertEqual(S.report_activity(a), expect, a)
+            self.assertEqual(S.report_activity(b), expect, b)
+            self.assertEqual(act(f"• {a} (esc to interrupt)\n"), expect, a)
+            self.assertEqual(act(f"• {b} (esc to interrupt)\n"), expect, b)
+
+    def test_clock_stripping_keeps_real_words_intact(self):
+        for words in (
+            "Fix 3/4 layout",
+            "Port 8 m wide",
+            "Port 8 m",
+            "Run 10 tests",
+            "Fix (3/4 layout)",
+            "Check (Port 8 m wide)",
+            "Deploy v2 (beta)",
+            "Fix 3/4 layout · Port 8 m wide",
+            "Reading part 7 of the tree...",
+        ):
+            self.assertEqual(S.report_activity(words), words, words)
+            self.assertEqual(act(f"• {words} (12s · esc to interrupt)\n"), words, words)
+
+    def test_clock_stripping_is_linear_on_hostile_long_lines(self):
+        import time
+        hostile = (
+            "(" + "1s " * 20000 + "x",
+            "[" + "3/4 " * 20000 + "x",
+            "· " + "1s " * 20000 + "x",
+            "Running " + "1s " * 20000 + "x",
+            "(" * 30000 + "1s",
+        )
+        t0 = time.monotonic()
+        for line in hostile:
+            S._strip_clocks(line)
+        self.assertLess(time.monotonic() - t0, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

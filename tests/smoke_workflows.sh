@@ -16,6 +16,7 @@ cleanup() {
         kill -KILL "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
     done
+    wait 2>/dev/null || true                    # kitty writes its state as it ends
     rm -rf "$T"
 }
 trap cleanup EXIT

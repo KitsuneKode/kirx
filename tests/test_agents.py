@@ -168,6 +168,7 @@ class MsgTests(unittest.TestCase):
         e = {"reason": "Do you want to proceed?"}
         self.assertEqual(A.resolve_msg(e, "waiting"), "Do you want to proceed?")
         self.assertEqual(A.resolve_msg(e, "done"), "")                         # a finished agent has no open question
+        self.assertEqual(A.resolve_msg({"done_msg": "All 214 tests pass", "reason": "Run?"}, "done"), "All 214 tests pass")
         self.assertEqual(A.resolve_msg({"msg": "hook says", "reason": "screen says"}, "waiting"), "hook says")
 
     def test_the_marks_tell_needs_you_failed_working_and_finished_apart(self):

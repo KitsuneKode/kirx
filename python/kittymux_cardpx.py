@@ -26,6 +26,7 @@ MIN_CARD_W = 160
 MARGIN = 2 * B.STEP              # between the card and the pane's edges, at least
 HEAD_H = 48                      # other pages
 PALETTE_HEAD_H = 46              # palette search field
+REQUEST_LINE = 19
 HEADING_H = 32                   # a question above the field
 ROW_H = 32                       # other pages
 PALETTE_ROW_H = 28               # palette row height (docs/design/PARITY.md)
@@ -182,6 +183,8 @@ def mono_columns(pane_w: float) -> int:
 
 
 def _row_height(it: dict, row_h: float, palette: bool) -> float:
+    if it.get("mono"):
+        return REQUEST_LINE
     if palette and it.get("away_state") and it.get("detail"):
         return PALETTE_AWAY_ROW_H
     return row_h
@@ -326,6 +329,15 @@ def _state_mark(pt, cx: float, cy: float, state: str, p, ink=None) -> None:
     B.state_mark(pt, cx, cy, B.G.Row(0, "", "", state=state), p, ink)
 
 
+def _draw_tiles(pt, left, cy, tiles, row_bg, width, gap) -> float:
+    """Draw 1..N stacked brand tiles inside one fixed icon column, using the sidebar's stack_layout helper."""
+    cap = B.stack_cap(width)
+    shown = tuple(tiles[:cap])
+    sx, ssz, sstep, sring = B.stack_layout(len(shown))
+    pt.tile_stack(left + (sx - B.PAD), cy - ssz / 2, shown, row_bg, size=ssz, step=sstep, ring=sring, limit=cap)
+    return left + B.TILE + gap
+
+
 def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> None:
     cy, left, right = y + h / 2, PALETTE_PAD, width - PALETTE_PAD
     two_line = bool(it.get("detail"))
@@ -335,8 +347,7 @@ def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> 
         pt.fill_rrect(PALETTE_INSET, y, width - 2 * PALETTE_INSET, h, PALETTE_PILL_R, row_bg)
     tiles = _tiles_for(it)
     if tiles:
-        stack_w, _ = pt.tile_stack(left, cy - B.TILE / 2, tiles, row_bg, limit=B.stack_cap(width))
-        left += stack_w + PALETTE_TILE_GAP
+        left = _draw_tiles(pt, left, cy, tiles, row_bg, width, PALETTE_TILE_GAP)
     away_state = it["away_state"]
     raw_ink = p.alert if away_state == "error" else (p.ok or p.done) if away_state == "done" else p.accent
     state_ink = th.ensure_contrast(raw_ink, row_bg, 4.5)
@@ -394,8 +405,7 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         left += MENU_TICK
     tiles = _tiles_for(it)
     if tiles:
-        stack_w, _ = pt.tile_stack(left, cy - B.TILE / 2, tiles, row_bg, limit=B.stack_cap(width))
-        left += stack_w + PALETTE_TILE_GAP
+        left = _draw_tiles(pt, left, cy, tiles, row_bg, width, PALETTE_TILE_GAP)
     elif it.get("icon"):
         _action_icon(pt, it["icon"], left + PALETTE_ICON_BOX / 2, cy, p.muted, row_bg)
         left += PALETTE_ICON_BOX + PALETTE_ICON_GAP
@@ -428,6 +438,21 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         B._faded(pt, left, cy, it["title"], B.T_TITLE, p.alert if it.get("danger") else p.text, room, family=B.UI)
 
 
+def _request_line(pt, item, y, width, pal):
+    text = item["title"]
+    if hasattr(pt, "edges"):
+        dx = pt.edges(text, B.T_TITLE, family=dp.MONO_FONT)
+    else:
+        dx = [0.0, *(float(pt.size(pt.layout(text[:i], B.T_TITLE, family=dp.MONO_FONT))[0]) for i in range(1, len(text) + 1))]
+    edges = [PAGE_PAD * pt.s + off for off in dx]
+    item["edges"] = edges
+    if item.get("selection"):
+        a, b = item["selection"]
+        x0, x1 = sorted((edges[a], edges[b]))
+        pt.fill_rrect(x0 / pt.s, y, (x1-x0) / pt.s, REQUEST_LINE, 0, pal.accent, .35)
+    B._faded(pt, PAGE_PAD, y + REQUEST_LINE / 2, text, B.T_TITLE, pal.text, width - 2 * PAGE_PAD, family=dp.MONO_FONT)
+
+
 def _item(pt, it, y, width, p, base, query, picked, pressed, over=False) -> None:
     cy, left, right = y + ROW_H / 2, PAGE_PAD, width - PAGE_PAD
     row_bg = _row_bg(base, pt.dark, picked, pressed, over)
@@ -436,8 +461,7 @@ def _item(pt, it, y, width, p, base, query, picked, pressed, over=False) -> None
     glyph, tone = it["mark"]
     tiles = _tiles_for(it)
     if tiles:
-        stack_w, _ = pt.tile_stack(left, cy - B.TILE / 2, tiles, row_bg, limit=B.stack_cap(width))
-        left += stack_w + B.TILE_GAP
+        left = _draw_tiles(pt, left, cy, tiles, row_bg, width, B.TILE_GAP)
     if it.get("toggle") is not None:
         _toggle(pt, right, cy, it["toggle"], p, base)
         right -= TOGGLE_W + B.STEP
@@ -555,7 +579,7 @@ def surface(pt, width: float, height: float) -> int:
     base = th.raised(pt.p)
     pt.fill_rrect(0, 0, width, height, RADIUS, base)
     pt.stroke_rrect(BORDER_HALF, BORDER_HALF, width - BORDER_W, height - BORDER_W, RADIUS - BORDER_HALF, 0xFFFFFF if pt.dark else 0x000000,
-                    BORDER_DARK_ALPHA if pt.dark else BORDER_LIGHT_ALPHA, width=BORDER_W)
+                    BORDER_DARK_ALPHA if pt.dark else BORDER_LIGHT_ALPHA, width=BORDER_W, inset=BORDER_HALF)
     return base
 
 
@@ -649,7 +673,18 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     if query or placeholder:
         B._search_icon(pt, left + SEARCH_ICON_OX, cy, pal.muted)
         x += search_adv
-    if subtitle and not query:
+    request = shown[0].get("request_header") if shown else None
+    if request:
+        agent, name, project = request
+        pt.tile_stack(x, cy - B.TILE / 2, (L.key_for_agent(agent),), base)
+        x += B.TILE + B.TILE_GAP
+        room = right - x
+        project_width = min(room * .35, pt.text_w(project, B.T_META, family=B.UI)) if project else 0
+        x += B._faded(pt, x, cy, name or title, field_size, pal.text, max(1, room - project_width - B.STEP),
+                      family=B.UI, weight=B.MEDIUM) + B.STEP
+        if project:
+            B._faded(pt, x, cy, project, B.T_META, pal.muted, max(1, right - x), family=B.UI)
+    elif subtitle and not query:
         x += B._faded(pt, x, cy, title, field_size, pal.text, (right - x) * HEADER_TITLE_FRAC,
                       family=B.UI, weight=B.MEDIUM) + B.STEP
         B._faded(pt, x, cy, subtitle, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - x), family=B.UI)
@@ -689,7 +724,9 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
                 B._stroke(pt, pal.line, BORDER_W, ((left, mid), (right, mid)))
                 y += MENU_DIVIDER
                 h -= MENU_DIVIDER
-            if palette:
+            if shown[v].get("mono"):
+                _request_line(pt, shown[v], y, width, pal)
+            elif palette:
                 _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h, over=v == hot)
             else:
                 _item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, over=v == hot)
@@ -718,4 +755,4 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
             B._faded(pt, left, cy, help_, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - left - kw - 2 * B.STEP), family=B.UI)
     x_px = _card_x(pane_w, W, int(round(MARGIN * s)), window_w, pane_x)
     y_px = max(0, min(int(round(top * s)), max(0, pane_h - H)))
-    return Card(small_png(surf) if menu else B._png(surf), x_px, y_px, W, H, tuple(hits), clear, first)
+    return Card(small_png(surf) if menu else B.picture_png(surf), x_px, y_px, W, H, tuple(hits), clear, first)

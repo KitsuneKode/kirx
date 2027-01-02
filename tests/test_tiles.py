@@ -142,13 +142,15 @@ class TileRenderAndCacheTests(unittest.TestCase):
         hb_off = next(h for h in out_off.hits if h.kind == "tab")
         hb_on = next(h for h in out_on.hits if h.kind == "tab")
         cy = hb_off.y0 + B.ROW_PAD + B.LINE // 2
+        sx, ssz, _sstep, _sring = B.stack_layout(3)
+        ix0, ix1 = int(round(sx)) + 3, int(round(sx + ssz)) - 3
         # Front tile interior identical whether selected or not
         self.assertEqual(
-            crop(px_off, B.PAD + 2, cy - 8, B.PAD + B.TILE - 2, cy + 8),
-            crop(px_on, B.PAD + 2, cy - 8, B.PAD + B.TILE - 2, cy + 8),
+            crop(px_off, ix0, cy - 6, ix1, cy + 6),
+            crop(px_on, ix0, cy - 6, ix1, cy + 6),
         )
-        # Gap ring immediately right of tile 0 (at x = PAD + TILE) matches each row's own background
-        ring_x = B.PAD + B.TILE
+        # Gap ring immediately right of tile 0 matches each row's own background
+        ring_x = int(round(sx + ssz))
         sel_bg = px_on[cy][B.INSET + 2][:3]
         bar_bg = px_off[cy][B.INSET + 2][:3]
         self.assertNotEqual(sel_bg, bar_bg)
@@ -177,9 +179,10 @@ class TileRenderAndCacheTests(unittest.TestCase):
         _, _, px = decode_png(out.png)
         hb = next(h for h in out.hits if h.kind == "tab")
         cy = hb.y0 + B.ROW_PAD + B.LINE // 2
-        # Left tile interior is Claude orange-terracotta, right peek (x = PAD + TILE + 2..PAD + TILE + 6) is Docker blue
-        front_area = [px[y][x][:3] for y in range(cy - 8, cy + 8) for x in range(B.PAD + 2, B.PAD + B.TILE - 2)]
-        back_peek = [px[y][x][:3] for y in range(cy - 7, cy + 7) for x in range(B.PAD + B.TILE + 2, B.PAD + B.TILE + 6)]
+        sx, ssz, sstep, _sring = B.stack_layout(2)
+        # Left tile interior is Claude orange-terracotta, right peek is Docker blue
+        front_area = [px[y][x][:3] for y in range(cy - 7, cy + 7) for x in range(int(round(sx)) + 2, int(round(sx + ssz)) - 2)]
+        back_peek = [px[y][x][:3] for y in range(cy - 6, cy + 6) for x in range(int(round(sx + ssz)) + 2, int(round(sx + ssz + sstep)) - 1)]
         self.assertTrue(any(abs(r - 0xD9) <= 4 and abs(g - 0x77) <= 4 and abs(b - 0x57) <= 4 for r, g, b in front_area))
         self.assertTrue(any(abs(r - 0x1D) <= 4 and abs(g - 0x63) <= 4 and abs(b - 0xED) <= 4 for r, g, b in back_peek))
 
@@ -190,11 +193,12 @@ class TileRenderAndCacheTests(unittest.TestCase):
             out = B.render(G.group([row]), dark_pal(), width=width, height=140, alpha=.87)
             _, _, px = decode_png(out.png)
             hb = next(h for h in out.hits if h.kind == "tab")
-            cy = (hb.y0 + hb.y1) // 2
+            cy = hb.y0 + B.ROW_PAD + B.LINE // 2 if width > 130 else (hb.y0 + hb.y1) // 2
             x = width - 30 if width > 130 else width // 2 - 14
             self.assertAlmostEqual(px[cy][x][3], round(B.GLASS_VEIL * 255), delta=1)
             if width > 130:
-                self.assertEqual(px[cy][B.PAD + B.TILE], px[cy][x])
+                sx, ssz, _, _ = B.stack_layout(2)
+                self.assertEqual(px[cy][int(round(sx + ssz))], px[cy][x])
 
     def test_a_rail_badge_leaves_the_centre_of_the_tile_alone(self):
         def tile(state):

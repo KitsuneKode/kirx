@@ -38,7 +38,15 @@ class Row:
     speaker: str = ""
     message: str = ""
     since: float = 0
+    wait_kind: str = ""            # permission or question, only with evidence
+    pane: int = 0                  # the individual agent in activity order, else the whole tab
     unnamed: bool = False          # a Rex viewer whose title is only a placeholder: the Rex window's own name is better
+    attached_session: tuple[str, str] | None = None  # retains its local tab hit target
+
+    @property
+    def scope(self):
+        """A Rex viewer shares ink with its session, even in activity order."""
+        return self.attached_session or self.rex_session or self.project
 
 
 @dataclass(frozen=True)
@@ -49,6 +57,7 @@ class Group:
     hidden: int = 0                # rows folded away (the header says how many)
     heading: str = ""             # Rex session name, separate from its stable fold key
     offline: bool = False
+    heading_detail: str = ""       # exact suffix, since names can contain the separator
     members: tuple = ()            # stable tab IDs for a folded project
     needs: int = 0
     failed: int = 0
@@ -95,24 +104,19 @@ def _fold(key, branch, rows, expanded, limit=COLLAPSE_AFTER, **labels):
     return group.fold() if fold else group
 
 
-ACTIVITY = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Finished", ("done", "unread")))
+ACTIVITY = (("Needs you", ("waiting", "limited")), ("Failed", ("error",)), ("Working", ("working",)), ("Done", ("done",)))
 REST = "Other tabs"
 
 
-def by_activity(rows) -> list[Group]:
-    """The same rows ordered by what they are doing, what needs you first; a muted agent never needs you, so it is with the
-    rest. Within a section kitty's order stays, so a row moves only when its state does."""
-    out = []
-    taken = set()
-    for name, states in ACTIVITY:
-        rs = tuple(r for r in rows if r.state in states and not r.muted)
-        taken.update(r.tab_id for r in rs)
-        if rs:
-            out.append(Group(name, "", rs))
-    rest = tuple(r for r in rows if r.tab_id not in taken)
-    if rest:
-        out.append(Group(REST, "", rest))
-    return out
+def by_activity(rows, folded=frozenset()) -> list[Group]:
+    """Each pane belongs to one section. A quiet sibling must survive its tab's other agents reporting."""
+    sections = {name: [] for name, _ in ACTIVITY}
+    sections[REST] = []
+    for row in rows:
+        name = next((name for name, states in ACTIVITY if row.state in states and not row.muted), REST)
+        sections[name].append(row)
+    return [Group(name, "", tuple(rs)).fold() if name in folded else Group(name, "", tuple(rs))
+            for name, rs in sections.items() if rs]
 
 
 def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_rows=True) -> list[Group]:
@@ -143,7 +147,7 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_r
                     # Fresh output says less than what Rex reports, such as a question waiting for you.
                     reported = settled(live) or (live.state == "unread" and state not in SETTLED)
                     row = moved[live.tab_id] = replace(live, title=title, path=w.folder or live.path, mark=live.mark or mark,
-                                                       state=state if reported else live.state)
+                                                       state=state if reported else live.state, attached_session=(host.id, session.id))
                     if live_rows:
                         rows.append(row)
                 else:
@@ -153,37 +157,42 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_r
                 continue
             note = ""                          # one heading per computer says it
             key = f"rex:{host.id}:{session.id}"
-            out.append(_fold(key, "", rows, expanded, heading=heading, offline=host.offline))
+            out.append(_fold(key, "", rows, expanded, heading=heading, offline=host.offline,
+                             heading_detail=heading[len(session.label):]))
     return out
 
 
-def sidebar(rows, hosts, attached, *, expanded=frozenset(), activity=False):
+def sidebar(rows, hosts, attached, *, expanded=frozenset(), activity=False, folded=frozenset()):
     """Only move a local tab once its window is present in the current Rex view."""
     moved = {}
     sessions = rex_groups(hosts, attached=attached, expanded=expanded, moved=moved, live_rows=not activity)
     if activity:                               # every tab is ordered by what it is doing, attached or not
-        return by_activity([moved.get(r.tab_id, r) for r in rows]) + sessions
+        return by_activity([r if r.pane else moved.get(r.tab_id, r) for r in rows], folded) + sessions
     return group([r for r in rows if r.tab_id not in moved], expanded=expanded) + sessions
 
 
 def drawn(groups, *, activity=False, rail=False) -> tuple:
-    """The groups with only what the sidebar shows of each row. A working agent's step changes twice a second and an age every
-    minute; only the activity order says them, so in the others they must not make a new picture. The compact bar (`rail`) has no text:
-    a title that counts would draw it again, and put away the card under the pointer, every time."""
-    def row(r):
-        if activity and not rail:
-            return replace(r, speaker="", message="", since=0)
-        said = r.meta if r.state in SPOKEN and not r.muted and not rail else ""
+    """The groups with only what triggers a sidebar redraw. In project order, an age tick never wakes a redraw on its own
+    (when the bar draws anyway, a finished row with no last message may still read its age). The compact bar (`rail`) has no text:
+    a title or step that counts would draw it again, and put away the card under the pointer, every time."""
+    shown = (*SPOKEN, "working", "done")
+
+    def row(r, *, heading=False):
+        if activity and not rail and not heading:
+            keep = r.state in shown and not r.muted
+            return replace(r, meta=r.meta if keep else "", meta_tone=r.meta_tone if keep else "",
+                           age=r.age if keep else "", speaker="", message="", since=0)
+        said = r.meta if r.state in shown and not r.muted and not rail else ""
         r = replace(r, meta=said, meta_tone=r.meta_tone if said else "", age="", speaker="", message="", since=0)
         return replace(r, title="", path="", progress=None) if rail else r
-    return tuple(replace(g, rows=tuple(map(row, g.rows))) for g in groups)
+    return tuple(replace(g, rows=tuple(row(r, heading=bool(g.heading)) for r in g.rows)) for g in groups)
 
 
 def step(groups, active_tab_id: int, direction: int):
     """The tab ctrl+tab (direction 1) or ctrl+shift+tab (-1) goes to: the next row the bar DRAWS, wrapping, never one folded
     away (a folded group has no rows). An active tab that is not drawn steps to the first or the last row. None when there is
     nowhere else to go."""
-    ids = [r.tab_id for g in groups for r in g.rows if not r.rex_session]
+    ids = list(dict.fromkeys(r.tab_id for g in groups for r in g.rows if not r.rex_session))
     if not ids or ids == [active_tab_id]:
         return None
     if active_tab_id not in ids:

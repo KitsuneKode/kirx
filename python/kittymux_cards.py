@@ -221,9 +221,18 @@ def title_mouse(original):
 def padding(original):
     def update(w):
         header = getattr(w, "_kirx_header", None)
+        from kitty.fast_data_types import get_options, set_window_padding
         if not header:
+            if getattr(w, "show_title_bar", False) and getattr(w.geometry, "ynum", 0) > 1:
+                import kittymux_topbar as top
+                opts = get_options()
+                if top.PIPE in opts.custom_shaders:
+                    # The cells start below (or above) a native title. Its
+                    # entire height must receive the start of a pane drag.
+                    pads = [w.effective_padding(e) if e != opts.window_title_bar else 0
+                            for e in ("left", "top", "right", "bottom")]
+                    return set_window_padding(w.os_window_id, w.tab_id, w.id, *pads)
             return original(w)
-        from kitty.fast_data_types import set_window_padding
 
         # mouse.c checks terminal padding BEFORE the title rectangle. Leave
         # the cells and every other edge alone, even on a padding update.
@@ -233,9 +242,14 @@ def padding(original):
     return update
 
 
+def install_padding():
+    from kitty.window import Window
+    from kittymux_barsize import _hook
+    return _hook(Window, "update_effective_padding", padding)
+
+
 def install():
     from kitty.tabs import Tab, TabManager
-    from kitty.window import Window
     from kitty.window_title_bar import WindowTitleBarScreen
     from kitty.fast_data_types import set_window_title_bar_render_data
     from kitty.window_list import WindowGroup
@@ -333,7 +347,7 @@ def install():
 
     hooked = (
         _hook(TabManager, "handle_window_title_bar_mouse", title_mouse)
-        and _hook(Window, "update_effective_padding", padding)
+        and install_padding()
         and _hook(WindowGroup, "set_content_geometry", geometry)
         and _hook(Tab, "relayout", layout)
         and _hook(type(load_shader_programs), "compile_custom_shaders", compile_shader)
@@ -553,7 +567,7 @@ def glyphs(cr, scale, y, color):
 
 def encode(side, scene, pal, resources, height, bar_scale, hits):
     from kittymux_paint import Canvas, Coverage, Painter, rgb
-    from kittymux_theme import pane_lines
+    from kittymux_theme import pane_lines, row_ink
     from kittymux_barpx import _faded, _mark
 
     scale, packing, panes, bg, opacity, viewport, accent = scene
@@ -604,7 +618,8 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     for i, v in enumerate(fields):
         cr.set_source_rgb(*(atlas._SRGB[((v >> shift) & 15) * 17] / 255 for shift in (8, 4, 0)))
         pixel(4 + i)
-    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), pal.text, pal.muted)):
+    shades = row_ink(pal, bg, opacity)
+    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), shades.active, shades.detail, shades.current)):
         cr.set_source_rgba(*rgb(color))
         pixel(56 + i)
     atlas.store_masks(side, packing, titles, buttons)
@@ -616,9 +631,31 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         _held["slow"] = True
         kittymux_diag.log_failure(kittymux_layout.state_dir(), "cards", f"{lost} of {height} rows of a {viewport} px window with "
                                   f"{len(panes)} panes have no quick lookup, so the graphics chip works harder there")
+    return png(side)
+
+
+def png(side):
+    """Lossless BGRA to RGBA, shared by the pane atlas and horizontal tabs."""
+    out = native_png(side)
+    if not out:
+        raise ValueError("cards PNG rejected")
+    return out
+
+
+def native_png(side):
+    """Encode tightly packed Cairo ARGB32, or let the caller use its fallback."""
+    if sys.byteorder != "little":
+        return None
+    fn = encoder()
+    width, height = side.get_width(), side.get_height()
+    if fn is None or side.get_stride() != width * 4 or not width or not height:
+        return None
     side.flush()
     src = ct.c_ubyte.from_buffer(side.get_data())
-    return _png(ct.byref(src), width, height)
+    try:
+        return _png(ct.byref(src), width, height)
+    except ValueError:
+        return None
 
 
 def _png(src, width, height):

@@ -6,17 +6,120 @@ import types
 import kittymux_timers
 
 
+IDLE_TRIM_S = 30.0
+TRIM_LIMIT_S = 0.006
+TRIM_SLOW_LIMIT = 2
+
+
 def runtime():
-    return types.SimpleNamespace(timer=None, callbacks=(), muted=None)
+    return types.SimpleNamespace(timer=None, callbacks=(), muted=None, trim_timer=None,
+                                 trim_needed=False, trim_disabled=False, trim_slow=0, last_active=0.0, last_trim_ms=None, trim_count=0)
 
 
 _RT = sys.modules.setdefault("_kittymux_rest_rt", runtime())
+
+
+def note_activity(now: float | None = None) -> None:
+    if getattr(_RT, "trim_needed", False) or getattr(_RT, "trim_timer", None) is not None:
+        _RT.last_active = time.monotonic() if now is None else now
+
+
+def _cancel_trim() -> None:
+    timer = getattr(_RT, "trim_timer", None)
+    _RT.trim_timer = None
+    if timer is not None:
+        try:
+            from kitty.fast_data_types import remove_timer
+            remove_timer(timer)
+        except Exception:
+            pass
+
+
+def card_opened() -> None:
+    _RT.last_active = time.monotonic()
+    _cancel_trim()
+
+
+def card_closed() -> None:
+    """Arm one single-shot trim after the last card closes and kitty has been quiet for IDLE_TRIM_S."""
+    if not sys.platform.startswith("linux") or getattr(_RT, "trim_disabled", False):
+        return
+    _RT.last_active = time.monotonic()
+    _RT.trim_needed = True
+    if getattr(_RT, "trim_timer", None) is None:
+        _RT.trim_timer = kittymux_timers.add(__name__, "_idle_trim", IDLE_TRIM_S, False)
+
+
+def _busy_now(boss) -> tuple[bool, bool]:
+    """(anything moving, a card is open). Never trim while typing, dragging, resizing, working or showing a card."""
+    open_card = any(getattr(w, "_kirx_above", False) or getattr(w, "_kirx_small", False) for w in getattr(boss, "all_windows", ()))
+    if open_card:
+        return True, True
+    if _RT.timer is not None or getattr(boss, "mouse_handler", None) is not None or getattr(boss, "drag_resize_of_window", None):
+        return True, False
+    try:
+        from kitty.fast_data_types import get_tab_being_dragged, get_window_being_dragged
+        if get_tab_being_dragged()[1] or get_window_being_dragged()[1]:
+            return True, False
+    except Exception:
+        pass
+    start = sys.modules.get("_kittymux_start_rt")
+    if start is not None and (getattr(start, "shaders", ()) or getattr(start, "timer", None) is not None):
+        return True, False
+    scan = sys.modules.get("kittymux_scan")
+    if scan is not None and getattr(scan._RT, "interval", 0) == scan.SCAN_FAST:
+        return True, False
+    return False, False
+
+
+def _idle_trim(timer_id) -> None:
+    """At most one malloc_trim per idle period after a card closed, bounded to TRIM_LIMIT_S on kitty's main thread."""
+    if timer_id is None or timer_id != getattr(_RT, "trim_timer", None):
+        return
+    _RT.trim_timer = None
+    if not getattr(_RT, "trim_needed", False) or getattr(_RT, "trim_disabled", False):
+        return
+    try:
+        from kitty.fast_data_types import get_boss
+        boss = get_boss()
+    except Exception:
+        return
+    if boss is None:
+        return
+    busy, open_card = _busy_now(boss)
+    if busy:
+        if not open_card:
+            _RT.trim_timer = kittymux_timers.add(__name__, "_idle_trim", IDLE_TRIM_S, False)
+        return
+    quiet = time.monotonic() - getattr(_RT, "last_active", 0.0)
+    if quiet < IDLE_TRIM_S:
+        _RT.trim_timer = kittymux_timers.add(__name__, "_idle_trim", max(1.0, IDLE_TRIM_S - quiet), False)
+        return
+    _RT.trim_needed = False
+    import ctypes
+    try:
+        trim = ctypes.CDLL(None).malloc_trim
+        trim.argtypes = [ctypes.c_size_t]
+        t0 = time.perf_counter()
+        trim(0)
+        dt = time.perf_counter() - t0
+        _RT.last_trim_ms = round(dt * 1000, 3)
+        _RT.trim_count = getattr(_RT, "trim_count", 0) + 1
+        if dt > TRIM_LIMIT_S:
+            _RT.trim_slow = getattr(_RT, "trim_slow", 0) + 1
+            if _RT.trim_slow >= TRIM_SLOW_LIMIT:
+                _RT.trim_disabled = True
+        else:
+            _RT.trim_slow = 0
+    except (AttributeError, OSError):
+        _RT.trim_disabled = True
 
 
 def keyboard(original):
     from kitty.fast_data_types import GLFW_FKEY_ENTER, GLFW_FKEY_KP_ENTER
 
     def key(boss, event):
+        note_activity()
         peek = sys.modules.get("kittymux_peek")
         try:
             if peek is not None:
@@ -27,7 +130,15 @@ def keyboard(original):
         if event.key in (GLFW_FKEY_ENTER, GLFW_FKEY_KP_ENTER):
             wake()
         used = original(boss, event)
-        if not used:
+        if used:
+            try:
+                if boss is not None and boss.mappings.current_keyboard_mode_name == "leader":
+                    import kittymux_warm
+                    kittymux_warm.hint()
+            except Exception:
+                import kittymux_barsize
+                kittymux_barsize._debug_exc()
+        else:
             letter = sys.modules.get("kittymux_letter")
             try:
                 if letter is not None:
@@ -40,11 +151,13 @@ def keyboard(original):
 
 
 def wake(*_):
+    note_activity()
     if _RT.timer is None:
         _RT.timer = kittymux_timers.add(__name__, "deliver", .16, False)
 
 
 def cancel():
+    _cancel_trim()
     timer, _RT.timer = _RT.timer, None
     if timer is not None:
         try:

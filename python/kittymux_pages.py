@@ -32,7 +32,7 @@ class Page(NamedTuple):
 PAGES = {
     "palette": Page("", "Search tabs, agents and actions", ""),
     "activity": Page("Activity", "Search", "Enter goes there", "No agent is running."),
-    "request": Page("Request", "", "", "This request is gone."),
+    "request": Page("", "", "", "This request is gone."),
     "answers": Page("Allow and deny from here", "", "", "Nothing to change."),
     "reply": Page("Reply", "", "Enter puts it in the prompt. You send it there.", "Type your reply."),
     "usage": Page("Usage", "Search", "", "No usage data yet."),
@@ -118,7 +118,7 @@ def _lines(text, width) -> list:
     """Words as they are, wrapped: [(continued, text)] as rows that do nothing when picked."""
     from kittymux_requests import visible
     text = "\n".join(map(visible, str(text or "").split("\n")))
-    return [dict(P._item("", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True) for more, line in kittymux_answer.request_lines(text, width, P.wide)]
+    return [dict(P._item("", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True, continued=more) for more, line in kittymux_answer.request_lines(text, width, P.wide)]
 
 
 def _row(title, action, help_="") -> dict:
@@ -134,6 +134,8 @@ def request(ev: dict, width: int = 56, room: int = 99, offer: dict | None = None
     out = _lines(held["what"] + "\nin " + held["cwd"] if held else str(ev.get("body") or ev.get("title") or ""), width)
     if not held:                                 # a row of spaces is part of a command
         out = [it for it in out if it["title"].strip() or len(out) > 1]
+    if out:
+        out[0]["request_header"] = (ev.get("agent") or "", ev.get("tab") or "", ev.get("project") or "")
     first = _row("Go to its pane", {k: v for k, v in kittymux_inbox.action(ev).items() if v}, kittymux_answer.jump_only_reason(ev))
     previous = None
     if held and (room < 5 or width < 16):

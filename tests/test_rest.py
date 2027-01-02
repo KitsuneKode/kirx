@@ -160,6 +160,18 @@ class Rest(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def test_only_a_consumed_leader_key_hints_at_a_card(self):
+        fdt = NS(GLFW_FKEY_ENTER=10, GLFW_FKEY_KP_ENTER=11)
+        boss = NS(mappings=NS(current_keyboard_mode_name="spawn"))
+        with (mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}),
+              mock.patch("kittymux_warm.hint") as hint):
+            key = self.r.keyboard(lambda b, e: True)
+            self.assertTrue(key(boss, NS(key=20)))
+            hint.assert_not_called()
+            boss.mappings.current_keyboard_mode_name = "leader"
+            self.assertTrue(key(boss, NS(key=20)))
+            hint.assert_called_once()
+
     def test_coalesced_titles_and_stale_callback(self):
         w = NS(title="⠋ Repair build", id=4, is_focused=False)
         with mock.patch.object(self.r.kittymux_timers, "add", return_value=9) as timer:
@@ -227,6 +239,74 @@ class Rest(unittest.TestCase):
             self.assertEqual(cards._png(None, 800, 1200), b"x")
         self.assertLessEqual(caps[0], 256 << 10)
         self.assertGreaterEqual(caps[1], 800 * 1200 * 4)
+
+    def test_idle_trim_waits_for_quiet_runs_once_and_never_during_activity(self):
+        r = self.r
+        now = [100.0]
+        boss = NS(mouse_handler=None, drag_resize_of_window=None, all_windows=())
+        fdt = NS(get_boss=lambda: boss, remove_timer=lambda tid: None,
+                 get_tab_being_dragged=lambda: (0, False), get_window_being_dragged=lambda: (0, False))
+        with (mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}),
+              mock.patch.object(r.time, "monotonic", lambda: now[0]),
+              mock.patch.object(r.kittymux_timers, "add", side_effect=[11, 12, 13]) as add,
+              mock.patch("ctypes.CDLL") as libc,
+              mock.patch.object(scan._RT, "interval", scan.SCAN_IDLE)):
+            r.card_closed()
+            r.card_closed()
+            self.assertEqual(add.call_count, 1)
+            self.assertEqual(add.call_args.args[:3], ("kittymux_rest", "_idle_trim", r.IDLE_TRIM_S))
+            # Typing 5 s before deadline defers the trim instead of running while active.
+            now[0] += r.IDLE_TRIM_S - 5
+            r.note_activity()
+            now[0] += 5
+            r._idle_trim(11)
+            libc.return_value.malloc_trim.assert_not_called()
+            self.assertEqual(add.call_count, 2)
+            # Working agent defers the trim too.
+            now[0] += r.IDLE_TRIM_S
+            with mock.patch.object(scan._RT, "interval", scan.SCAN_FAST):
+                r._idle_trim(12)
+            libc.return_value.malloc_trim.assert_not_called()
+            self.assertEqual(add.call_count, 3)
+            # Once truly quiet, malloc_trim runs once and leaves no timer behind.
+            r._idle_trim(13)
+            libc.return_value.malloc_trim.assert_called_once_with(0)
+            self.assertIsNone(r._RT.trim_timer)
+            self.assertFalse(r._RT.trim_needed)
+            r._idle_trim(13)
+            libc.return_value.malloc_trim.assert_called_once_with(0)
+
+    def test_idle_trim_disables_itself_only_after_two_slow_trims_in_a_row(self):
+        r = self.r
+        self.assertEqual(r.TRIM_LIMIT_S, 0.006)
+        now = [100.0]
+        # 1st: 4 ms (ok), 2nd: 7 ms (slow #1, still enabled), 3rd: 2 ms (resets streak),
+        # 4th: 7 ms (slow #1), 5th: 7 ms (slow #2 -> disables fuse).
+        durations = [0.004, 0.007, 0.002, 0.007, 0.007]
+        perf_vals = []
+        t = 1.0
+        for d in durations:
+            perf_vals.extend((t, t + d))
+            t += 1.0
+        perf = iter(perf_vals)
+        boss = NS(mouse_handler=None, drag_resize_of_window=None, all_windows=())
+        fdt = NS(get_boss=lambda: boss, remove_timer=lambda tid: None,
+                 get_tab_being_dragged=lambda: (0, False), get_window_being_dragged=lambda: (0, False))
+        with (mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}),
+              mock.patch.object(r.time, "monotonic", lambda: now[0]),
+              mock.patch.object(r.time, "perf_counter", lambda: next(perf)),
+              mock.patch.object(r.kittymux_timers, "add", side_effect=[21, 22, 23, 24, 25, 26]) as add,
+              mock.patch("ctypes.CDLL") as libc,
+              mock.patch.object(scan._RT, "interval", scan.SCAN_IDLE)):
+            for i, tid in enumerate((21, 22, 23, 24, 25)):
+                r.card_closed()
+                now[0] += r.IDLE_TRIM_S
+                r._idle_trim(tid)
+                self.assertEqual(r._RT.trim_disabled, i == 4, f"round {i}")
+            self.assertEqual(libc.return_value.malloc_trim.call_count, 5)
+            add.reset_mock()
+            r.card_closed()
+            add.assert_not_called()
 
 class Keys(unittest.TestCase):
     def test_a_key_puts_the_hover_card_away_and_always_arrives(self):

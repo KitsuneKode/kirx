@@ -7,6 +7,8 @@ Everything that is not the terminal or the sidebar is one card. It opens over yo
 
 ## Open it
 
+On Linux, kirX keeps a helper ready for quick openings. It exits after a minute without a new card. The next shortcut may take a little longer. Entering leader mode or pointing at Search in the compact sidebar starts the helper early.
+
 | Page | Key | Command |
 | --- | --- | --- |
 | Search | `ctrl+shift+p`, `ctrl+alt+shift+space` or `ctrl+alt+v` | `kirx palette` |
@@ -56,7 +58,7 @@ Every agent in every kitty and every message that waits for you, what needs you 
 | Read the whole request | `Tab` |
 | Mark a message as seen | `delete` (`shift+delete`: all of them) |
 
-`Tab` shows one agent: what it asks, and what you can do from here. **Go to its pane** is always first. With the agent's permission hook, **Allow** and **Deny** decide exactly the request you read. If the hook is missing, **Allow and deny from here** offers to add it, and for Claude Code and Codex **Deny** cancels the request with Escape. **Reply** puts your words in the agent's prompt for you to send. See [what works with each agent](/docs/users/notifications-and-inbox#what-works-with-each-agent).
+`Tab` shows one agent: what it asks, and what you can do from here. The drawn card shows the asking agent’s tile, sidebar name and project when known. Drag across the text to select it. A line that wraps on the card adds no characters to your selection. **Go to its pane** is always first. With the agent's permission hook, **Allow** and **Deny** decide exactly the request you read. If the hook is missing, **Allow and deny from here** offers to add it, and for Claude Code and Codex **Deny** cancels the request with Escape. **Reply** puts your words in the agent's prompt for you to send. See [what works with each agent](/docs/users/notifications-and-inbox#what-works-with-each-agent).
 
 The sidebar has the same view: the list button in its header, or `ctrl+alt+shift+b`, sorts your tabs by what needs you.
 
@@ -84,7 +86,7 @@ Every kirX key and what it does, read from your own configuration, then your kit
 
 ## Without pictures
 
-The card and the sidebar are drawn as pictures. kirX uses cairo, Pango and librsvg, or [its own painter](/docs/users/customization#the-painter) where kitty's Python has none of them. Without either, or with `kirx settings off pxbar`, you get the same card and the same rows in text.
+The card and the sidebar are drawn as pictures. kirX uses [its own painter](/docs/users/customization#the-painter) when built, or cairo, Pango and librsvg. Without either, or with `kirx settings off pxbar`, you get the same card and the same rows in text.
 
 ## Rex server
 

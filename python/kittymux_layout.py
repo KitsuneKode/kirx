@@ -814,6 +814,7 @@ def hold_shaders(conf: str, sdir: str) -> str:
     lines = conf.splitlines(keepends=True)
     names = tuple(name for line in lines if line.startswith("custom_shaders ") for name in line.split()[1:])
     if get_boss() is None and names and _shaders_ready(names, sdir):
+        rt.cached = True
         return conf
     rt.shaders = names
     return "".join(line for line in lines if not line.startswith("custom_shaders "))
@@ -844,6 +845,20 @@ def _shaders_ready(names, sdir: str) -> bool:
         return False
 
 
+def horizontal_conf(layout, version, sdir, slangc, gated):
+    if version not in ((0, 49, 1), (0, 51, 1)) or not slangc or not _pxbar_on(sdir):
+        return gated
+    text = _read_conf_state()[0]
+    edge = layout.edge if layout else conf_value(text, "tab_bar_edge")
+    if edge not in ("top", "bottom") or (layout and layout.mode == "hidden"):
+        return gated
+    try:
+        top = _import_here("kittymux_topbar")
+        return top.config(gated, conf_value(text, "font_size"), _switches().enabled("hide-single-tab", sdir))
+    except (ImportError, OSError, ValueError, AttributeError):
+        return gated
+
+
 def main() -> int:
     """geninclude entry point: print this instance's layout as kitty config. Must
     return (never sys.exit): it runs in kitty's process."""
@@ -854,7 +869,8 @@ def main() -> int:
     if layout is not None:                     # nothing saved → print nothing, change nothing
         sys.stdout.write(render_conf(layout))
     sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
-    gated = gated_conf(kitty_version(), sdir, shader_support())
+    version, slangc = kitty_version(), shader_support()
+    gated = horizontal_conf(layout, version, sdir, slangc, gated_conf(version, sdir, slangc))
     cfg = os.environ.get("KITTY_CONFIG_DIRECTORY") or os.path.join(os.getenv("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "kitty")
     chosen = layout or base_layout(sdir, pid, cfg)
     if "kittymux-pxbar-cards.pipeline" in gated and chosen.edge == "left" and chosen.mode != "hidden":

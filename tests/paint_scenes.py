@@ -80,12 +80,76 @@ def compact(theme, scale, n=0, **kw):
 
 
 def activity(theme, scale, n=0, **kw):
-    """The sidebar by activity, with every state mark."""
+    """The sidebar by activity, with per-agent rows, request cards, error pills, working steps and Done read action."""
     import kittymux_barpx
     import kittymux_groups as G
-    rows = [G.Row(i, f"Task {i}", "web", mark="claude", state=state, age="4m", message="Reading the plan", muted=i == 7)
-            for i, state in enumerate((*STATES[:-1], "waiting"), 1)]
-    return kittymux_barpx.render(G.by_activity(rows), palette(theme), 300, 620, scale=scale, activity=True, **kw)
+    rows = [
+        G.Row(1, "Write the migration tests", "api", mark="codex", state="waiting", age="now",
+              meta="Run the migration against the staging copy?", wait_kind="permission", pane=1),
+        G.Row(2, "Upgrade the bundler", "web", mark="claude", state="error", age="now",
+              meta="npm registry timed out", pane=2),
+        G.Row(3, "Redesign the pricing page", "web", mark="claude", state="working", age="now",
+              meta="Editing Pricing.svelte", active=True, pane=3),
+        G.Row(4, "Fix the flaky sync test", "api", mark="codex", state="done", age="4m", pane=4),
+        G.Row(5, "sh", "web", mark="", state="", pane=0),
+    ]
+    return kittymux_barpx.render(G.by_activity(rows), palette(theme), 240, 560, scale=scale, activity=True, **kw)
+
+
+def stacks(theme, scale, n=0, **kw):
+    """Fixed title column across 1..5 stacked pane tiles, 2-line agent rows and 1-line plain programs."""
+    import kittymux_barpx
+    import kittymux_groups as G
+    rows = (
+        G.Row(1, "Single pane", "web", mark="claude", state="working", meta="Editing Pricing.svelte"),
+        G.Row(2, "Two panes", "web", mark="claude", stack=("codex",), active=True, state="working", meta="Running checks"),
+        G.Row(3, "Three panes", "web", mark="claude", stack=("codex", "gemini"), state="waiting", meta="Run the migration against the staging copy?"),
+        G.Row(4, "Four panes", "web", mark="claude", stack=("codex", "gemini", "neovim"), state="done", meta="All 214 tests pass"),
+        G.Row(5, "Five panes", "web", mark="claude", stack=("codex", "gemini", "neovim", "docker"), state="error", meta="npm registry timed out"),
+        G.Row(6, "sh", "web", mark="", state="", path="web"),
+    )
+    return kittymux_barpx.render([G.Group("web", "main", rows)], palette(theme), 240, 390, scale=scale, **kw)
+
+
+def palette_stacks(theme, scale, **kw):
+    """Palette card with smooth superellipse corners and aligned titles across 1..5 stacked panes."""
+    import kittymux_cardpx
+    import kittymux_palette as P
+    tabs = [
+        {"id": 1, "title": "Single pane", "cwd": "/code/web", "panes": 1, "state": "working", "agent": "claude", "marks": ["claude"], "current": False},
+        {"id": 2, "title": "Two panes", "cwd": "/code/web", "panes": 2, "state": "waiting", "agent": "claude", "marks": ["claude", "codex"], "current": False},
+        {"id": 3, "title": "Three panes", "cwd": "/code/api", "panes": 3, "state": "done", "agent": "claude", "marks": ["claude", "codex", "gemini"], "current": False},
+        {"id": 4, "title": "Four panes", "cwd": "/code/site", "panes": 4, "state": "error", "agent": "claude", "marks": ["claude", "codex", "gemini", "neovim"], "current": False},
+        {"id": 5, "title": "Five panes", "cwd": "/code/infra", "panes": 5, "state": "", "agent": "claude", "marks": ["claude", "codex", "gemini", "neovim", "docker"], "current": True},
+    ]
+    rows = P.build(tabs, [], key_map={"newagent": "ctrl+alt+shift+g", "splitright": "ctrl+shift+enter"})
+    return kittymux_cardpx.render(rows, "", 1, 0, palette(theme), int(900 * scale), int(640 * scale), scale,
+                                  placeholder="Search tabs, agents and actions", palette=True, **kw)
+
+
+def topbar(theme, scale, width=1240, **kw):
+    """Horizontal top tab strip: uniform agent widths, plain icons, working-dots cutout and state badges."""
+    import types
+    import kittymux_paint as dp
+    import kittymux_topbar as top
+    rows = [
+        top.Item(1, "Redesign the pricing page", "web", "claude", "working", True, ""),
+        top.Item(2, "Write the migration tests", "api", "codex", "waiting", False, ""),
+        top.Item(3, "Roll out the new region", "infra", "gemini", "working", False, ""),
+        top.Item(4, "Fix the flaky sync test", "api", "codex", "done", False, ""),
+        top.Item(5, "Upgrade the bundler", "web", "claude", "error", False, ""),
+        top.Item(6, "sh", "web", "", "", False, ""),
+        top.Item(7, "nvim", "api", "neovim", "", False, ""),
+    ]
+    pal = palette(theme)
+    bar = types.SimpleNamespace()
+    strip = top.layout(bar, rows, 0, round(width * scale), scale, pal, dp.Resources())
+    png = top.render(rows, strip, pal, round(width * scale), 0, round(39 * scale), scale, 1.0, dp.Resources())
+    return types.SimpleNamespace(png=png, hits=strip.widths)
+
+
+def topbar_narrow(theme, scale):
+    return topbar(theme, scale, 480)
 
 
 def preview(theme, scale):
@@ -241,5 +305,6 @@ class Ink:
 
 
 SCENES = {"sidebar": sidebar, "rail": rail, "card": card, "find": find, "undo": undo, "undo-rail": undo_rail, "question": question, "menu": menu,
-          "ideas": ideas, "ideas-narrow": ideas_narrow, "compact": compact, "activity": activity, "preview": preview, "request": request,
+          "ideas": ideas, "ideas-narrow": ideas_narrow, "compact": compact, "activity": activity, "stacks": stacks,
+          "palette-stacks": palette_stacks, "topbar": topbar, "topbar-narrow": topbar_narrow, "preview": preview, "request": request,
           "reply": reply, "load": load, "odd": odd, "plain": plain, "approve": approve, "field": field}

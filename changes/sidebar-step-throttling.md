@@ -1,0 +1,3 @@
+### Fixed
+
+- **Working agent steps draw quietly and align cleanly across painters.** Working step updates now redraw only when the row is visible on screen (never for folded groups, the compact rail, scrolled-out rows, hidden windows, or one-line rows), coalesce to at most one sidebar picture every two seconds across all agents while always finishing on the newest words and drawing urgent state changes immediately, and ignore elapsed-clock, counter, and percentage ticks without clipping real words. Both the Cairo and Rust painters now measure exact text widths so right-aligned labels match without 1 px rounding shifts.
