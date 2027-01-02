@@ -2,7 +2,7 @@
 # Try THIS checkout of kirX in a kitty of its own, without installing it and without touching anything you run every day.
 #
 #   tools/try-trial.sh                 kirX as it comes
-#   tools/try-trial.sh --text          the same sidebar and card in plain text (what a machine without cairo shows)
+#   tools/try-trial.sh --text          the same sidebar and card in plain text (what a machine without a painter shows)
 #   tools/try-trial.sh --keep          keep the trial's folder afterwards (it is printed), to read its logs
 #
 # What it never does: write ~/.config/kitty or ~/.cache/kitty, write the real kittymux state (~/.local/state/kittymux), talk to a kitty it did not
@@ -126,8 +126,8 @@ EOF
 echo "kirX trial — $(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo checkout) at $ROOT"
 command -v slangc >/dev/null || say "note: slangc (shader-slang) is not installed: no soft outline around the pane you are in"
 fc-list 2>/dev/null | grep -i kittymux >/dev/null || say "note: the kittymux icon font is not installed (install.sh does it): the text sidebar shows boxes for the agents' marks"
-python3 -c "import cairo, gi; gi.require_version('Pango','1.0'); gi.require_version('Rsvg','2.0')" 2>/dev/null \
-  || say "note: python-cairo, python-gobject or librsvg is missing: the sidebar and the card are drawn in text"
+PYTHONPATH=$ROOT/python python3 -c "import kittymux_paint" 2>/dev/null \
+  || say "note: neither cairo with pango and librsvg nor kirX's own painter (native/paint) is here: the sidebar and the card are drawn in text"
 
 rc=0
 env -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTY_PUBLIC_KEY -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID \

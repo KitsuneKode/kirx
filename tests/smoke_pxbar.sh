@@ -3,11 +3,11 @@
 # picture's rows don't line up with kitty's cells), the empty space under the rows activates nothing, the close cross closes a
 # plain tab, and a busy agent's cross asks first (a second click closes). Clicks wobble, as hands do (tests/smoke_click.sh).
 # Its own Xvfb, kitty, socket and state dir; it ends by checking that no other kitty was touched. Needs Xvfb, xdotool, kitty,
-# python3 with cairo/pango/rsvg (gi); else SKIP.
+# python3 and a painter (cairo with pango and rsvg, or native/paint built); else SKIP.
 set -u
 HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in Xvfb xdotool kitty python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
-python3 -c "import cairo, gi; gi.require_version('Pango', '1.0'); gi.require_version('Rsvg', '2.0')" 2>/dev/null || { echo "SKIP: cairo/pango/rsvg not installed"; exit 0; }
+PYTHONPATH=$HOME_DIR/python python3 -c "import kittymux_paint" 2>/dev/null || { echo "SKIP: no painter: neither cairo, pango and rsvg nor kirX's own library"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-pxbar.XXXXXX"); CFG=$T/cfg STATE=$T/state SOCK=unix:$T/sock
 export KITTY_CACHE_DIRECTORY=$T/cache    # not ~/.cache/kitty: a size remembered there (18860 px tall) broke the pixel bar
 mkdir -p "$CFG" "$STATE" "$T/work" && chmod 700 "$STATE"

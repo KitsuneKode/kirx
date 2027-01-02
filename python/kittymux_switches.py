@@ -60,7 +60,7 @@ def _legacy_on(var: str, values: tuple[str, ...], flag: str) -> dict:
 
 CATALOG: tuple[Switch, ...] = (
     # ── Bar ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    Switch("pxbar", "Sidebar and tabs", "Drawn sidebar", "Draw the sidebar as a picture. Off, or without cairo: plain text cells.", True),
+    Switch("pxbar", "Sidebar and tabs", "Drawn sidebar", "Draw the sidebar as a picture. Off, or when nothing here can draw: plain text cells.", True),
     Switch("cards", "Sidebar and tabs", "Pane cards", "Rounded panes with the left sidebar or rail. Requires the native encoder.", False),
     Switch("card-focus-color", "Sidebar and tabs", "Coloured focus outline", "Use kitty’s active border colour for the focused pane card.", False),
     Switch("panetitle", "Sidebar and tabs", "Task in pane headers", "Each pane's header names its task, folder and state (needs kitty 0.49.2).", True),
