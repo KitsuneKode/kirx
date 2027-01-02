@@ -109,7 +109,10 @@ printf 'watcher %s/cfg/focus.py\n' "$T" >> "$T/cfg/kitty.conf"
 cat > "$T/bin/claude" <<'FAKE'
 #!/bin/sh
 printf '✻ Cogitating… (12s · esc to interrupt)\n'
-sleep 4
+sleep 3
+# During the run: an edit from before it began is no change of this agent's when its pane was seen before it started.
+echo '# edit' >> test_ok.py
+sleep 1
 printf '\033cReviewed the diff\n? for shortcuts\n'
 while [ ! -e "$HOME/../ask" ]; do sleep .1; done
 printf '\033cDo you want to proceed?\n ❯ 1. Yes\n   2. No\n'
@@ -128,7 +131,6 @@ git init -q
 printf 'import unittest\nclass Check(unittest.TestCase):\n    def test_ok(self): print("API_KEY=" + "hidden")\n' > test_ok.py
 git add test_ok.py
 git -c user.name=test -c user.email=t@t -c commit.gpgsign=false commit -qm initial
-echo '# edit' >> test_ok.py
 kitty -o linux_display_server=x11 --class kirx-agent bash "$ROOT/tests/smoke_agent_panes.sh" --driver "$T" >"$T/log" 2>&1 & KP=$!
 for _ in {1..100}; do [[ -s $T/state/tabs.json ]] && break; sleep .2; done
 [[ -s $T/state/tabs.json ]] || { tail -5 "$T/log"; exit 1; }
