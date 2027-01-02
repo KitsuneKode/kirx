@@ -70,7 +70,8 @@ class EditorTests(unittest.TestCase):
 class GatedConfTests(unittest.TestCase):
     def test_nothing_for_a_kitty_that_does_not_know_the_options(self):
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(L.gated_conf((0, 49, 1), d), "")
+            self.assertEqual(L.gated_conf((0, 48, 2), d), "")
+            self.assertEqual(L.gated_conf((0, 49, 1), d), "tab_title_max_lines 4\n")
             self.assertEqual(L.gated_conf((0, 0, 0), d), "")          # version unknown: stay silent
 
     def test_detect_url_regex_and_the_pane_title_template_on_0_49_2(self):
@@ -78,7 +79,7 @@ class GatedConfTests(unittest.TestCase):
             out = L.gated_conf((0, 49, 2), d)
             self.assertEqual(
                 out,
-                f"detect_url_regex {L.DETECT_URL_REGEX}\nwindow_title_template {L.PANE_TITLE_TEMPLATE}\nwindow_title_bar_min_windows 2\n",   # never inactive_text_alpha (test_splitdim)
+                f"tab_title_max_lines 4\ndetect_url_regex {L.DETECT_URL_REGEX}\nwindow_title_template {L.PANE_TITLE_TEMPLATE}\nwindow_title_bar_min_windows 2\n",   # never inactive_text_alpha (test_splitdim)
             )
 
     def test_the_pane_title_template_falls_back_to_kittys_own_title(self):

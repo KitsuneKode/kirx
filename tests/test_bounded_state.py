@@ -50,7 +50,6 @@ SAFE_RT = {
     ("kittymux_scan.py", "_kittymux_scan_rt.panes"): "only the latest parsed watcher snapshot for this kitty",
     ("kittymux_scan.py", "_kittymux_scan_rt.prompt_on"): "one frozenset drawn from the fixed prompt features",
     ("kittymux_scan.py", "_kittymux_scan_rt.notified"): "pruned to live windows every scan_all tick",
-    ("kittymux_scan.py", "_kittymux_scan_rt.notify_log"): "sliding NOTIFY_WINDOW capped at NOTIFY_BURST (5)",
     ("kittymux_scan.py", "_kittymux_scan_rt.pending_inbox"): "deque(maxlen=256), drained 8 per scan tick",
     ("kittymux_scan.py", "_kittymux_scan_rt.prompt"): "pruned to live windows every scan_all tick",
     ("kittymux_scan.py", "_kittymux_scan_rt.prompt_seen"): "intersected with live windows every scan_all tick",

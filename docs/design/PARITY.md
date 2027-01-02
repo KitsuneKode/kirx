@@ -12,6 +12,8 @@ The terminal is the content. Every pane is a card with a name you can read and b
 
 ## Target and today
 
+New installs select the left sidebar and request cards. Kitty keeps regular headers when graphics or shader support is missing.
+
 | Element | Target | Today |
 | --- | --- | --- |
 | Pane surface | A card for every pane, with a gap between cards | The active pane keeps its outline when a menu or card opens, including on narrow panes with no header buttons. With `cards` on (experimental, kitty 0.51.1), both left sidebar widths keep the same header height and gaps when the atlas fits. |
@@ -22,7 +24,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Pane names | Program and folder; an agent shows its task; two panes of one tab never share a label | A plain shell is named after its project |
 | A tab with several panes | Stacked tiles, one per pane, up to five, the focused pane in front. The ones behind are plain sheets in their app's colour: a cut-off piece of a logo reads as dirt | Built in the drawn sidebar and palette/activity card (up to five, capped by bar width so names keep room, 1.5 pt gap ring in the row's background) |
 | Icons | Coloured rounded tile per program, our own artwork | Built in the drawn sidebar and palette/activity card (`assets/logos/`, `kittymux_logos.py`, single-colour SVG marks sampled at twice the device resolution and mixed in linear light, cached per size and theme; shell tile fallback, refreshed when the foreground tool changes, even without a title change; pane headers keep monochrome marks; text sidebar and icon font unchanged) |
-| Sidebar rows | A full pill, under session headings | A soft fill with radius 10 under project or Rex session names. Project rows keep their height when attention changes. One title column for one or two tiles. The drawn sidebar shares the panes’ background opacity, including with cards on. Header buttons have a soft hover and a stronger press with shaders on |
+| Sidebar rows | A full pill, under session headings | A soft fill with radius 10 under project or Rex session names. A tab sits under the project of its first agent, or its first pane, even when focus moves. Project rows keep their height when attention changes. One title column for one or two tiles. The drawn sidebar shares the panes’ background opacity, including with cards on. Header buttons have a soft hover and a stronger press with shaders on |
 | Sidebar with one tab | Can stay open | Stays open in both left layouts with the cards pipeline. Otherwise follows kitty’s tab threshold. |
 | Compact sidebar | Keep panes identifiable and actions reachable | 48 logical px rounded to cells on kitty 0.51.1, with a 56 px ceiling when two cells fit. Rows are 40 px with a 26 px tile, pane count, project dividers and one corner badge. Hover replaces the badge with a cross and opens a passive detail card after 350 ms on Linux. Middle-click uses the same close action. The first agent in pane order leads. Search, activity and new tab sit at the bottom. |
 | Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 330 px wide, rows of 28 (44 px two-line rows for "Since you last looked"), radius 16, scaled by `ui_scale`, plain line action icons with live keymap shortcuts, hairline footer, centred on the window at 45% height with a fixed top on kitty 0.51.1 with the pixel bar. Projects, its folder picker and Port forwards use the same card. Other pages use up to 520 px. Cards narrow to keep the pane header source strips clear. Search waits for tabs and picker rows together. Other pages keep the previous page visible for up to a second while loading. Its rows stop accepting clicks immediately. Other versions and text mode use the largest pane |
@@ -73,7 +75,7 @@ A size is a named constant in the module that draws it, never a number in a draw
 
 kitty shows a window's background picture through cells in the default background and through pane padding. The sidebar uses this now (`kittymux_pxbar`). With pane cards on, the shader draws across the window and the padding above each pane leaves room for its header.
 
-The compiled cards encoder writes the sidebar as a lossless RGBA PNG. Header coverage occupies the side margins so the tab list can reach the footer. The shader reads the geometry and tile map from the same picture. Its width is the sidebar width even when the panes fill a large window. The ordinary sidebar keeps its own PNG path.
+The compiled cards encoder writes the sidebar as a lossless RGBA PNG. Header coverage occupies the side margins so the tab list can reach the footer. The shader reads the geometry and the map of the panes from the same picture. Its width is the sidebar width even when the panes fill a large window. The ordinary sidebar keeps its own PNG path.
 
 **Quiet at rest.** A picture is made again only when what it shows, its colours or its size changed. Motion belongs to a shader, starts from something you did, is short, and ends. Nothing repaints the window while nothing happens.
 

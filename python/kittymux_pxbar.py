@@ -17,6 +17,8 @@ import sys
 import time
 import types
 
+import kittymux_groups
+
 PLACEHOLDER = "/kittymux/pxbar"          # any non-empty path: kitty takes the PNG bytes, the path only says "an image"
 _S = sys.modules.setdefault("_kittymux_pxbar_rt", types.SimpleNamespace(windows={}, resources=None, last_ms=0.0, expanded=set()))
 if not hasattr(_S, "expanded"):
@@ -59,17 +61,12 @@ def stop_rex() -> None:
 
 
 def release_cairo() -> None:
-    """Let go of every cairo object the picture keeps alive, before kitty exits. kitty calls cairo_debug_reset_static_data() on
-    its way out, which asserts that cairo's font caches are empty: pango's shared font map still held the fonts the picture
-    was drawn with, so every kitty with the pixel bar dumped core on quit (`_cairo_hash_table_destroy: Assertion`)."""
+    """Let go of every cairo object the picture keeps alive, before kitty exits (why: kittymux_paint.release). Nothing drawn, nothing to do."""
     _S.resources = None
     try:
-        import gc
-        gc.collect()
-        if "gi.repository.PangoCairo" in sys.modules:          # only if the picture ever loaded pango
-            from gi.repository import PangoCairo
-            PangoCairo.FontMap.set_default(PangoCairo.FontMap.new())   # an empty one: the old map and the cairo fonts it cached go (None is refused by gi)
-        gc.collect()
+        paint = sys.modules.get("kittymux_paint")
+        if paint is not None:
+            paint.release()
     except Exception:
         pass
 
@@ -204,6 +201,16 @@ def rail_lead(tab, read):
     return panes[0]
 
 
+def home_cwd(boss, tab_id, read):
+    """The folder a tab is listed under: that of `rail_lead`. "" for a single pane. A click into another pane must not move the
+    row, and every row below it, to another project's heading."""
+    try:
+        w = rail_lead(boss.tab_for_id(tab_id), read)
+        return (w.child.current_cwd or w.child.cwd or "") if w else ""
+    except Exception:
+        return ""
+
+
 def stack(tab, lead, read):
     import kittymux_closeguard
     import kittymux_logos as logos
@@ -219,6 +226,13 @@ def stack(tab, lead, read):
             key = logos.key_for_agent(agent) if agent else logos.logo_for_cmdlines(commands(w, read))
             others.append((agent, key))
     return logos.stack(others)
+
+
+def _laid_out(os_window_id, fb_h) -> bool:
+    """Has kitty laid the panes out for the window's present height? It learns the size first. Cards drawn in between have no panes
+    to go with: they were taken down, and kitty's own title lines showed for a moment."""
+    from kitty.fast_data_types import viewport_for_window
+    return viewport_for_window(os_window_id)[3] == int(fb_h)
 
 
 def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
@@ -241,6 +255,8 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         tm = get_boss().os_window_map.get(os_window_id)
     except (ImportError, AttributeError):
         tm = None
+    if getattr(tm, "_kirx_owner", None) and os_window_id in _S.windows and not _laid_out(os_window_id, m[1]):
+        return False                          # halfway through a resize: the layout that follows draws the bar again
     scene, card_hits, encode = None, {}, None
     if tm and ("kittymux-pxbar-cards.pipeline" in str(get_options().custom_shaders) or getattr(tm, "_kirx_owner", None)):
         import kittymux_cards as cards
@@ -249,12 +265,13 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
             def encode(surface, opaque):
                 return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
     rail = right < RAIL_MAX * scale
+    groups = kittymux_groups.drawn(groups, activity=activity, rail=rail)
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
     active = next((r.tab_id for r in rows if r and r.active), 0)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
-    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
+    sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
         return False
@@ -272,14 +289,14 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         margin = min(MARGIN, max(0, shown - 1) // 2)          # a little context around the active tab, never past the ends
         view["start"] = max(0, i - margin) if i < pic.start else max(0, i - shown + 1 + min(margin, len(rows) - 1 - i))
     view["start"] = pic.start
-    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
+    sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
     hook_exit(get_boss())
     get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
-    inset = max(scene[1].margin, scene[1].tile_rows) if scene else 0
+    inset = scene[1].margin if scene else 0
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
                               "right": right, "shown": pic.shown, "total": pic.total}
     try:

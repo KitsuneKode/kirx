@@ -14,6 +14,7 @@ ENDS = VERSIONS[0], VERSIONS[-1]
 # The last column says what the related rig in parentheses doesn't cover.
 PR = {
     "install": 12,       # clean install, reinstall and uninstall (upgrade)
+    "start": 12,         # built shaders are on at once, the compiler is not run (timers)
     "state": 16,         # screen verdicts and spinner cadence (inbox)
     "scroll": 6,         # classify live output behind scrollback (state)
     "psp": 2,            # OSC relay and no-relay control (state)
@@ -21,6 +22,7 @@ PR = {
     "socket": 11,        # printed escape cannot control kitty (workflows)
     "spawn": 21,         # real spawn chords, picker, mute (panes)
     "inbox": 13,         # OSC 99 delivery, focus acknowledgement (state)
+    "notices": 10,       # private notification bus, replacement and withdrawal (inbox)
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "compact": 20,       # narrow rail dwell, dismissal, drop and close (toggle)
@@ -28,6 +30,8 @@ PR = {
     "cards_ink": 20,     # contrast of dimmed panes, light and dark (cards)
     "fuzz": 60,          # seeded random use: pile-ups, leftovers, memory (above)
     "above": 50,         # bad intermediate swaps, reader and reload (palette)
+    "cost": 45,          # pictures and publishes per action, by count (cards)
+    "exit": 40,          # what draws ends without a signal: kitty and the card (exit_save)
     "tabnav": 3,         # keyboard order follows grouped rows (panes)
     "native": 16,        # native divider pixels, cursor and fallback (resize)
     "panes": 27,         # numbers, zoom, equalize, scroll keys (pane_ux)
@@ -77,8 +81,8 @@ FULL = {
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "ports"}
-NEWEST = {"compact", "card_clicks", "above", "fuzz", "cards", "cards_ink", "toggle", "agents"}
-SINCE_492 = {"panetitle", "native", "demo", "openref", "extras"}
+NEWEST = {"compact", "card_clicks", "above", "fuzz", "cost", "cards", "cards_ink", "toggle", "agents"}
+SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 
 def shards(version, full):
@@ -97,7 +101,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"compact", "card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz"})}
+             "cargo": bool(set(names) & {"compact", "card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz", "cost", "start"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

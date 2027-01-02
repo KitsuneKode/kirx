@@ -31,6 +31,8 @@ import sys
 import time
 import types
 
+import kittymux_panecwd
+
 _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
     scan_timer=None, interval=0.0,
     book={},                      # wid -> private resolver bookkeeping (kittymux_state.resolve)
@@ -237,15 +239,15 @@ def _screen_text(window) -> str:
 
 def agent_of(window):
     """Agent CLI in the pty's foreground process group (two cheap syscalls), else None."""
-    agents, _ = _mods()
-    fd = getattr(window.child, "child_fd", None)
+    agents, fd = _mods()[0], getattr(window.child, "child_fd", None)
     if fd is None:
         return None
-    pgrp = os.tcgetpgrp(fd)
-    if pgrp <= 0:
+    if (pgrp := os.tcgetpgrp(fd)) <= 0:
         return None
     with open(f"/proc/{pgrp}/cmdline", "rb") as f:
         args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+    if not args:
+        raise OSError("no command line: a program is just starting or ending")   # not "no agent": that would disown its first report
     window._kirx_tool = agents.tool_in([args])  # A job like git add -p need not set a title or change agent state.
     if "attach" in args and "rex" in args:
         import kittymux_psp
@@ -392,6 +394,8 @@ def scan_window(window, now: float) -> bool:
     tool_changed = previous_tool != getattr(window, "_kirx_tool", None)
     if (tool_changed or agent != prev.get("agent")) and (drop := getattr(_RT, "drop_foreground", None)):
         drop(getattr(window, "tab_id", None), None)  # A focus callback can beat the periodic scan and cache the shell.
+    if getattr(window, "is_focused", False) or (prev.get("agent") and agent != prev["agent"]):
+        clear_notice(wid)
     if agent is None:
         try:
             import kittymux_psp
@@ -428,13 +432,15 @@ def scan_window(window, now: float) -> bool:
     try:
         import kittymux_psp
         rec = kittymux_psp.read_window(window, now)
-        marker, line = kittymux_psp.apply_to_view(rec, view, marker, line)
+        marker, line = (kittymux_psp.apply_to_view(rec, view, marker, line) if rec
+                        else kittymux_psp.apply_hook_error(view, book, marker, line, focused, now))
     except Exception:
         pass
     if view.get("status") != "error":                          # an error is not a completion; a stale done time must not turn it into one
         adt = view.get("agent_done_ts")
         if adt and adt > float(view.get("ts_status") or 0):
             view["status"], view["ts_status"] = "done", adt    # the agent's own "finished" notification counts like its Stop hook
+    _notices().guard_request(book, view, marker, now)
     new = st.resolve(view, agent, marker, now, focused)
     wall = _wall()
     reset_at = book.get("limit_reset")
@@ -478,6 +484,9 @@ def scan_window(window, now: float) -> bool:
     stepped = (prev.get("activity") or "") != (_RT.verdicts[wid].get("activity") or "")
     if reset_at is not None and (marker == "limited" or new == "limited"):
         _RT.verdicts[wid]["reset_at"] = int(reset_at)
+    if _notices().moved_on(_RT, wid, old_state, new, marker, view):
+        clear_notice(wid)
+        _settle_prompts(wid, f"it moved on ({new})")
     if new != old_state:
         _record("state", wid, agent, frm=old_state, to=new, why=why)
         if old_state == "waiting" and new in SETTLES_PROMPT:
@@ -605,18 +614,6 @@ def _env_var(pid, name: str) -> str:
     return ""
 
 
-def _cwd(child) -> str:
-    """The folder a pane is in: the foreground program's, else where the pane started. kitty's own `current_cwd` walks all of
-    /proc to list the process group; its leader answers in two system calls, and this runs for every pane on every scan."""
-    try:
-        pgrp = os.tcgetpgrp(child.child_fd)
-        if pgrp > 0:
-            return os.readlink(f"/proc/{pgrp}/cwd").removesuffix(" (deleted)")
-    except (OSError, AttributeError, TypeError):
-        pass
-    return getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or ""
-
-
 def _account(child, agent: str) -> str:
     """The account the agent in this pane runs under (kittymux_agentsnap.account_label): read from the foreground processes'
     own environment, so a pane started with CLAUDE_CONFIG_DIR=~/.claude_personal says "personal". The label is kept for
@@ -658,7 +655,7 @@ def _agent_spec(window) -> dict | None:
     if not agent or state not in ("working", "waiting", "limited", "error", "done", "idle"):
         return None
     child = getattr(window, "child", None)
-    cwd = _cwd(child) if child is not None else ""
+    cwd = kittymux_panecwd.cwd(child) if child is not None else ""
     tab = None
     try:
         tab = window.tabref()
@@ -755,13 +752,17 @@ def _os_window_geometry(osw, tm) -> dict:
         return {}
 
 
-def layout_changed(boss) -> None:
-    """A window was resized (pane-state's on_resize): publish tabs.json now, so a client drawn over the bar follows without waiting
-    for the next scan. Cheap when nothing a client draws changed (the publish skips)."""
-    try:
-        _publish_agents(boss)
-    except Exception:
-        _debug()
+def layout_changed(boss=None) -> None:
+    """Publish once what is changing now. One split or sidebar toggle resizes every pane, and pane-state calls this for each:
+    the files are written after the frame that shows the change, not between you and it."""
+    if vars(_RT).get("publish_timer") is None:
+        vars(_RT)["publish_timer"] = _timers().add(__name__, "_publish_settled", 0.05, False)
+
+
+def _publish_settled(timer_id) -> None:
+    vars(_RT)["publish_timer"] = None
+    from kitty.fast_data_types import get_boss
+    _publish_agents(get_boss())
 
 
 def _publish_tabs(boss, muted, by_window) -> None:
@@ -795,7 +796,7 @@ def _publish_tabs(boss, muted, by_window) -> None:
                 for w in list(tab):
                     spec = by_window.get(w.id, {})
                     child = getattr(w, "child", None)
-                    cwd = spec["cwd"] if spec else _cwd(child)
+                    cwd = spec["cwd"] if spec else kittymux_panecwd.cwd(child)
                     uv = getattr(w, "user_vars", None) or {}
                     wins.append({"window_id": w.id, "active": w is lead, "cwd": cwd, "agent": spec.get("agent") or "",
                                  "state": spec.get("state") or "", "reason": spec.get("reason") or "",
@@ -866,6 +867,7 @@ def _sync_rings(boss, live: set, muted=None) -> None:
         _debug()
 
 
+@kittymux_panecwd.once
 def scan_all(timer_id=None) -> None:
     if timer_id is not None and timer_id != _RT.scan_timer:
         return                                               # a tick of a timer that was removed in the same batch (see kittymux_timers): not ours any more
@@ -923,6 +925,8 @@ def scan_all(timer_id=None) -> None:
             _prune_mutes(live, muted=muted)
         _maybe_autosave(now, live)
         _journal_tick(boss, live, time.time())
+        for wid, state, agent, outcome in _notices().poll(_RT, live):
+            _record("notify", wid, agent, state=state, outcome=outcome)
         for table in (_RT.notified, vars(_RT).get("alerted", {})):
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
@@ -958,19 +962,16 @@ def _prune_mutes(live, muted=None) -> None:
         _debug()
 
 
+@kittymux_panecwd.once
 def poke(window) -> None:
     """Resolve focus and hook changes immediately, before the next scan tick."""
     try:
         now = time.monotonic()
         if scan_window(window, now):
             _flush(now, force=True)                            # first: the bar reads its verdicts from this file (merge_scan)
-            tm = _tab_manager(window)
-            if tm is not None:
+            if (tm := _tab_manager(window)) is not None:
                 refresh_bar(tm)
-            from kitty.fast_data_types import get_boss
-        boss = get_boss()
-        if boss is not None:
-            _publish_agents(boss)
+            layout_changed()
     except Exception:
         pass
 
@@ -1352,7 +1353,18 @@ def _born_here(wid) -> bool:
     return born
 
 
+def _notices():
+    _ensure_path()
+    import kittymux_notices
+    return kittymux_notices
+
+
+def clear_notice(wid):
+    _notices().clear(_RT, wid)
+
+
 def _ack_window(wid, auto=False):
+    clear_notice(wid)
     now = time.time()
     _submit_inbox(lambda: _inbox().ack(state_dir(), now, window=wid, pid=os.getpid(), wait=False, auto=auto) or None)
 
@@ -1369,15 +1381,18 @@ def _announce(window, kind: str, agent: str, source: str, detail: str, *, confid
         wid = str(window.id)
         tab = agents.strip_agent_prefix(agents.strip_title_prefix(window.title or ""), agent) or agent
         focused = getattr(window, "is_focused", False)       # now: a busy inbox can save this much later
+        if source == "agent" and origin == "agent" and kind in ("permission", "question", "limit"):
+            _RT.book.setdefault(wid, {})["asked_at"] = time.monotonic()
+        private = _private()
         ev = inbox.make_event(kind, agent, wid, source, time.time(), pid=os.getpid(), tab=tab, title=f"{agent or 'agent'} {_TEXT_BY_KIND.get(kind, kind)}",
-                              body=detail, confidence=confidence, reset_at=reset_at, private=_private(), tag=tag, origin=origin, prompt=prompt,
+                              body=detail, confidence=confidence, reset_at=reset_at, private=private, tag=tag, origin=origin, prompt=prompt,
                               prompt_cols=prompt_cols, prompt_jump=prompt_jump)
 
         def write():
             result = inbox.add(state_dir(), ev, wait=False)
             if result is None:
                 return None
-            return _announce_saved(window, ev, result, prior, detail, worked, origin, focused)
+            return _announce_saved(window, ev, result, prior, detail, worked, origin, focused, private)
 
         # A text-only error is inbox-only. If the agent's own OSC 7501 error then merges into it, the
         # popup was never sent. A different message is a different report even inside the merge window.
@@ -1388,7 +1403,7 @@ def _announce(window, kind: str, agent: str, source: str, detail: str, *, confid
         return "error: could not record the event"
 
 
-def _announce_saved(window, ev, result, prior, detail, worked, origin, focused):
+def _announce_saved(window, ev, result, prior, detail, worked, origin, focused, private):
     try:
         wid, agent, kind, confidence, tag = ev["w"], ev["agent"], ev["kind"], ev["confidence"], ev.get("tag")
         is_new, canonical = result
@@ -1402,9 +1417,9 @@ def _announce_saved(window, ev, result, prior, detail, worked, origin, focused):
         if not is_new:
             same = prior is not None and prior.get("tag") == "psp" and (prior.get("body") or "") == (ev.get("body") or "")
             if kind == "error" and tag == "psp" and not same:
-                return _notify(window, "error", detail, agent, canonical.get("id") or "", origin)
+                return _notify(window, "error", detail, agent, canonical.get("id") or "", origin, private)
             return "merged into an earlier report of the same thing: no second popup"
-        told = (canonical.get("id") or "", origin)
+        told = (canonical.get("id") or "", origin, private)
         if kind in ("permission", "question"):
             return _notify(window, "waiting", detail, agent, *told)
         if kind == "limit":
@@ -1598,9 +1613,6 @@ def _alert(window) -> str:
         return "error"
 
 
-NOTIFY_BURST, NOTIFY_WINDOW = 5, 10.0        # at most this many notifications per this many seconds, in total
-
-
 def _icon(agent: str) -> str:
     """The notification icon: the agent's own mark (assets/notify/<agent>.png, see tools/build-notify-icons.py),
     else kittymux's, else the kitty icon from the icon theme. Always chosen from OUR table, never from output."""
@@ -1617,19 +1629,9 @@ def _private() -> bool:
     return _switch("notify-private")
 
 
-def _within_budget(now: float) -> bool:
-    """A global cap on top of the per-window one: output that flips many windows' states cannot flood the desktop."""
-    log = vars(_RT).setdefault("notify_log", [])
-    log[:] = [t for t in log if now - t < NOTIFY_WINDOW]
-    if len(log) >= NOTIFY_BURST:
-        return False
-    log.append(now)
-    return True
-
-
-def _notify(window, state: str, detail: str, agent: str = "", event_id: str = "", origin: str = "agent") -> str:
+def _notify(window, state: str, detail: str, agent: str = "", event_id: str = "", origin: str = "agent", private: bool = False) -> str:
     """Desktop notification when an agent you are not looking at starts needing you or finishes.
-    bin/mux-notify shows it and, if you invoke its action, jumps to this window. Returns "sent" or why not (for the decision log)."""
+    bin/mux-notify shows it and, if you invoke its action, jumps to this window. Returns "handed to the notice helper" or why not (for the decision log); "sent" is logged once the notification service took it (kittymux_notices.poll)."""
     try:
         kind = "done" if state == "done" else "needs"
         if getattr(window, "is_focused", False):
@@ -1639,38 +1641,25 @@ def _notify(window, state: str, detail: str, agent: str = "", event_id: str = ""
         quiet = _quiet_reason(window)
         if quiet:
             return quiet
-        if not shutil.which("notify-send"):
-            return "suppressed: notify-send is not installed"
         now = time.monotonic()
         wid = str(window.id)
-        # A new error report is a different occurrence. The 10 s cooldown is for a repeated needs-you, not a second failure.
-        if state != "error" and now - _RT.notified.get(wid, -1e9) < NOTIFY_EVERY:
+        # Inbox events already merge duplicates. Distinct events may replace a notice immediately.
+        if not event_id and state != "error" and now - _RT.notified.get(wid, -1e9) < NOTIFY_EVERY:
             return f"suppressed: this window was notified less than {int(NOTIFY_EVERY)} s ago"
-        if not _within_budget(now):
-            return "suppressed: global notification rate limit"
+        if held := _notices().within_budget(_RT, wid, now):
+            return held
         _RT.notified[wid] = now
         suffix, default_body, urgency, category = _TEXT[state]
-        private = _private()
+        private = private or _private()
         agents = _mods()[0]
-        shown = agents.strip_agent_prefix(agents.strip_title_prefix(window.title or ""), agent) or agent or "agent"
-        title = _plain(agent if private and agent else shown, 60)
+        tab = "" if private else agents.strip_agent_prefix(agents.strip_title_prefix(window.title or ""), agent)
+        title = _plain(tab or agent or "agent", 60)
         body = _plain(default_body if private else (detail or default_body), 120)
-        try:
-            from kitty.fast_data_types import get_boss
-            socket = getattr(get_boss(), "listening_on", "") or ""
-        except Exception:
-            socket = ""
-        brand = ""
-        try:
-            brand = agents.brand_of(agent)
-        except Exception:
-            brand = ""
-        track_child(subprocess.Popen(
-            [_helper(), socket, wid, str(os.getpid()), urgency, category, _icon(agent), f"{title} {suffix}", body,
-             event_id or "", agent or "", brand, state or "", origin if origin in ("agent", "tool") else "agent"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True))
-        return "sent"
+        outcome, helper = _notices().show(_RT, [
+            _helper(), _notices().address(), wid, str(os.getpid()), urgency, category, _icon(agent), f"{title} {suffix}", body,
+            event_id or "", agent or "", agents.brand_of(agent), state or "", origin if origin in ("agent", "tool") else "agent"])
+        track_child(helper)
+        return outcome
     except Exception:
         return "error: could not start the notifier"
 

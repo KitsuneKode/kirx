@@ -11,8 +11,7 @@ slang() {
 }
 case "$1" in
   deps)
-    sudo apt-get update -qq
-    sudo apt-get install -y -qq xvfb xdotool x11-utils imagemagick libxfixes3 bc jq fzf less htop neovim fontconfig dbus \
+    bash "$(dirname "$0")/ci-apt.sh" xvfb xdotool x11-utils imagemagick libxfixes3 bc jq fzf less htop neovim fontconfig dbus \
       python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0 \
       build-essential pkg-config python3-dev libpng-dev liblcms2-dev libharfbuzz-dev libfontconfig-dev libssl-dev libxxhash-dev libcairo2-dev \
       libdbus-1-dev libxcursor-dev libxrandr-dev libxi-dev libxinerama-dev libgl1-mesa-dev libxkbcommon-x11-dev libx11-xcb-dev \
@@ -52,7 +51,7 @@ case "$1" in
     "$launcher/kitty" +runpy 'import cairo, gi; gi.require_version("PangoCairo", "1.0"); gi.require_version("Rsvg", "2.0"); from gi.repository import PangoCairo, Rsvg'
     echo "$launcher" >> "$GITHUB_PATH"
     # The first X server on a cold machine can take longer than a rig waits. Start one here so the rest are quick.
-    Xvfb -displayfd 3 -screen 0 800x600x24 3>"$RUNNER_TEMP/display" >"$RUNNER_TEMP/xvfb.log" 2>&1 & xvfb=$!
+    bash tests/xvfb.sh -screen 0 800x600x24 3>"$RUNNER_TEMP/display" >"$RUNNER_TEMP/xvfb.log" 2>&1 & xvfb=$!
     for _ in {1..600}; do [[ -s $RUNNER_TEMP/display ]] && break; sleep .1; done
     kill "$xvfb"
     [[ -s $RUNNER_TEMP/display ]] || { cat "$RUNNER_TEMP/xvfb.log"; exit 1; }

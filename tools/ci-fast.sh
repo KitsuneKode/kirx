@@ -11,9 +11,11 @@ case "$1" in
     shellcheck -S error "${files[@]}"
     ;;
   rust)
-    cargo test --locked --manifest-path native/cards-encode/Cargo.toml
-    cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml
-    cargo test --locked --manifest-path native/rex-attach/Cargo.toml
+    cargo test --locked --manifest-path native/Cargo.toml
+    cargo build --locked --release --manifest-path native/Cargo.toml -p kirx-hooks
+    cargo build --locked --release --manifest-path native/Cargo.toml -p kirx-state --example write_fixture
+    python3 tests/conformance_hooks.py
+    KIRX_NATIVE_HOOKS=python bash tests/test_mux_status.sh
     cargo build --locked --release --manifest-path native/rex-attach/Cargo.toml
     KIRX_REX_ATTACH=python python3 tests/conformance_rexattach.py
     KIRX_REX_ATTACH=native python3 tests/conformance_rexattach.py

@@ -30,7 +30,7 @@ promotions:
     lastReviewed: "2026-10-03"
   - agentPath: CONTRIBUTING.md
     publishedPath: docs/developer/contribute.mdx
-    lastReviewed: "2026-10-03"
+    lastReviewed: "2027-01-02"
   - agentPath: docs/testing.md
     publishedPath: docs/developer/testing.mdx
     lastReviewed: "2026-10-03"
