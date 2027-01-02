@@ -58,7 +58,7 @@ impl Input {
         self.flush = None;
         self.discard = self.paste || !self.tail.is_empty();
         self.passed = self.tail.len();
-        self.cut = self.discard;
+        self.cut = self.paste || self.tail.len() > 1; // one byte of it is the Escape key
     }
     pub fn sending_paste(&self) -> bool {
         self.paste && !self.discard
@@ -129,7 +129,7 @@ impl Input {
             self.flush = None;
         } else if offline {
             self.discard = true;
-            self.cut = true;
+            self.cut |= self.tail.len() > 1;
             self.passed = self.tail.len();
         } else if !self.discard && !bytes.is_empty() {
             self.flush = Some(now + Duration::from_millis(50));
@@ -258,5 +258,17 @@ fn paste_at_every_split() {
             assert!(sent == want, "{row} at {i}");
             assert_eq!(keys.feed(b"z", true), ("z".into(), false, false));
         }
+    }
+}
+
+#[test]
+fn escape_before_a_drop_is_no_cut_paste() {
+    for offline in [false, true] {
+        let mut keys = Input::default();
+        keys.keys(b"\x1b", Instant::now(), offline);
+        keys.interrupt();
+        assert!(!keys.cut);
+        keys.keys(b"[200~rm", Instant::now(), false); // it was the start of a paste after all
+        assert!(keys.cut);
     }
 }

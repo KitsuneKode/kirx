@@ -28,7 +28,8 @@ def far_rex(body):
     path = LAB + "/x/bin/rex"
     os.unlink(path)
     with open(path, "w") as f:
-        f.write("#!/bin/sh\n" + body + "\n")
+        # Both machines have this PATH. The keeper asks the rex of its own one only for the saved machines: there are none.
+        f.write('#!/bin/sh\ncase "$*" in *" hosts "*) exit 1;; esac\n' + body + "\n")
     os.chmod(path, 0o755)
 
 

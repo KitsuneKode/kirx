@@ -146,6 +146,15 @@ class TerminalTests(unittest.TestCase):
                 self.assertEqual((a + b).encode(), want, (row, i))
                 self.assertEqual(keys.feed(b"z", 20), ("z", False), (row, i))
 
+    def test_escape_before_a_drop_is_no_cut_paste(self):
+        for offline in (False, True):
+            keys = rex.TerminalInput()
+            keys.feed(b"\x1b", 0, offline=offline)
+            keys.interrupt()
+            self.assertFalse(keys.cut)
+            keys.feed(b"[200~rm", 1)                       # it was the start of a paste after all
+            self.assertTrue(keys.cut)
+
     def test_lone_detach_key_is_forwarded(self):
         keys = rex.TerminalInput()
         self.assertEqual(keys.feed(b"\x1c", 0), ("", False))

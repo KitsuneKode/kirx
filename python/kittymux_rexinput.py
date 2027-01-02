@@ -52,7 +52,7 @@ class TerminalInput:
         self.forget_keys()
         self.discard = self.paste or bool(self.buffer)
         self.passed = len(self.buffer)
-        self.cut = self.discard
+        self.cut = self.paste or len(self.buffer) > 1     # one byte of it is the Escape key
 
     def wait_for_key(self, stdin):
         """Consume a cut paste here too, before returning the terminal to the shell."""
@@ -114,7 +114,8 @@ class TerminalInput:
         self.passed = max(0, self.passed - pos)
         if self.buffer and not self.paste:
             if offline:
-                self.discard = self.cut = True
+                self.discard = True
+                self.cut |= len(self.buffer) > 1
                 self.passed = len(self.buffer)
             elif payload:
                 self.flush_by = now + 0.05
