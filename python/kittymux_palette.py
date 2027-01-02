@@ -567,7 +567,7 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         return None
     op = obj.get("op")
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
-    if in_kitty and op in ("kept-idle", "kept-on", "kept-off"):
+    if in_kitty and op in ("kept-on", "kept-off"):
         return {"op": op}
     if in_kitty and op == "kept-end":
         pid, start = obj.get("pid"), obj.get("start")

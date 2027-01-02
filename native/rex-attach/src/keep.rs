@@ -9,7 +9,7 @@
 //! terminal is written down. Then it gets the folder, the command and this tab's environment in one piece and becomes the
 //! command. If it does not get all of it, it ends, and the command runs here. Nothing of this is ever in a file.
 use crate::{
-    control::{matches, rows, Control, Heard, TERM},
+    control::{rows, Control, Heard},
     deadline, default_socket, patience, tty,
     wire::Endpoint,
     Client, Error, Result, HURRY,
@@ -39,7 +39,7 @@ const NOTE: &str = "KIRX_NOTE";
 /// Set for the program of a kept terminal: its Rex session. Whoever finds such a program without a file knows it is ours.
 const MARK: &str = "KIRX_KEPT";
 /// Everything up to the start of the command, whatever goes wrong. A server on this computer needs about 10 ms.
-const PATIENCE: Duration = Duration::from_millis(800);
+pub const PATIENCE: Duration = Duration::from_millis(800);
 /// After a failure nobody waits again for this long. `kirx` clears it when the server answers.
 const REST: Duration = Duration::from_secs(60);
 /// What Rex sets for its own terminals and a program should still see.
@@ -300,20 +300,19 @@ fn started(pid: u32) -> Option<u64> {
 pub struct View {
     file: fs::File,
     path: PathBuf,
-    server: String,
+    pub server: String,
     session: String,
     block: String,
     pid: u32,
     start: u64,
     cwd: Option<PathBuf>,
-    /// The last thing its shell said: it is at its prompt.
-    prompt: Option<bool>,
 }
 impl View {
     /// The file when nobody else shows this block.
-    fn take(block: &str, new: bool) -> Option<(fs::File, PathBuf)> {
-        let id = block.rsplit(':').next().filter(|b| plain_id(b))?;
-        let path = runtime_dir("views")?.join(id);
+    fn take(block: &str, new: bool) -> Result<(fs::File, PathBuf)> {
+        let none = Error::Protocol("no private runtime folder");
+        let id = block.rsplit(':').next().filter(|b| plain_id(b));
+        let path = runtime_dir("views").ok_or(none)?.join(id.ok_or(none)?);
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -321,8 +320,7 @@ impl View {
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
-            .open(&path)
-            .ok()?;
+            .open(&path)?;
         // A record lock, because others can ask for it without taking it for a moment (kittymux_kept.py does).
         let mut lock: libc::flock = unsafe { std::mem::zeroed() };
         lock.l_type = libc::F_WRLCK as _;
@@ -330,10 +328,10 @@ impl View {
         // SAFETY: the descriptor is ours and open, and the structure is complete: the whole file.
         (unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock) } == 0)
             .then_some((file, path))
+            .ok_or(TAKEN)
     }
     fn new(made: Made, server: &str, pid: u32) -> Result<Self> {
-        let none = Error::Protocol("no private runtime folder");
-        let (file, path) = Self::take(&made.block, true).ok_or(none)?;
+        let (file, path) = Self::take(&made.block, true)?;
         let mut view = View {
             file,
             path,
@@ -343,21 +341,19 @@ impl View {
             pid,
             start: started(pid).ok_or(Error::Gone)?,
             cwd: None,
-            prompt: None,
         };
         view.write()?;
         Ok(view)
     }
-    fn write(&mut self) -> Result<()> {
+    pub fn write(&mut self) -> Result<()> {
         let mut text = format!(
-            "BLOCK={}\nSESSION={}\nSERVER={}\nPID={}\nSTART={}\nVIEWER={}\nPROMPT={}\n",
+            "BLOCK={}\nSESSION={}\nSERVER={}\nPID={}\nSTART={}\nVIEWER={}\n",
             self.block,
             self.session,
             self.server,
             self.pid,
             self.start,
             std::process::id(),
-            self.prompt.map_or("", |p| if p { "1" } else { "0" }),
         );
         // Programs in the terminal know the kitty they were started in. This says which pane shows them now.
         for name in [
@@ -382,14 +378,6 @@ impl View {
         let id = self.block.rsplit(':').next().unwrap_or_default();
         let value = format!("{id}:{}:{}", self.pid, self.start);
         kirx_kitty::user_var("kittymux_kept", value.as_bytes())
-    }
-    /// What the shell said last, for whoever asks when nobody watches any more.
-    pub fn prompts(&mut self, prompt: Option<bool>) -> Result<()> {
-        if prompt == self.prompt {
-            return Ok(());
-        }
-        self.prompt = prompt;
-        self.write()
     }
     pub fn alive(&self) -> bool {
         started(self.pid) == Some(self.start)
@@ -425,11 +413,11 @@ pub fn claim(block: &str) -> Result<Option<fs::File>> {
         return Ok(None);
     };
     match View::take(block, false) {
-        Some((file, _)) => Ok(Some(file)),
-        None if path.exists() => Err(Error::Protocol(
+        Ok((file, _)) => Ok(Some(file)),
+        Err(_) if path.exists() => Err(Error::Protocol(
             "This terminal is open in another window already.",
         )),
-        None => Ok(None),
+        Err(_) => Ok(None),
     }
 }
 
@@ -457,102 +445,38 @@ fn call(rex: &mut Control, method: &'static str, payload: Value) -> Result<Value
     }
 }
 
-/// The same terminal again, if it still runs and nobody shows it. Otherwise `note` is what to say about it.
-fn again(
-    rex: &mut Control,
-    was: &Was,
-    server: &str,
-    note: &mut &str,
-    spare: &mut Vec<Value>,
-) -> Option<View> {
-    let session = env_of(was.pid, MARK).filter(|_| was.alive());
-    if !runtime_dir("views")?.join(&was.block).exists() && session.is_none() {
-        *note = OVER; // closed on purpose, or the computer started again since
-    }
+/// The terminal that was here, which still runs: this pane's alone from now on, whether Rex answers or not.
+fn again(was: &Was, server: &str) -> Result<View> {
+    let session = env_of(was.pid, MARK);
     let (mut file, path) = View::take(&was.block, session.is_some())?;
     // Through this one descriptor: closing any other one of the same file would give up the lock.
     let mut text = String::new();
-    file.read_to_string(&mut text).ok()?;
+    file.read_to_string(&mut text)?;
     let line = |name: &str| {
         let value = text
             .lines()
             .find_map(|l| l.strip_prefix(name)?.strip_prefix('='));
         value.map(str::to_owned)
     };
-    // One that never was written down says itself where it is.
-    let session = line("SESSION").or(session)?;
-    let block = line("BLOCK").unwrap_or(format!("block:{}", was.block));
-    let view = call(rex, "session.attach", json!({"session_id":session}));
-    if !was.alive() {
-        let _ = fs::remove_file(&path);
-        *note = ENDED;
-        spare.push(json!({"session_id":session,"block_id":block}));
-        return None;
-    }
-    rows(&view.ok()?["view"]["windows"])
-        .iter()
-        .flat_map(|w| rows(&w["layers"]))
-        .flat_map(|l| rows(&l["blocks"]))
-        .find(|b| b["creator_name"] == TERM && matches(b, "block_id", &block))?;
-    let mut view = View {
+    Ok(View {
         file,
         path,
         server: line("SERVER").unwrap_or(server.into()),
-        session,
-        block,
+        // One that never was written down says itself where it is.
+        session: line("SESSION").or(session).ok_or(Error::Gone)?,
+        block: line("BLOCK").unwrap_or(format!("block:{}", was.block)),
         pid: was.pid,
         start: was.start,
         cwd: None,
-        prompt: None,
-    };
-    view.write().ok()?;
-    Some(view)
+    })
 }
-/// Rex starts again with a new shell in place of each terminal it had. This pane has its own, so the one in its place goes,
-/// when it is certain that nobody was ever in it: a shell that Rex started as it began, with no child, whose terminal was
-/// never read. Anything else stays and is listed. False: not now, and perhaps in a moment, when that shell has started.
-pub fn unused(mut ask: impl FnMut(&'static str, Value) -> Result<Value>, target: &Value) -> bool {
-    let mut about = target.clone();
-    about["args"] = json!({});
-    let Ok(process) = ask("com.superlogical.terminal.process", about) else {
-        return true;
+/// What to say of one that runs no more. Without its file it was closed on purpose, or the computer started again since.
+fn ended(was: &Was) -> &'static str {
+    let Ok((_, path)) = View::take(&was.block, false) else {
+        return OVER;
     };
-    let Some(pid) = process["child"]["pid"].as_u64() else {
-        return false;
-    };
-    let pid = pid as u32;
-    let fresh = || {
-        let (start, server) = (started(pid)?, started(parent(pid)?)?);
-        // SAFETY: only reads a number.
-        let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
-        let up = fs::read_to_string("/proc/uptime").ok()?;
-        let up: i64 = up.split('.').next()?.parse().ok()?;
-        let now = std::time::UNIX_EPOCH.elapsed().ok()?.as_secs() as i64;
-        let born = now - up + (start / ticks) as i64;
-        let read = fs::metadata(format!("/proc/{pid}/fd/0")).ok()?.atime();
-        let none = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).ok()?;
-        let shell = fs::read_to_string("/etc/shells").ok()?;
-        let exe = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
-        let exe = exe.file_name()?.to_str()?;
-        let shell = shell.lines().any(|l| l.rsplit('/').next() == Some(exe));
-        Some(
-            start.saturating_sub(server) < 60 * ticks
-                && read - born < 10
-                && none.is_empty()
-                && shell,
-        )
-    };
-    fresh() == Some(true) && ask("block.close", target.clone()).is_ok()
-}
-fn parent(pid: u32) -> Option<u32> {
-    let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
-    let tail = &stat[memchr::memrchr(b')', &stat)? + 4..];
-    std::str::from_utf8(tail)
-        .ok()?
-        .split(' ')
-        .next()?
-        .parse()
-        .ok()
+    let _ = fs::remove_file(path);
+    ENDED
 }
 /// One variable a program was started with.
 fn env_of(pid: u32, name: &str) -> Option<String> {
@@ -598,32 +522,11 @@ fn terminal(rex: &mut Control, layout: &Value, label: &str) -> Result<Made> {
     Err(Error::Protocol("Rex has no room for another terminal"))
 }
 
-/// The pane as the viewer of its terminal. An error means that the command has not been started and never will be.
-fn begin(
-    keep: &Keep,
-    server: &str,
-    cli: &str,
-    mut note: &str,
-    spare: &mut Vec<Value>,
-) -> Result<Client> {
+/// The pane as the viewer of a new terminal. An error means that the command has not been started and never will be.
+fn begin(keep: &Keep, server: &str, cli: &str, note: &str) -> Result<Client> {
     HURRY.set(Some(Instant::now() + PATIENCE));
     let endpoint = Endpoint::parse(server)?;
     let (mut rex, _) = Control::open(&endpoint, None, &Value::Null)?;
-    if let Some(was) = &keep.was {
-        let mut over = "";
-        if let Some(view) = again(&mut rex, was, server, &mut over, spare) {
-            return Client::watch(endpoint, rex, view);
-        }
-        if was.alive() {
-            return Err(TAKEN); // never twice, and never its command a second time
-        }
-        if keep.shell && note.is_empty() {
-            note = over; // an agent's own prompt says it
-        }
-    }
-    if keep.only {
-        return Err(Error::Gone);
-    }
     let none = Error::Protocol("no private runtime folder");
     let door = Door::open().ok_or(none)?;
     let exe = env::current_exe()?;
@@ -648,28 +551,19 @@ fn begin(
     let (mut guest, pid) = door.answer()?;
     client.show(View::new(made, server, pid)?)?;
     guest.write_all(&orders)?;
-    client.spare = std::mem::take(spare);
-    if !client.spare.is_empty() {
-        client.look = Some((Instant::now() + Duration::from_millis(500), 4));
-    }
+    HURRY.set(None);
     Ok(client)
 }
 
 const ENDED: &str = "Rex stopped. What ran here has ended.";
-const RUNS: &str = "Rex does not answer. What ran here goes on, and is listed under Still running.";
+const RUNS: &str = "What ran here goes on, and is listed under Still running.";
 const OVER: &str = "What ran here has ended.";
 const TAKEN: Error = Error::Protocol("What ran here is open in another window.");
 
-/// An ordinary pane after all, which says what became of the one it stands for.
+/// An ordinary pane after all.
 fn without_rex(keep: &Keep, note: &str) -> ! {
-    if keep.was.as_ref().is_some_and(Was::alive) {
-        say(if note.is_empty() { RUNS } else { note });
-        ordinary(&[]) // never the command: it would be there twice
-    }
     if !note.is_empty() {
         say(note);
-    } else if keep.shell && keep.was.is_some() {
-        say(OVER);
     }
     ordinary(&keep.command)
 }
@@ -683,67 +577,82 @@ pub fn keep(cli: String, args: impl Iterator<Item = OsString>) -> ! {
         std::process::exit(2)
     };
     let server = keep.server.clone().unwrap_or_else(default_socket);
-    let rest = resting(&server);
-    let recent = rest
-        .as_ref()
-        .filter(|p| !fs::read_to_string(p).is_ok_and(|why| why.contains("ConnectionRefused")))
-        .and_then(|p| fs::metadata(p).ok()?.modified().ok()?.elapsed().ok());
-    let runs = keep.was.as_ref().is_some_and(Was::alive);
-    let rested = recent.is_none_or(|t| t > REST);
     let local = matches!(Endpoint::parse(&server), Ok(Endpoint::Unix(_)));
-    if !local || !(rested || runs) {
-        without_rex(&keep, "")
-    }
-    let (mut note, mut spare) = ("", Vec::new());
     loop {
-        let mut client = match begin(&keep, &server, &cli, note, &mut spare) {
-            Ok(client) => client,
+        let mut note = "";
+        if let Some(was) = keep.was.take() {
+            let shown = match was.alive() {
+                true => again(&was, &server).and_then(Client::watch),
+                false => Err(Error::Gone),
+            };
+            match shown {
+                Ok(client) => {
+                    live(client, &mut keep);
+                    continue;
+                }
+                Err(Error::Detach) => std::process::exit(0),
+                Err(err) if was.alive() => {
+                    // Another window shows it, or Rex has no terminal for it. Never the command: it would be there twice.
+                    say(match err {
+                        Error::Protocol(why) => why,
+                        _ => RUNS,
+                    });
+                    ordinary(&[])
+                }
+                Err(_) => {
+                    let why = ended(&was);
+                    note = if keep.shell { why } else { "" }; // an agent's own prompt says it
+                }
+            }
+        }
+        let rest = resting(&server);
+        let resting = rest
+            .as_ref()
+            .filter(|p| !fs::read_to_string(p).is_ok_and(|why| why.contains("ConnectionRefused")))
+            .and_then(|p| fs::metadata(p).ok()?.modified().ok()?.elapsed().ok())
+            .is_some_and(|since| since <= REST);
+        if keep.only || !local || resting {
+            without_rex(&keep, note)
+        }
+        match begin(&keep, &server, &cli, note) {
+            Ok(client) => live(client, &mut keep),
             Err(err) => {
-                match (err, rest) {
-                    (Error::Gone, _) => (),
-                    (Error::Protocol(why), _) if keep.was.as_ref().is_some_and(Was::alive) => {
-                        without_rex(&keep, why)
-                    }
-                    // Rex is well, and this one terminal is not.
-                    (Error::Rejected(_) | Error::Declined(..), _) if runs => (),
-                    (err, Some(rest)) => {
-                        let _ = fs::remove_file(&rest);
-                        let _ = write_private(&rest, format!("{err:?}").as_bytes());
-                    }
-                    _ => (),
+                if let Some(rest) = rest {
+                    let _ = fs::remove_file(&rest);
+                    let _ = write_private(&rest, format!("{err:?}").as_bytes());
                 }
                 without_rex(&keep, note)
             }
-        };
-        HURRY.set(None);
-        let result = client.stay();
-        client.close();
-        let view = client.kept.take().unwrap();
-        spare = std::mem::take(&mut client.spare);
-        drop(client); // the terminal is as it was before
-        match result {
-            Err(Error::Gone) => (),
-            Ok(code) => {
-                let _ = fs::remove_file(&view.path);
-                std::process::exit(code)
-            }
-            Err(_) => std::process::exit(0),
         }
-        // The server went away and took the program with it. The pane stays what it was: a shell, in the same folder.
-        note = ENDED;
-        if !keep.shell {
-            keep.shell = true;
-            keep.command.clear();
-        }
-        if let Some(cwd) = &view.cwd {
-            let _ = env::set_current_dir(cwd);
-        }
-        keep.was = Some(Was {
-            block: view.block.rsplit(':').next().unwrap_or_default().into(),
-            pid: view.pid,
-            start: view.start,
-        });
     }
+}
+/// Until its program ends, and this pane with it. It comes back when the server took the program along: then the pane stays what
+/// it was, a shell in the same folder.
+fn live(mut client: Client, keep: &mut Keep) {
+    let result = client.stay();
+    client.close();
+    let view = client.kept.take().unwrap();
+    drop(client); // the terminal is as it was before
+    match result {
+        Err(Error::Gone) => (),
+        Ok(code) => {
+            let _ = fs::remove_file(&view.path);
+            std::process::exit(code)
+        }
+        Err(_) => std::process::exit(0),
+    }
+    if !keep.shell {
+        keep.shell = true;
+        keep.command.clear();
+    }
+    if let Some(cwd) = &view.cwd {
+        let _ = env::set_current_dir(cwd);
+    }
+    keep.was = Some(Was {
+        block: view.block.rsplit(':').next().unwrap_or_default().into(),
+        pid: view.pid,
+        start: view.start,
+    });
 }
 
 /// A program that prints without a pause leaves no gap to take a picture in. Its terminal holds it for these few

@@ -117,7 +117,7 @@ def _launch(words: list[str], agents: dict, records: dict) -> list[str]:
             number = json.loads(word.removeprefix(resume.UNSERIALIZE)).get("id")
             new += [resume.UNSERIALIZE + json.dumps({"id": number})] if type(number) is int else []
         elif word.startswith("--env="):
-            new += [word] if name == K.WAS and K._WAS.fullmatch(value) or K.SAFE.fullmatch(name) else []
+            new += [word] if name == K.WAS and K._WAS.fullmatch(value) else []
         elif LOOK.fullmatch(word) or ask and word.startswith(("--var=kittymux_agent=", "--var=kittymux_resume=", "--var=kittymux_sid=")):
             new.append(word)
     return new + ask
@@ -146,8 +146,11 @@ def question(command: list[str], cwd: str, agents: dict, records: dict) -> list[
 def claim(what: str, env=None) -> bool:
     """This kitty, and no other, opens what `what` left, for as long as it lives."""
     where = os.path.join((os.environ if env is None else env)["XDG_RUNTIME_DIR"], "kirx", "claims")
-    os.makedirs(where, mode=0o700, exist_ok=True)
-    fd = os.open(os.path.join(where, what), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        os.makedirs(where, mode=0o700, exist_ok=True)
+        fd = os.open(os.path.join(where, what), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        return True                                          # no room for the note: each terminal still has a lock of its own
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -213,9 +216,14 @@ def conf(sdir: str, env=None) -> str:
         if not os.path.exists("/proc/" + old.rsplit("-", 1)[1]):
             shutil.rmtree(old, ignore_errors=True)
     path = os.path.join(env["XDG_RUNTIME_DIR"], "kirx", f"open-{os.getpid()}", NAME)
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as f:
-        f.write(text)
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as f:
+            f.write(text)
+    except OSError:                                          # a full disk must not hide what still runs: memory then, for as long as kitty lives
+        fd = os.memfd_create("kirx")
+        os.write(fd, text.encode())
+        path = f"/proc/self/fd/{fd}"
     # Until its own first save this is this kitty's layout too: closed in its first seconds, it must come back the same. What names no
     # terminal yet gets one as it opens, and its own view file says so.
     text = without(text, lambda block: not block)

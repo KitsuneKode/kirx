@@ -212,58 +212,29 @@ class Ending(Folder):
         except (ProcessLookupError, ChildProcessError):
             pass
 
-    def seen(self, ident, pid, prompt=1, **more):
-        """As its viewer wrote it down when it last saw a prompt or a command."""
-        self.view(ident, pid, **({"PROMPT": prompt} if prompt is not None else {}), **more)
-        return K.read(str(self.dir / "kirx/views" / ident))
+    def test_a_shell_that_waits_for_an_answer_is_not_called_idle_or_ended(self):
+        """Nobody can tell it from one at its prompt (`read -e` edits the line as a prompt does), so nothing here says or does so."""
+        pid = self.bash("read -e -p 'Active task ' x")
+        self.view(ONE, pid, PROMPT=1)                                                    # as an older viewer wrote it
+        row, = left.kept_items()
+        self.assertEqual((row["title"], row["detail"]), ("bash", ""))
+        run = lambda *args: subprocess.run([ROOT / "bin/kirx", "left", *args], env={**os.environ, "KITTYMUX_STATE": str(self.dir)}, capture_output=True, text=True)
+        self.assertEqual((run("end", "idle").returncode, "prompt" in run().stdout), (2, False))
+        self.assertIsNone(palette.validate_action({"op": "kept-idle"}, in_kitty=True))
+        self.assertTrue(P.alive(pid, K.read(str(self.dir / "kirx/views" / ONE))["start"]))
 
-    def test_idle_is_a_shell_at_its_prompt_by_every_sign(self):
-        for script, prompt, idle in (((), 1, True), (("sleep 60",), 0, False), (("sleep 60",), 1, False), (("sleep 60 &",), 1, False),
-                                     ((), 0, False), ((), None, False),                       # the shell never said so
-                                     (("read -s -p 'Passphrase: ' x",), 1, False), (("read -e x",), 0, False)):
-            pid = self.bash(*script)
-            with self.subTest(script=script, prompt=prompt):
-                self.assertEqual(K.idle(self.seen(ONE, pid, prompt)), idle)
+    def test_nothing_that_a_window_shows_is_ended(self):
         pid = self.bash()
-        view = self.seen(ONE, pid)
-        self.assertFalse(K.idle({**view, "since": view["since"] - 30}))                 # somebody typed after the prompt was seen
-        p = self.start("sleep", "60")
-        self.assertFalse(K.idle(self.seen(TWO, p.pid)))                                  # an agent that waits is not a shell
-
-    def test_a_script_that_waits_for_a_passphrase_is_never_ended(self):
-        waits, idle = self.bash("read -s -p 'Passphrase: ' x"), self.bash()
-        for ident, pid in ((ONE, waits), (TWO, idle)):
-            self.seen(ident, pid)
-        got = subprocess.run([ROOT / "bin/kirx", "left", "end", "idle"], env={**os.environ, "KITTYMUX_STATE": str(self.dir)}, capture_output=True, text=True)
-        self.assertEqual((got.returncode, got.stdout.count("ended")), (0, 1), got.stderr)
-        self.assertEqual([v["id"] for v in K.alone()], [ONE])
-
-    def test_nothing_ends_by_itself_and_nothing_that_a_window_shows(self):
-        self.assertFalse(hasattr(K, "tidy") or hasattr(K, "tend"))
-        pid = self.bash()
-        view = self.seen(ONE, pid)
-        os.utime(self.dir / "kirx/views" / ONE, (1, 1))                                  # for years
-        viewer = self.hold(self.dir / "kirx/views" / ONE)                                # opened since the list was drawn
+        path = self.view(ONE, pid)
+        view = K.read(str(path))
+        self.hold(path)                                                                  # opened since the list was drawn
         self.assertFalse(K.finish(view))
-        viewer.kill()
-        viewer.wait()
-        self.assertFalse(K.finish(view, only_idle=True))                                 # and it is looked at once more
         self.assertTrue(P.alive(pid, view["start"]))
 
-    def test_still_running_has_old_idle_shells_first_and_ends_them_all(self):
-        import kittymux_kept
-        two = [self.bash(), self.bash()]
-        for n, (ident, pid) in enumerate(((ONE, two[0]), (TWO, two[1]), (THREE, self.start("sleep", "60").pid))):
-            self.seen(ident, pid, 1 if n < 2 else 0)
-            os.utime(self.dir / "kirx/views" / ident, (time.time() - n,) * 2)
-        rows = left.kept_items()
-        self.assertEqual([(r["title"], r["detail"].split(",")[0]) for r in rows],
-                         [("bash", "at its prompt"), ("bash", "at its prompt"), ("End all idle", "2 shells at the prompt"), ("sleep", "running")])
-        self.assertEqual([r["stop"]["pid"] for r in rows[:2]], two[::-1])
-        self.assertEqual(rows[1]["detail"], "at its prompt")                             # no age yet, and no comma for it
-        boss, action = mock.Mock(), palette.validate_action(rows[2]["action"], in_kitty=True)
-        kittymux_kept.act(boss, action)
-        self.assertEqual(boss.run_background_process.call_args.args[0][1:], ["left", "end", "idle"])
+    def test_still_running_has_the_oldest_first(self):
+        for n, ident in enumerate((ONE, TWO)):
+            os.utime(self.view(ident, self.start("sleep", "60").pid), (time.time() - n * 60,) * 2)
+        self.assertEqual([r["action"]["block_id"] for r in left.kept_items()], ["block:" + TWO, "block:" + ONE])
 
     def test_still_running_lists_what_is_kept_and_can_end_it(self):
         pid = self.start("sleep", "60", cwd=self.dir).pid
@@ -271,7 +242,7 @@ class Ending(Folder):
         with mock.patch.object(K, "views", wraps=K.views):
             row, = left.page(str(self.dir), lambda: [], "1")
         start = P.read(pid).start
-        self.assertEqual((row["group"], row["title"], row["detail"], row["right"]), ("Kept running", "sleep", "running", palette.middle(self.dir.name, 18)))
+        self.assertEqual((row["group"], row["title"], row["detail"], row["right"]), ("Kept running", "sleep", "", palette.middle(self.dir.name, 18)))
         self.assertEqual(row["stop"], {"op": "kept-end", "pid": pid, "start": start})
         for action in (row["action"], row["stop"]):
             self.assertEqual({k: v for k, v in palette.validate_action(action, in_kitty=True).items()}, action)
@@ -353,7 +324,7 @@ class Closing(Folder):
             with mock.patch.dict(os.environ, {"KITTYMUX_STATE": str(self.dir / "state")}), mock.patch.object(K, "front", return_value=self.pid):
                 got = K._as_launch_command(lambda w, o: list(line))(self.window, ours)
             self.assertNotIn(secret, " ".join(got))
-            self.assertEqual([t for t in got if t.startswith("--env=") and K.WAS not in t], ["--env=LANG=C", "--env=EDITOR=vi"])
+            self.assertEqual([t for t in got if t.startswith("--env=") and K.WAS not in t], [])
 
 
 @unittest.skipUnless(shutil.which("kitty"), "needs kitty")
@@ -504,7 +475,7 @@ class Reopen(Folder):
                 (["--cwd=/a", "sh", "-c", "touch /x", "resume-prompt"], ["--cwd=/a"]),              # the reviewer's way in
                 (["--cwd=/a", "/x/bin/kittymux", "resume-prompt", *shlex.split(evil)], ["--cwd=/a"]),       # right in shape, and nobody knows the conversation
                 (["--watcher=/x.py", "--hold", "--allow-remote-control", "--remote-control-password=p x", "--env=A=b", "--env=LANG=C", "--type=background", "--cwd=/a", "--title=t"],
-                 ["--env=LANG=C", "--cwd=/a", "--title=t"])):
+                 ["--cwd=/a", "--title=t"])):
             with self.subTest(line=line):
                 self.assertEqual(R.inert(shlex.join(["launch", *line]) + "\ninclude /x\nlayout tall\n"), shlex.join(["launch", *opened]) + "\nlayout tall\n")
         self.assertEqual(R.inert("launch 'half a quote\n"), "launch\n")
@@ -540,6 +511,14 @@ class Reopen(Folder):
             time.sleep(.01)
         saved = own.read_text().split("\n", 1)[1]
         self.assertEqual((saved, "new_tab plain" in opened), (opened.partition("new_tab plain")[0], True))
+
+    def test_a_full_runtime_folder_does_not_hide_what_runs(self):
+        self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty)
+        (self.dir / "kirx").chmod(0o500)                                       # nothing new can be made there
+        self.addCleanup((self.dir / "kirx").chmod, 0o700)
+        with mock.patch.object(R, "plain_start", return_value=True), mock.patch("kittymux_sessionfile.publish"):
+            line = R.conf(str(self.dir), {"REX_SERVER": "unix:///nowhere", "XDG_RUNTIME_DIR": str(self.dir), "KITTY_CONFIG_DIRECTORY": str(self.dir), "KITTYMUX_REX_PERSIST": "1"})
+        self.assertIn(ONE, Path(line.split()[1]).read_text())
 
     def test_who_starts_kitty_for_something_gets_that(self):
         for argv, plain in ((["kitty"], True), (["kitty", "-o", "a=b", "--start-as=maximized"], True), (["kitty", "nvim"], False), (["kitty", "-d", "/x"], False),

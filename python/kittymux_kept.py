@@ -28,10 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 CLIENT = os.path.join(ROOT, "native", "target", "release", "kirx-rex-attach")
 PACE = (2.0, 10.0)                   # the layout is saved this long after a change, this far apart: the next kitty opens it by itself
 USAGE = b"[--was BLOCK:PID:START] [--only]"                  # in the client's help: an older one cannot do all of this
-SAFE = re.compile(r"LANG|LANGUAGE|LC_[A-Z]+|TZ|EDITOR|VISUAL|NO_COLOR|FORCE_COLOR|CLICOLOR|COLORTERM|CLAUDE_CONFIG_DIR|CODEX_HOME")
-# the only variables of a pane that a saved layout may hold: anything else may be a secret
 CLI = os.path.join(ROOT, "bin", "kittymux")
-QUIET_S = 10                         # the kernel writes down the use of a terminal to 8 seconds
 _ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 _WAS = re.compile(r"([0-9A-Za-z-]{1,64}):(\d{1,10}):(\d{1,20})")
 
@@ -126,8 +123,7 @@ def folder(env=None) -> str:
 
 
 def read(path: str) -> dict | None:
-    """One view file, or None when it is not one of ours. `shown`: a viewer has it open. `alive`: its program runs. `prompt`: the last thing
-    the viewer saw was a shell's prompt."""
+    """One view file, or None when it is not one of ours. `shown`: a viewer has it open. `alive`: its program runs."""
     try:
         with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as f:
             return _parse(f, path)
@@ -146,7 +142,7 @@ def _parse(f, path: str) -> dict | None:
         out = {"id": os.path.basename(path), "pid": int(rows["PID"]), "start": int(rows["START"]), "viewer": int(rows["VIEWER"]),
                "block": rows["BLOCK"], "session": rows["SESSION"], "server": rows["SERVER"], "kitty": int(rows.get("KITTY_PID") or 0),
                "env": {k: v for k, v in rows.items() if k.startswith("KITTY_")}, "since": os.fstat(f.fileno()).st_mtime,
-               "prompt": rows.get("PROMPT") == "1", "shown": struct.unpack("hhqqi4x", lock)[0] != fcntl.F_UNLCK}
+               "shown": struct.unpack("hhqqi4x", lock)[0] != fcntl.F_UNLCK}
     except (OSError, ValueError, KeyError):
         return None
     out["alive"] = P.alive(out["pid"], out["start"])
@@ -192,7 +188,7 @@ def _strays(env, known: set) -> list[dict]:
         ident = block.rsplit(":", 1)[-1]
         if _ID.fullmatch(ident) and ident not in known:
             out.append({"id": ident, "pid": pid, "start": p.start, "viewer": 0, "block": block, "session": session, "server": server(env), "kitty": 0,
-                        "env": {}, "since": born, "prompt": False, "shown": False, "alive": True})
+                        "env": {}, "since": born, "shown": False, "alive": True})
     return out
 
 
@@ -282,30 +278,10 @@ def agent(view: dict) -> list[str]:
     return run if run and os.path.basename(run[0]).lstrip("-") not in P.SHELLS else []
 
 
-def idle(view: dict) -> bool:
-    """A shell that waits at its prompt, by every sign there is: it told the viewer so, it sleeps in the foreground without a child, it edits
-    the line itself (for a `read` the terminal does), and nothing was typed or printed since. One sign missing, and it is not idle: then a
-    person decides."""
-    import termios
-    import kittymux_procs as P
-    p, run = P.read(view["pid"]), P.command(view["pid"])
-    if not (view["prompt"] and p is not None and p.start == view["start"] and p.state == "S" and p.fg == p.pgrp and run
-            and os.path.basename(run[0]).lstrip("-") in P.SHELLS and not P.children(p.pid)):
-        return False
-    try:
-        fd = os.open(f"/proc/{p.pid}/fd/0", os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
-        try:
-            used = os.fstat(fd)
-            return not termios.tcgetattr(fd)[3] & termios.ICANON and max(used.st_atime, used.st_mtime) < view["since"] + QUIET_S
-        finally:
-            os.close(fd)
-    except (OSError, termios.error):
-        return False
-
-
-def finish(view: dict, only_idle: bool = False) -> bool:
+def finish(view: dict) -> bool:
     """End one for good, with what it started, as closing its pane would (kittymux_ending). True when it is gone. Nothing is ended that a
-    window shows: no viewer can open it while this has its file. `only_idle`: and only if it is still idle, looked at once more."""
+    window shows: no viewer can open it while this has its file. Only ever because a person asked: nobody can tell from outside
+    whether a shell waits for nothing or for an answer."""
     import fcntl
     import kittymux_ending
     import kittymux_procs as P
@@ -321,8 +297,6 @@ def finish(view: dict, only_idle: bool = False) -> bool:
             except OSError:
                 return False
             view = _parse(held, path) or view
-        if only_idle and not idle(view):
-            return False
         snap = P.snapshot(view["pid"], 0)
         hang_up(view)
         if snap is not None and snap["start"] == view["start"]:
@@ -612,7 +586,7 @@ def _as_launch_command(original):
         view, ours = of(window), saving(getattr(ser_opts, "base_dir", "") or "")
         if not line or not (ours or view is not None):
             return line
-        line = [t for t in line if not t.startswith(f"--var={VAR}=") and (not t.startswith("--env=") or SAFE.fullmatch(t[6:].split("=", 1)[0]))]
+        line = [t for t in line if not t.startswith(f"--var={VAR}=") and not t.startswith("--env=")]
         _startup(line, window, view)
         if view is not None and ours:
             spec = window.creation_spec
@@ -648,13 +622,10 @@ def _startup(line: list[str], window, view: dict | None) -> None:
 
 
 def act(boss, action: dict) -> None:
-    """The card's "kept-": end what runs without a window. Anything but an idle shell is asked about first. And its question, answered."""
+    """The card's "kept-": end one that runs without a window, which is asked about first. And the card's own question, answered."""
     if action.get("op") in ("kept-on", "kept-off"):
         import kittymux_switches
         kittymux_switches.set_switch(kittymux_switches.state_dir(), "rex-persist", action["op"] == "kept-on")
-        return
-    if action.get("op") == "kept-idle":
-        boss.run_background_process([CLI, "left", "end", "idle"])
         return
     view = next((v for v in alone() if v["pid"] == action.get("pid") and v["start"] == action.get("start")), None)
     if view is None:
@@ -663,9 +634,6 @@ def act(boss, action: dict) -> None:
     def end(ok, *_):
         if ok:
             boss.run_background_process([CLI, "left", "end", str(view["pid"])])
-    if idle(view):
-        end(True)
-        return
     from kittymux_ask import Ask, program
     title, line = f"End {program(command(view))}?", "It is still running.\nIt will be lost."
     boss.confirm(Ask(f"{title} {line}", title, line, "End"), end, window=boss.active_window, title=title, confirm_on_accept=False)

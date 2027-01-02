@@ -30,11 +30,11 @@ fn told(reason: &[u8]) -> Error {
     range.unwrap_or(Error::Revision(Revision::Unknown))
 }
 
-pub const TERM: &str = "com.superlogical.terminal";
+const TERM: &str = "com.superlogical.terminal";
 pub fn rows(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
-pub fn matches(row: &Value, key: &str, query: &str) -> bool {
+fn matches(row: &Value, key: &str, query: &str) -> bool {
     row["label"] == query
         || row[key]
             .as_str()

@@ -110,23 +110,18 @@ def offer(sdir: str) -> list:
 
 
 def kept_items() -> list:
-    """What runs in Rex without a window: Enter opens it where it was, Delete ends it. Old shells at their prompt come first. The row that
-    ends them all comes after them: Enter on a page just opened must not end anything. Nothing is ended by itself."""
+    """What runs in Rex without a window, oldest first, by what it runs now and where: Enter opens it, Delete ends it. Whether a shell waits
+    at its prompt is not said, because nobody who watches it could tell us now. Nothing is ended by itself."""
     import kittymux_ask
     import kittymux_kept as K
     import kittymux_palette as palette
-    from kittymux_activity import _age
-    now, out = time.time(), []
-    rows = sorted(((not K.idle(v), v["since"], v) for v in K.alone()), key=lambda r: r[:2])
-    for busy, since, v in rows:
+    out = []
+    for v in sorted(K.alone(), key=lambda v: v["since"]):
         place = K.cwd(v)
-        it = palette._item("Kept running", kittymux_ask.program(K.command(v)), "running" if busy else ", ".join(filter(None, ("at its prompt", _age(now - since)))),
-                           right=palette.middle(os.path.basename(place.rstrip("/")) or "/", 18),
+        it = palette._item("Kept running", kittymux_ask.program(K.command(v)), right=palette.middle(os.path.basename(place.rstrip("/")) or "/", 18),
                            action={"op": "rex-block", "session_id": v["session"], "window_id": "", "block_id": v["block"]})
         it.update(words=f"{place} rex kept shell agent", help=palette.middle(place, 40), stop={"op": "kept-end", "pid": v["pid"], "start": v["start"]})
         out.append(it)
-    if n := sum(not busy for busy, _since, _v in rows):
-        out.insert(n, palette._item("Kept running", "End all idle", f"{n} shell{'s' if n != 1 else ''} at the prompt", action={"op": "kept-idle"}) | {"foot": "Enter ends them"})
     return out
 
 

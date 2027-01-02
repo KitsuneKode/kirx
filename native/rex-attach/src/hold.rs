@@ -25,6 +25,7 @@ const PAUSES: [u64; 9] = [250, 500, 1000, 2000, 4000, 8000, 15000, 30000, 60000]
 const LOCAL: usize = 7; // a socket on this computer costs nothing to try: every 15 s
 const SLOW: usize = 8; // a server that answers and says no is not asked every second
 const LOST: &str = "Connection lost.";
+const CONNECTING: &str = "Connecting…";
 
 #[derive(Debug, Copy, Clone, PartialEq)]
 enum Action {
@@ -40,6 +41,10 @@ fn reason(err: &Error) -> (&'static str, &'static str) {
         Error::Io(io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
             ("refused", "The Rex server is not running.")
         }
+        Error::Io(
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded | io::ErrorKind::FileTooLarge,
+        ) => ("lost", "The runtime folder is full."),
+        Error::Closed(1013) => ("lost", CONNECTING), // in the middle of a character: no picture yet
         Error::Io(_) | Error::Closed(_) => ("lost", LOST),
         Error::Revision(Revision::Newer) => ("refused", "Rex there is newer. Update kirX."),
         Error::Revision(Revision::Older) => ("refused", "Rex there is too old. Update it."),
@@ -48,7 +53,7 @@ fn reason(err: &Error) -> (&'static str, &'static str) {
     }
 }
 
-/// The line for this width, and the columns of its actions. Plain ASCII, so a letter is a column.
+/// The line for this width, and the columns of its actions. Every letter is one column wide.
 fn notice(why: &str, step: &str, typed: bool, paused: bool, cols: usize) -> (String, Vec<Spot>) {
     let mut left = why.to_owned();
     for part in [if typed { "Typing is not sent." } else { "" }, step] {
@@ -89,7 +94,8 @@ fn notice(why: &str, step: &str, typed: bool, paused: bool, cols: usize) -> (Str
     ] {
         let row = actions(size);
         let width = row.iter().map(word).sum::<usize>() + gap * (row.len() - 1);
-        if text.len() + width + 4 > cols && !text.is_empty() {
+        let long = text.chars().count();
+        if long + width + 4 > cols && !text.is_empty() {
             continue;
         }
         if cols <= width {
@@ -101,7 +107,7 @@ fn notice(why: &str, step: &str, typed: bool, paused: bool, cols: usize) -> (Str
         } else {
             format!(" {text}")
         };
-        line.push_str(&" ".repeat(col - 1 - line.len()));
+        line.push_str(&" ".repeat(col - 1 - line.chars().count()));
         let mut spots = Vec::new();
         for (i, a) in row.iter().enumerate() {
             if i > 0 {
@@ -130,6 +136,8 @@ pub struct Hold {
     local: bool,
     state: &'static str,
     why: &'static str,
+    /// Was there anything to lose, or does the pane only open?
+    opens: bool,
     tries: usize,
     at: Option<Instant>,
     tried: Instant,
@@ -142,7 +150,7 @@ pub struct Hold {
 }
 
 impl Hold {
-    pub fn new(endpoint: &Endpoint, paste: bool) -> Self {
+    pub fn new(endpoint: &Endpoint, paste: bool, painted: bool) -> Self {
         let now = Instant::now();
         let local = matches!(endpoint, Endpoint::Unix(_));
         Self {
@@ -154,7 +162,8 @@ impl Hold {
             changed: false,
             local,
             state: "lost",
-            why: LOST,
+            why: if painted { LOST } else { CONNECTING },
+            opens: !painted,
             tries: 0,
             at: Some(now),
             tried: now,
@@ -406,11 +415,15 @@ impl Hold {
     /// Say why, and wait for the next try.
     pub fn failed(&mut self, out: &mut Output, err: &Error) -> Result<()> {
         (self.state, self.why) = reason(err);
+        if self.opens && self.why == LOST {
+            self.why = CONNECTING;
+        }
         self.tries += 1;
         if !matches!(err, Error::Io(_) | Error::Closed(_)) {
             self.tries = self.tries.max(SLOW);
         }
-        self.tries = self.tries.min(match (self.changed, self.local) {
+        let soon = self.changed || matches!(err, Error::Closed(1013));
+        self.tries = self.tries.min(match (soon, self.local) {
             (true, _) => 3,
             (_, true) => LOCAL,
             _ => PAUSES.len(),

@@ -166,10 +166,6 @@ struct Client {
     /// The picture was of a program on the alternate screen, and the screen under it is not known.
     blind: bool,
     exit: Option<Value>,
-    /// Rex's empty shells in place of what ran here. All of them: one it is told to close is back when Rex is killed soon after.
-    spare: Vec<Value>,
-    /// When to look at them again, and how often yet.
-    look: Option<(Instant, u8)>,
     _claim: Option<std::fs::File>,
 }
 
@@ -222,16 +218,14 @@ impl Client {
             kept: None,
             blind: false,
             exit: None,
-            spare: Vec::new(),
-            look: None,
             _claim: None,
         })
     }
-    fn tab(endpoint: Endpoint, control: control::Control, target: Value) -> Result<Self> {
+    fn tab(endpoint: Endpoint, control: Option<control::Control>, target: Value) -> Result<Self> {
         let mut client = Self::new(endpoint)?;
         client.keys.plain = true;
         client.out.filter = Some(Default::default());
-        client.control = Some(control);
+        client.control = control;
         client.target = target;
         Ok(client)
     }
@@ -242,7 +236,7 @@ impl Client {
         target: Value,
         size: tty::Size,
     ) -> Result<Self> {
-        let mut client = Self::tab(endpoint, control, target)?;
+        let mut client = Self::tab(endpoint, Some(control), target)?;
         client.size = size;
         client.own("request")?;
         client.resize()?;
@@ -252,25 +246,38 @@ impl Client {
         client.data = Some(ws);
         Ok(client)
     }
-    /// The viewer of one that runs.
-    fn watch(endpoint: Endpoint, control: control::Control, view: keep::View) -> Result<Self> {
-        let mut client = Self::tab(endpoint, control, view.target())?;
-        client.adopt(None)?;
-        client.show(view)?;
-        client.exit = client.picture(None)?;
+    /// The viewer of one that runs, as soon as Rex shows it. Until then the pane says so, and it is nothing else.
+    fn watch(view: keep::View) -> Result<Self> {
+        let mut client = Self::tab(Endpoint::parse(&view.server)?, None, view.target())?;
+        client.kept = Some(view);
+        client.exit = client.recover(true)?;
+        client.introduce()?;
         Ok(client)
     }
     fn show(&mut self, view: keep::View) -> Result<()> {
-        self.out.write(view.name().as_bytes())?;
+        self.kept = Some(view);
+        self.introduce()
+    }
+    /// Tells kitty what this pane shows, and asks for its colours.
+    fn introduce(&mut self) -> Result<()> {
+        let name = self.kept.as_ref().unwrap().name();
+        self.out.write(name.as_bytes())?;
         self.out.write(input::COLORS.as_bytes())?;
         self.keys.asked = Some(Instant::now() + Duration::from_secs(2));
-        self.kept = Some(view);
         Ok(())
     }
-    /// Until its program ends: with its exit code.
+    /// Until its program ends: with its exit code. While it runs, whatever goes wrong here is tried again.
     fn stay(&mut self) -> Result<i32> {
-        let exit = self.exit.take();
-        Ok(self.steer(exit)?.map_or(0, |v| exit_code(&v)))
+        let mut exit = self.exit.take();
+        loop {
+            match self.steer(exit) {
+                Ok(exit) => return Ok(exit.map_or(0, |v| exit_code(&v))),
+                Err(err @ (Error::Detach | Error::Gone)) => return Err(err),
+                Err(_) => std::thread::sleep(Duration::from_millis(250)),
+            }
+            self.control = None;
+            exit = self.recover(true)?;
+        }
     }
     /// A stream from now on: a snapshot, then everything the program prints.
     fn dial(&mut self) -> Result<(Ws, Welcome)> {
@@ -286,10 +293,11 @@ impl Client {
     /// of colours leaves one in the stream, and a program does not notice. With nothing between them, the picture belongs there.
     fn picture(&mut self, hold: Option<&mut Hold>) -> Result<Option<Value>> {
         let process = self.terminal("com.superlogical.terminal.process", json!({}))?;
-        let view = self.kept.as_ref().unwrap();
+        let view = self.kept.as_mut().unwrap();
         if !view.shows(&process) {
             return Err(Error::Gone);
         }
+        view.write()?;
         if let Some(mut old) = self.data.take() {
             old.close();
         }
@@ -466,12 +474,17 @@ impl Client {
         self.out.disconnected()?;
         self.data = None;
         let since = Instant::now();
-        let deadline = since + self.welcome.as_ref().unwrap().keep;
+        let deadline = since + self.welcome.as_ref().map_or(Duration::ZERO, |w| w.keep);
         if let Some(view) = &mut self.kept {
             view.look();
         }
-        let mut hold = Hold::new(&self.endpoint, self.keys.paste);
+        let mut hold = Hold::new(&self.endpoint, self.keys.paste, self.out.painted);
+        let mut patience = keep::PATIENCE;
         let result = loop {
+            if self.kept.is_some() {
+                HURRY.set(Some(Instant::now() + patience)); // the line comes soon, and a slow server gets more each time
+                patience *= 2;
+            }
             let resume = !fresh && !hold.shown && Instant::now() < deadline;
             let attempt = if resume {
                 self.resume(&mut hold)
@@ -505,6 +518,7 @@ impl Client {
                 break Err(err);
             }
         };
+        HURRY.set(None);
         self.leave(&mut hold)?;
         result
     }
@@ -629,8 +643,7 @@ impl Client {
         while exit.is_none() {
             // Drain read-ahead on both connections BEFORE sleeping indefinitely.
             let output = self.output();
-            if let (Some(view), Some(filter)) = (&mut self.kept, &mut self.out.filter) {
-                let _ = view.prompts(filter.prompt); // for later only
+            if let Some(filter) = &mut self.out.filter {
                 if std::mem::take(&mut filter.left) && std::mem::take(&mut self.blind) {
                     exit = self.picture(None)?; // the screen under the program, which Rex could not tell us before
                     continue;
@@ -669,19 +682,6 @@ impl Client {
             }
             let mut off = false;
             let step = (|| {
-                if let Some((_, tries)) = self.look.take_if(|t| t.0 <= Instant::now()) {
-                    let ask = |client: &mut Self, one: &Value| {
-                        keep::unused(|method, args| client.call(method, args), one)
-                    };
-                    let left = self
-                        .spare
-                        .clone()
-                        .iter()
-                        .filter(|one| !ask(self, one))
-                        .count();
-                    let next = Instant::now() + Duration::from_secs(2);
-                    self.look = (tries > 1 && left > 0).then_some((next, tries - 1));
-                }
                 if self.keys.unsent.is_some() {
                     self.drain(false)?;
                     self.send_key()?;
@@ -693,11 +693,7 @@ impl Client {
                     self.out.tty.clock(),
                 ];
                 let due = answer.or_else(|| tunnel.then_some(ask));
-                let look = self.look.map(|t| t.0);
-                let first = [self.keys.deadline(), due, look]
-                    .into_iter()
-                    .flatten()
-                    .min();
+                let first = [self.keys.deadline(), due].into_iter().flatten().min();
                 let [input, ctrl, data, clock, resize] = self.out.tty.ready(fds, first)?;
                 if ctrl || data {
                     answer = None;

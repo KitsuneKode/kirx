@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import pty
 import re
+import resource
 import select
 import shlex
 import shutil
@@ -29,13 +30,16 @@ CLIENT = ROOT / "native/target/release/kirx-rex-attach"
 
 class Pane:
     """What kitty would start, on a terminal of its own."""
-    def __init__(self, env, *args, cwd=None):
+    def __init__(self, env, *args, cwd=None, files=None):
         self.out, size = b"", struct.pack("HHHH", 24, 80, 800, 480)
         self.t = time.monotonic()
         self.pid, self.fd = pty.fork()
         if not self.pid:
             fcntl.ioctl(0, termios.TIOCSWINSZ, size)
             os.chdir(cwd or "/")
+            if files is not None:                                       # as on a full disk: a file cannot grow
+                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (files, resource.RLIM_INFINITY))
             os.execve(CLIENT, [str(CLIENT), str(ROOT / "bin/kittymux"), "rex", "keep", *args], env)
 
     def read(self, until_=b"", wait=5.0):
@@ -231,6 +235,39 @@ class WithRex(Keep):
                 self.assertEqual(lines, list(range(len(lines))))
                 self.assertGreaterEqual(len(lines), 8000, p.out[-300:])
 
+    def test_a_program_in_the_middle_of_a_character_or_a_sequence_is_shown_when_it_goes_on(self):
+        """Rex gives no picture then. The pane keeps its terminal, says so, and tries again; it never becomes a shell."""
+        for half, rest in ((b"\xf0\x9f", b"\x98\x80"), (b"\x1b[38;2;1", b"m"), (b"\x1b]2;tit", b"le\x07")):
+            with self.subTest(half=half):
+                go = self.lab.home / f"go{half.hex()}"
+                code = f"import os,time\nos.write(1,b'begun '+{half!r})\nwhile not os.path.exists({str(go)!r}): time.sleep(.02)\nos.write(1,{rest!r}+b'finished'); time.sleep(60)"
+                p = self.keep("--", "python3", "-c", code)
+                p.read(b"begun")
+                p = self.again(p)
+                out = p.read(b"Retry", 3)
+                self.assertIn("Connecting…".encode(), out)
+                self.assertNotIn(b"another-one", out)
+                view, = (v for v in K.views(self.env) if v["viewer"] == p.pid)
+                self.assertTrue(view["shown"])
+                go.touch()
+                self.assertIn(b"finished", p.read(b"finished", 3))
+                p.kill()
+                self.lab.rex("block", "close", view["block"])
+
+    def test_a_full_runtime_folder_is_said_and_the_work_comes_back_when_there_is_room(self):
+        p = self.keep("--", "sh", "-c", "echo the-work; sleep 60")
+        p.read(b"the-work")
+        (ident, v), = self.views().items()
+        p.kill()
+        limit = resource.getrlimit(resource.RLIMIT_FSIZE)
+        p = self.keep("--was", f"{ident}:{v['PID']}:{v['START']}", "--", "sh", "-c", "echo another-one; sleep 60", files=0)
+        out = p.read(b"Retry", 3)
+        self.assertIn(b"The runtime folder is full.", out)
+        self.assertNotIn(b"another-one", out)
+        resource.prlimit(p.pid, resource.RLIMIT_FSIZE, limit)
+        p.write(b"\r")
+        self.assertIn(b"the-work", p.read(b"the-work", 3))
+
     def test_the_program_gets_every_byte_that_was_typed(self):
         echo = "import os,tty\ntty.setraw(0); os.write(1,b'ready')\nwhile 1: os.write(1,os.read(0,999).hex().encode())"
         for again in (False, True):
@@ -243,6 +280,12 @@ class WithRex(Keep):
                     p.out = b""
                     p.write(typed)
                     self.assertIn(typed.hex().encode(), b"".join(p.read(typed.hex().encode(), 1).split()))
+            with self.subTest(again=again, typed="half a character, and the rest later"):
+                p.out = b""
+                p.write(b"\xf0\x9f")
+                p.read(wait=.3)
+                p.write(b"\x98\x80")
+                self.assertIn(b"f09f9880", b"".join(p.read(b"f09f9880", 1).split()))
 
     def test_it_ends_as_its_program_did(self):
         for again in (False, True):
@@ -381,19 +424,15 @@ class WithRex(Keep):
         new, old = self.keep("--", *sh), self.keep(*was, "--", *sh)
         try:
             new.read(b"it-runs", 5)
-            old.read(b"Still running.", 5)
-            for p in (new, old):
-                self.assertLess(time.monotonic() - p.t, 1.3)            # no tab waits longer, also one that comes back
-            self.assertNotIn(b"it-runs", old.read(wait=.5))             # its command may be what runs in Rex: a shell, and it says why
+            self.assertLess(time.monotonic() - new.t, 1.3)              # no tab waits longer
+            old.read("Connecting…".encode(), 5)
+            self.assertLess(time.monotonic() - old.t, 1.6)
         finally:
             os.killpg(self.lab.server.pid, signal.SIGCONT)
-        time.sleep(.3)
+        self.assertIn(b"$ ", old.read(b"$ ", 8))                        # what runs is shown as soon as Rex answers
+        self.assertNotIn(b"it-runs", old.out)
         self.assertEqual(list(self.views()), [ident])
-        note, = (self.lab.home / "run/kirx/unwell").glob("*")
-        note.unlink()
-        q = self.keep(*was, "--only", "--", *sh)                         # and from the list it can be opened
-        q.read(b"$ ", 3)
-        self.assertEqual(self.views()[ident]["VIEWER"], str(q.pid))
+        self.assertEqual(self.views()[ident]["VIEWER"], str(old.pid))
 
     def test_a_pane_that_changes_its_size_as_it_opens_is_drawn_for_the_new_one(self):
         p = self.keep("--shell", "--", "/bin/bash", "--norc")
@@ -414,7 +453,7 @@ class WithRex(Keep):
         where.mkdir()
         p = self.keep("--shell", "--", "/bin/bash", "--norc", cwd=where)
         p.read(b"$ ")
-        for sig, back in ((signal.SIGTERM, True), (signal.SIGKILL, True), (signal.SIGKILL, False)):
+        for n, (sig, back) in enumerate(((signal.SIGTERM, True), (signal.SIGKILL, True), (signal.SIGKILL, False))):
             with self.subTest(sig=sig, back=back):
                 p.out = b""
                 self.lab.stop_server(sig)
@@ -426,7 +465,8 @@ class WithRex(Keep):
                 os.write(p.fd, b"pwd; echo $((40+2))-$REX_BLOCK-\r")
                 self.assertIn(str(where).encode(), p.read(b"42-block:" if back else b"42--"))
                 if back:
-                    until(lambda: f"Rex kept an empty shell: {self.lab.blocks()}", lambda: len(self.lab.blocks()) == 1, 10)
+                    time.sleep(2)                                       # the shells Rex put in place of what ended are not ours to end
+                    self.assertEqual(len(self.lab.blocks()), n + 2)
 
 
 if __name__ == "__main__":

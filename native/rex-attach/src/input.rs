@@ -167,13 +167,13 @@ impl Input {
             }
         }
         if let Err(e) = std::str::from_utf8(&self.utf[..whole]) {
-            if e.error_len().is_none() && !late {
-                whole = e.valid_up_to();
+            if e.error_len().is_none() {
+                whole = e.valid_up_to(); // the rest of a character comes when it comes
             }
         }
         let text = String::from_utf8_lossy(&self.utf[..whole]).into_owned();
         self.utf.drain(..whole);
-        if !self.utf.is_empty() {
+        if self.utf.first() == Some(&27) {
             self.flush = Some(Instant::now() + Duration::from_millis(50));
         }
         text
@@ -293,6 +293,10 @@ fn an_ordinary_tab_sends_every_byte() {
     }
     let (a, b) = "é".as_bytes().split_at(1);
     assert_eq!(input.feed(a, true).0, "");
+    assert_eq!(
+        (input.deadline(), input.feed(b"", true).0),
+        (None, "".into())
+    );
     assert_eq!(input.feed(b, true).0, "é");
     assert_eq!(input.feed(b"a\xffb", true).0, "a\u{fffd}b");
     // Our own question is answered to us, once.

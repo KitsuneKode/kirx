@@ -148,10 +148,22 @@ class Rig:
         until("its terminal is still in Rex", lambda: len(lab.blocks()) == 5)
         self.ok("closing a tab ends what ran in it")
 
+        # A shell that was at its prompt when its window went, and waits for an answer since.
+        ident, pid = next((w["user_vars"]["kittymux_kept"].split(":")[0], self.pid(w)) for w in k.panes().values() if self.pid(w) == extra)
+        k.type(next(i for i, w in k.panes().items() if self.pid(w) == extra), "\r")
+        time.sleep(.5)
         k.rc("action", "close_os_window", ok=False)
         k.proc.wait(10)
+        lab.rex("block", "send", "--submit", "-b", "block:" + ident, f"read -e -p 'Active task ' x; echo $x > {home}/answered")
+        time.sleep(1)
+        kirx = lambda *a: subprocess.run([str(ROOT / "bin/kirx"), *a], env=k.env, capture_output=True, text=True)
+        kirx("left", "end", "idle")
+        assert alive(pid), "a shell that waited for an answer was taken for an idle one and ended"
+        lab.rex("block", "send", "--submit", "-b", "block:" + ident, "yes")
+        until("the answer did not arrive", lambda: (home / "answered").exists() and (home / "answered").read_text() == "yes\n")
+        self.ok("a shell that waits for an answer in its editor is never ended")
         assert all(map(alive, pids)), "closing the window ended a program"
-        left = subprocess.run([str(ROOT / "bin/kirx"), "left"], env=k.env, capture_output=True, text=True).stdout
+        left = kirx("left").stdout
         assert left.count("  kept") == 5 and "sleep" in left and "Claude Code" in left, left
         k = self.start()
         got = self.settled(5)
@@ -164,8 +176,29 @@ class Rig:
         for i in k.panes():
             until(lambda: f"pane {i} does not say so: {k.text(i)!r}", lambda: ENDED in flat(k.text(i)))
         assert sorted(n for t in self.shape() for n, _p in t) == sorted(n for t in kept for n, _p in t), self.shape()
-        until(lambda: f"Rex kept empty shells: {lab.blocks()}", lambda: len(lab.blocks()) == 5)
-        self.ok("Rex restarted: each pane says what ended and has a new shell in its folder, and nothing is left behind")
+        self.ok("Rex restarted: each pane says what ended and has a new shell in its folder")
+
+        # Rex puts a shell in place of each that ended with it. Somebody may use one before a window comes back to where it was.
+        names = [w["user_vars"]["kittymux_kept"].split(":")[0] for w in k.panes().values()]
+        saved = lab.home / f"state/sessions/autosave-{k.proc.pid}.kitty-session"
+        until("the layout was not saved after Rex came back", lambda: all(n in saved.read_text() for n in names), 20)
+        k.stop(signal.SIGKILL)
+        old = set(lab.blocks())
+        lab.stop_server()
+        lab.start_server()
+        mine = [v for v in (lab.home / "run/kirx/views").iterdir() if "block:" + v.name in old]
+        for v in mine:
+            lab.rex("block", "send", "--submit", "-b", "block:" + v.name, f"echo begun >> {home}/used; read x; echo $x >> {home}/used")
+        until("the new shells take no command", lambda: (home / "used").exists() and (home / "used").read_text().count("begun") == len(mine))
+        k = self.start()
+        self.settled(5)
+        time.sleep(3)
+        for v in mine:
+            lab.rex("block", "send", "--submit", "-b", "block:" + v.name, "done")
+        until(lambda: f"work in a shell of Rex was ended: {(home / 'used').read_text().split()}", lambda: (home / "used").read_text().count("done") == len(mine))
+        listed = {r["block_id"] for r in json.loads(k.cli("rex", "running", "--json"))}
+        assert {"block:" + v.name for v in mine} <= listed, listed
+        self.ok("what somebody runs in a shell that Rex started again is never ended, and is listed")
 
         lab.stop_server(signal.SIGKILL)
         until(lambda: f"no shells after Rex went: {[k.text(i) for i in k.panes()]}", lambda: all(ENDED in flat(k.text(i)) and w["at_prompt"] and "rex-attach" not in str(w["foreground_processes"]) for i, w in k.panes().items()), 15)

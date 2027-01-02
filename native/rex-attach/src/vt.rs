@@ -12,8 +12,6 @@ pub struct Filter {
     held: Vec<u8>,
     /// Inside a long string. True when a BEL ends it too.
     string: Option<bool>,
-    /// The shell's own marks (OSC 133): is it at its prompt? None until it says.
-    pub prompt: Option<bool>,
     /// The program left the alternate screen.
     pub left: bool,
     /// Writes to the clipboard that kitty will confirm, as Rex has done.
@@ -188,16 +186,7 @@ impl Filter {
         let mut words: Vec<_> = text.split(|b| *b == b';').skip(1).collect();
         let all = words.len();
         match number {
-            b"133" => {
-                match words.first().and_then(|w| w.first()) {
-                    // The second line of a command: what is typed so far would be lost.
-                    Some(b'A') if words.contains(&b"k=s".as_slice()) => self.prompt = Some(false),
-                    Some(b'A' | b'B' | b'P') => self.prompt = Some(true),
-                    Some(b'C') => self.prompt = Some(false),
-                    _ => (),
-                }
-                return Pass;
-            }
+            b"133" => return Pass,
             b"5522" => {
                 let about = words.first().copied().unwrap_or_default();
                 if memmem::find(about, b"type=read").is_some() {
@@ -430,12 +419,8 @@ mod tests {
     }
 
     #[test]
-    fn it_knows_the_prompt_and_the_screen() {
+    fn it_knows_when_the_program_leaves_its_screen() {
         let mut filter = Filter::default();
-        all(&mut filter, &[b"\x1b]133;A;cl=m\x07$ \x1b]133;B\x07"]);
-        assert_eq!(filter.prompt, Some(true));
-        all(&mut filter, &[b"\x1b]133;C\x07"]);
-        assert_eq!(filter.prompt, Some(false));
         all(&mut filter, &[b"\x1b[?1049h"]);
         assert!(!filter.left);
         all(&mut filter, &[b"\x1b[?25;1049l"]);
