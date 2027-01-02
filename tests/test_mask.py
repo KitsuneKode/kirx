@@ -85,6 +85,17 @@ class MaskTests(unittest.TestCase):
                 (["claude", "--settings", json.dumps({"env": json.dumps({pw: f'a"{two}'})})], ["claude", "--settings", json.dumps({"env": json.dumps({pw: "<redacted>"})})]),
                 (["claude", f'run x --data "{{\\"{pw}\\": \\"{two}\\"}}" y'], ["claude", 'run x --data "{\\"password\\": <redacted>}" y']),
                 (["claude", f'run A_{tok.upper()}="{two}'], ["claude", "run A_TOKEN=<redacted>"]),
+                *(([w, f"curl {form} https://h.invalid"], [w, f"curl {safe} https://h.invalid"]) for w, form, safe in (
+                    ("claude", f"-uuser:{FILL}", "-u<redacted>"), ("claude", f"-su user:{FILL}", "-su <redacted>"), ("claude", f"-sSLuuser:{FILL}", "-sSLu<redacted>"),
+                    ("claude", f"-u'user:{two}'", "-u<redacted>"), ("claude", f'"-uuser:{FILL}"', '"-u<redacted>"'), ("claude", f'"-u" "user:{FILL}"', '"-u" <redacted>'),
+                    ("claude", f"-bname={FILL}", "-b<redacted>"), ("claude", f"-sb name={FILL}", "-sb <redacted>"), ("claude", f"--user=user:{FILL}", "--user=<redacted>"),
+                    ("claude", f"-HX-Auth-{tok}:{FILL}", "-HX-Auth-token: <redacted>"), ("claude", f'"-HAuthorization: Basic {FILL}" -s', '"-HAuthorization: <redacted>" -s'),
+                    ("claude", f"-sH'Cookie: a={two}' -s", "-sH'Cookie: <redacted>' -s"), ("claude", f"-d{tok}={FILL}", "-dtoken=<redacted>"),
+                    ("claude", f"""-d'{{"{tok}":"{FILL}"}}' -s""", """-d'{"token":<redacted>}' -s"""))),
+                (["claude", f'deploy "--{tok}" {FILL} --fast'], ["claude", 'deploy "--token" <redacted> --fast']),
+                (["claude", f"deploy '--{tok}' '{two}' --fast"], ["claude", "deploy '--token' <redacted> --fast"]),
+                (["claude", f'sh -c "deploy \\"--{tok}\\" {FILL} --fast"'], ["claude", 'sh -c "deploy \\"--token\\" <redacted> --fast"']),
+                (["claude", f'"--{tok}"', FILL], ["claude", '"--token"', "<redacted>"]),
                 (["claude", f"deploy --verbose --{tok} {FILL}"], ["claude", "deploy --verbose --token <redacted>"]),
                 (["claude", f"deploy -v -{tok} {FILL} --limit 5"], ["claude", "deploy -v -token <redacted> --limit 5"]),
                 (["claude", f'CMD="A_{tok.upper()}={FILL} run" --limit 5'], ["claude", 'CMD="A_TOKEN=<redacted> run" --limit 5']),
@@ -97,12 +108,13 @@ class MaskTests(unittest.TestCase):
 
     def test_what_only_looks_like_it_is_kept(self):
         for argv in (["claude", "see https://h.invalid:8080/@scope/pkg?page=2&next=%2Fdocs%3Fpage%3D3#top"], ["claude", "bearer authentication explained"], ["codex", "-c", 'model = "gpt"'],
-                     ["claude", "--settings", '{"env": {"A": "b"},"n":1}'], ["claude", "note: a well-known thing: yes"], ["claude", "run ssh -b 10.0.0.1 h"]):
+                     ["claude", "--settings", '{"env": {"A": "b"},"n":1}'], ["claude", "note: a well-known thing: yes"], ["claude", "run ssh -b 10.0.0.1 h"],
+                     ["claude", "curl -sSL -b jar.txt -u name --cookie-jar=a=b --user-agent a:b -Hx:y -d@body.json -da=b -o out https://h.invalid"], ["claude", 'deploy "--verbose" "--dir" x']):
             self.assertEqual(M.command(argv), argv)
 
     def test_a_very_long_word_does_not_hold_kitty_up(self):
         started = time.monotonic()
-        for text in ("a" * 100000, "--a " * 25000, "://a:" * 20000, "a" + " " * 100000, "\\" * 100000, '"' * 100000, "a=" * 50000, 'a="' * 30000, "a='b' " * 20000, "--token x " * 10000, "h://h?" + "a=" * 50000, "h://h?" + "?a=b%20" * 15000):
+        for text in ("a" * 100000, "--a " * 25000, "://a:" * 20000, "a" + " " * 100000, "\\" * 100000, '"' * 100000, "a=" * 50000, 'a="' * 30000, "a='b' " * 20000, "--token x " * 10000, "h://h?" + "a=" * 50000, "curl " + '-u"' * 30000, "curl " + "-da=" * 30000, "curl " + '"-u' * 30000, "h://h?" + "?a=b%20" * 15000):
             M.text(text)
         self.assertLess(time.monotonic() - started, 2)
 

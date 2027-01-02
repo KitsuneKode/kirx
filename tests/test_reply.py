@@ -213,6 +213,20 @@ class CancelTests(unittest.TestCase):
         got = R.ids(Screen(MENU["claude"]), "claude", MENU["claude"], "waiting")
         self.assertEqual((got["reply_id"], got["menu_fp"]), ("", ev["prompt_fp"]))
 
+    def test_the_card_keeps_its_deny_while_a_counter_runs_above_the_menu(self):
+        import kittymux_inbox as I
+        import kittymux_pages as PG
+        import kittymux_state as S
+        for agent, text in MENU.items():
+            at = lambda n: f"• Reviewing approval request ({n}s)\n\n" + text          # noqa: E731
+            w = Screen(at(1))
+            ev = I.make_event("permission", agent, 7, "screen", 1000.0, pid=4242, prompt=S.request_text(at(1)), prompt_cols=80, body="\n".join(S.request_card(at(1))[0]))
+            for n in (1, 2, 30):
+                w.text = at(n)
+                got = R.ids(w, agent, w.text, "waiting")
+                offer = {"agent": agent, "request": None, "menu": got["menu_id"], "menu_fp": got["menu_fp"], "reply": "", "state": "waiting", "question": ""}
+                self.assertIn("Deny", [it["title"] for it in PG.request(ev, 56, 99, offer) if it["action"]], (agent, n))
+
 
 class OfferTests(unittest.TestCase):
     """The one rule the card, the CLI, MCP and notifications share."""

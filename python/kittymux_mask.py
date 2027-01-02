@@ -31,10 +31,11 @@ _SIGNED = {"sig", "signature", "x-amz-signature", "x-goog-signature", "x-amz-cre
 _VALUE = r"""(?:(?P<{0}>\\+["']).*?(?:(?P={0})|\Z)|(?:"(?:\\.|[^"\\])*(?:"|\Z)|'[^']*(?:'|\Z)|\\.|[^\s;&|"'\\}}])+)"""
 _GAP = r"(?:\s|\\\n)+"
 _NAMED = re.compile(r"(?<![\w.-])(?P<name>-*[A-Za-z_][\w.-]*)(?P<sep>\\*[\"']\s*[:=]\s*|\s*=\s*)")      # `"name": x` or `name = x`, not prose
-_OPTION = re.compile(r"(?<![\w-])(?P<name>--?[A-Za-z][\w-]*)(?P<sep>" + _GAP + ")")       # `--api-key x` inside a longer text
+_OPTION = re.compile(r"""(?<![\w-])(?P<name>(?P<open>\\*["']|)--?[A-Za-z][\w-]*(?P=open))(?P<sep>""" + _GAP + ")")       # `--api-key x` inside a longer text
 _ONE = re.compile(_VALUE.format("q"), re.S)
 _QUOTED = re.compile(r"""(["']).*?(?<!\\)\1""", re.S)
-_CURL = re.compile(r"(?<![\w-])(?P<name>-b|-u|--user|--cookie)(?P<sep>" + _GAP + "|=)(?P<value>" + _VALUE.format("q") + ")", re.S)
+# curl's options that can hold one: alone, behind others that take nothing (`-su x`), with the value attached (`-ux`), and each of them in quotes.
+_CURL = re.compile(r"""(?<![\w-])(?P<open>\\*["']|)(?P<name>-[0-46#aBfgGiIjJklLMnNOpqRsSvVZ]*[ubHd]|--(?:user|cookie|header|data)(?![\w-]))(?P<sep>(?P=open)""" + _GAP + "|=|)")
 _HEADER = re.compile(r"""(?P<quote>["']?)(?<![\w-])(?P<name>[A-Za-z][\w-]*)(?P<sep>\s*:\s*)(?=\S)""")
 _BEARER = re.compile(r"(?i)\b(bearer\s+)(?=\S*\d)[\w.~+/=-]{12,}")
 
@@ -75,7 +76,7 @@ def text(value: str) -> str:
     if "=" in value or ":" in value:
         value = _values(_NAMED, value)
     if "-" in value:
-        value = _values(_OPTION, _CURL.sub(_login, value) if "curl" in value else value)
+        value = _values(_OPTION, _curl(value) if "curl" in value else value)
     return FORMATS.sub(HIDDEN, _BEARER.sub(lambda m: m.group(1) + HIDDEN, value))
 
 
@@ -128,20 +129,48 @@ def _values(names, value: str) -> str:
     at = 0
     while m := names.search(value, at):
         at = m.end()
-        secret = _secret_header(m.group("name"))
+        secret = _secret_header(m.group("name").strip("\\\"'"))
         got = (_ONE if secret else _QUOTED).match(value, at)
         word = got.group() if got else ""
         if not word or secret and (word.startswith(HIDDEN) or names is _OPTION and (word.startswith("--") or word[0] == "-" and secret_name(word))):
             continue
-        new = HIDDEN if secret else word[0] + _values(names, word[1:-1]) + word[0]
+        new = HIDDEN if secret else _inside(word, lambda w: _values(names, w))
         value = value[:at] + new + value[got.end():]
         at += len(new)
     return value
 
 
-def _login(m) -> str:
-    """curl's login and cookies: `-u name:password`, `-b name=value`. A file name has neither."""
-    return m.group("name") + m.group("sep") + HIDDEN if (":" if m.group("name") in ("-u", "--user") else "=") in m.group("value") else m.group(0)
+def _inside(word: str, mask) -> str:
+    """`mask` on a word, or on what stands between its quotes."""
+    return word[0] + mask(word[1:-1]) + word[0] if len(word) > 1 and word[0] in "\"'" and word[-1] == word[0] else mask(word)
+
+
+def _curl(value: str) -> str:
+    """curl's login (`name:password`), cookies (`name=value`), headers and data. A file name has none of them."""
+    at = 0
+    while m := _CURL.search(value, at):
+        at, quote, option = m.end(), m.group("open"), m.group("name").lstrip("-")
+        if quote and not m.group("sep").startswith(quote):            # the value stands in the same quotes
+            end = value.find(quote, at)
+            word = value[at:end if end >= 0 else None]
+        else:
+            got = _ONE.match(value, at)
+            word = got.group() if got else ""
+        if not word or word.startswith("-"):
+            continue
+        kind = option[-1] if not m.group("name").startswith("--") else option[0]
+        if kind in "ubc":
+            new = HIDDEN if (":" if kind == "u" else "=") in word else word
+        else:
+            new = _inside(word, _headers if kind in "Hh" else lambda w: _values(_NAMED, w))
+        value = value[:at] + new + value[at + len(word):]
+        at += len(new)
+    return value
+
+
+def _bare(word: str) -> str:
+    """A word without the quotes around it: `"--token"` is the option `--token`."""
+    return word.strip("\"'")
 
 
 def program_words(argv: list) -> set:
@@ -161,15 +190,15 @@ def command(argv: list) -> list:
     for i, tok in enumerate(argv):
         if i in keep:
             out.append(tok)
-        elif hide and not tok.startswith("--"):
+        elif hide and not _bare(tok).startswith("--"):
             out.append(HIDDEN)
-        elif tok.startswith("-"):
+        elif _bare(tok).startswith("-"):
             flag, eq, value = tok.partition("=")
-            out.append(f"{flag}={HIDDEN if secret_name(flag) else text(value)}" if eq else text(tok))
+            out.append(f"{flag}={HIDDEN if secret_name(_bare(flag)) else text(value)}" if eq else text(tok))
         else:                                     # `-c name = value` and `NAME=value` are one value to the end of the word
             m = re.match(r"([A-Za-z_][\w.-]*)\s*=\s*(?=\S)", tok)
             out.append(m.group(0) + HIDDEN if m and secret_name(m.group(1)) else text(tok))
-        hide = i not in keep and tok.startswith("-") and "=" not in tok and secret_name(tok)
+        hide = i not in keep and _bare(tok).startswith("-") and "=" not in tok and secret_name(_bare(tok))
     return out
 
 

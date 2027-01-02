@@ -318,8 +318,10 @@ class RequestBindingTests(unittest.TestCase):
         self.assertEqual("\n".join(" " + r for r in rows), S.request_text(ruled))       # the dedent is all that changed
         self.assertEqual(S.request_card(CODEX_COMMAND)[0][:5], ["Would you like to run the following command?", "", "  Reason: clean the build",
                                                                 "", "  $ rm -rf node_modules"])   # blank rows stay
-        above = "old reply line one\n\n" + CODEX_COMMAND                           # no rule marks the top: the bound text starts at
-        self.assertEqual(S.request_card(above)[0][0], "old reply line one")          # the screen's top, so the card shows it all
+        above = "old reply line one\n\n"                                           # no rule marks the top: Codex's own question does,
+        self.assertEqual(S.request_text(above + CODEX_COMMAND), S.request_text(CODEX_COMMAND))
+        bare = above + T.CLAUDE_PERMISSION                                         # and in any other menu the bound text starts at
+        self.assertEqual(S.request_card(bare)[0][0], "old reply line one")          # the screen's top, so the card shows it all
         self.assertEqual(S.request_card(T.CLAUDE_WORKING), ([], ""))
 
     def test_a_row_break_is_never_a_space_on_the_card(self):

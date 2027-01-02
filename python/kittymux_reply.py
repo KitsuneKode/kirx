@@ -123,10 +123,8 @@ def _menu(window, agent: str) -> tuple:
         request = kittymux_state.request_text(text)
         rows = [row for row in request.split("\n") if row.strip()]
         if len(rows) > 1 and _ESCAPES.fullmatch(rows[-1]) and any(kittymux_state._OPTION_RE.match(row.strip(_BOX)) for row in rows):
-            lines, top, first = kittymux_state._request_bounds(text)
-            top = top or (first if agent == "codex" else 0)            # Codex draws no rule above its menu: the question is its first row
-            said = re.findall(r"[^\W\d_]{3,}", "\n".join(lines[:top]))
-            now = agent, _process(window), getattr(getattr(window.screen, "historybuf", None), "count", 0), said, lines[top:]
+            said = re.findall(r"[^\W\d_]{3,}", text[:text.rindex(request)])
+            now = agent, _process(window), getattr(getattr(window.screen, "historybuf", None), "count", 0), said, request
             fp = kittymux_inbox.prompt_fp(request)
     except (OSError, ValueError, IndexError, AttributeError, TypeError):      # the program ended, or kitty is closing the pane
         pass

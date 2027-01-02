@@ -170,11 +170,13 @@ def classify_screen(text: str) -> tuple[str, str]:
 _COMPOSER = {"claude": "❯", "codex": "›", "agy": ">"}
 _RULE_RE = re.compile(r"^──.*──$")                      # a name can sit in it
 _FOOTER_RE = re.compile(r"\? for shortcuts|⏵⏵ |⏸ |shift\+tab to cycle|esc to interrupt|context left", _I)
+_CHOICE_RE = re.compile(r"[\[(]\w[\])]\w|\by(?:es)?\s*[/|]\s*no?\b", _I)      # a menu on one row: [y/n], (Y/n), [Y]es [N]o, yes/no
 
 
 def _footer(rows: list) -> bool:
     """Whether only an agent's footer stands here: rows it is known to draw, and at most one other, your status line. A menu needs two rows or more."""
-    return (all(r.startswith(("  ", "? for shortcuts")) and not r.endswith("?") and not _OPTION_RE.match(r.strip()) and not _HINT_RE.search(r) for r in rows)
+    return (all(r.startswith(("  ", "? for shortcuts")) and not r.endswith("?") and not _OPTION_RE.match(r.strip()) and not _HINT_RE.search(r)
+                and not _CHOICE_RE.search(r) for r in rows)
             and sum(not _FOOTER_RE.search(r) for r in rows) <= 1)
 
 
@@ -202,6 +204,9 @@ def composer(agent: str, text: str, cols: int = 80) -> bool:
 _EDGE_RE = re.compile(r"^[\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*[─━═][\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*$")   # a rule or a box's top/bottom: chrome as wide as the pane
 
 
+_BARE_RE = re.compile(r"\s*Would you like to .*\?\s*$")      # Codex draws no edge above its menu: this question is the first row of it
+
+
 def _request_bounds(text: str):
     """(rows, top, first) of a waiting prompt's request: the screen's rows, the dialog's top row and the first prompt row; None
     when no prompt is on screen."""
@@ -211,7 +216,7 @@ def _request_bounds(text: str):
     first = next((i for i, ln in enumerate(lines) if WAITING_RE.search(ln)), None)
     if first is None:
         return None
-    top = next((i + 1 for i in range(first - 1, -1, -1) if _EDGE_RE.match(lines[i])), 0)
+    top = next((i + 1 for i in range(first - 1, -1, -1) if _EDGE_RE.match(lines[i])), first if _BARE_RE.match(lines[first]) else 0)
     return lines, top, first
 
 
@@ -251,7 +256,7 @@ def request_card(text: str) -> tuple:
 
 def request_text(text: str) -> str:
     """The whole request a waiting prompt makes, exactly as drawn: from the dialog's top (the rule or box edge above the first prompt
-    line, else the screen's top) to the screen's bottom, so the tool, the command or path, the question and the options are all in it.
+    line, or Codex's own first row, else the screen's top) to the screen's bottom, so the tool, the command or path, the question and the options are all in it.
     Lines are kept exactly as kitty holds them: every drawn cell, space and tab, at a line's end too ("build  " then "cache" is not
     "build " then "cache"); cells nothing was drawn in, or erased, are absent from kitty's text already (tests/smoke_answer.sh checks
     it on every supported kitty). Only the empty rows under the request are dropped. The agents wrap their own text, so a redraw at
