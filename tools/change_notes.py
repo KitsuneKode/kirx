@@ -188,6 +188,11 @@ def convert(base, kind=None, root=ROOT):
     ours = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     if re.search(r"^(?:<{7}|={7}|>{7})", ours, re.M):
         raise Malformed("CHANGELOG.md has conflict markers: abort the merge, convert, commit, then merge again")
+    was, now = UNRELEASED.search(old), UNRELEASED.search(ours)
+    if not was or not now:
+        raise Malformed("CHANGELOG.md has no '## [Unreleased]' heading")
+    before, after = ours[:now.start()], ours[now.end():]             # released sections are corrected in place and never become notes
+    old, ours = was[0], now[0]
     edited, dropped, added = split(old, ours)
     said = []
     notes = {}
@@ -216,7 +221,7 @@ def convert(base, kind=None, root=ROOT):
     for name, note in notes.items():
         (root / "changes").mkdir(exist_ok=True)
         (root / "changes" / name).write_text(note, encoding="utf-8")
-    (root / "CHANGELOG.md").write_text(text, encoding="utf-8")
+    (root / "CHANGELOG.md").write_text(before + text + after, encoding="utf-8")
     return said
 
 

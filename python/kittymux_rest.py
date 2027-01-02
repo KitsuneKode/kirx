@@ -127,6 +127,12 @@ def changed_mutes(muted):
     return old is not None and old != _RT.muted
 
 
+def looking(boss):
+    """Which tab and pane is the active one, everywhere. tabs.json says it too, and moving between two busy panes changes nothing else."""
+    return [(getattr(tm.active_tab, "id", None), [getattr(t.active_window, "id", None) for t in tm])
+            for tm in list(getattr(boss, "os_window_map", {}).values())]
+
+
 def steady(boss, now):
     """A timer poll can stop at a confirmed, identical busy screen until the next heartbeat.
 
@@ -146,6 +152,8 @@ def steady(boss, now):
     try:
         windows = list(boss.all_windows)
         if len(windows) != len(rt.verdicts) or _RT.muted != scan._mutes() or scan._private():
+            return False
+        if looking(boss) != getattr(_RT, "active", None):
             return False
         panes = scan._panes()
         for w in windows:

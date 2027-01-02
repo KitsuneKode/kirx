@@ -17,12 +17,15 @@ PROBE = ROOT / "tests/probe_rest.py"
 
 def others():
     counts = {}
+    own = os.getenv("KITTY_LISTEN_ON", "").removeprefix("unix:")       # the kitty this runs in, wherever its socket is
+    socks = {Path(own)} if own.startswith("/") else set()
     for folder in (Path("/tmp"), Path(os.getenv("XDG_RUNTIME_DIR", "/nonexistent"))):
-        for sock in folder.glob("mykitty-*"):
-            if sock.is_socket() and sock.stat().st_uid == os.getuid():
-                result = sp.run(["kitty", "@", "--to", f"unix:{sock}", "ls"], capture_output=True, timeout=5)
-                if result.returncode == 0:
-                    counts[sock] = sum(len(t["windows"]) for o in json.loads(result.stdout) for t in o["tabs"])
+        socks.update(folder.glob("mykitty-*"))
+    for sock in socks:
+        if sock.is_socket() and sock.stat().st_uid == os.getuid():
+            result = sp.run(["kitty", "@", "--to", f"unix:{sock}", "ls"], capture_output=True, timeout=5)
+            if result.returncode == 0:
+                counts[sock] = sum(len(t["windows"]) for o in json.loads(result.stdout) for t in o["tabs"])
     return counts
 
 

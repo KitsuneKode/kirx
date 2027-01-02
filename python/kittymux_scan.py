@@ -941,6 +941,7 @@ def scan_all(timer_id=None) -> None:
             except Exception:
                 pass
         _publish_agents(boss, muted=muted)
+        kittymux_rest._RT.active = kittymux_rest.looking(boss)
         _retire_gone(now)
         if live:
             urgent = busy or getattr(_RT, "pending_inbox", None) or getattr(_RT, "prompt", None)

@@ -107,6 +107,28 @@ class Sleep(ScanBase):
             self.assertEqual(scan._RT.verdicts["1"]["state"], "waiting")
             self.assertTrue(publish.called)
 
+    def test_moving_between_two_steady_panes_is_published(self):
+        panes = [FakeWindow(i, "claude", "✳ Reading… (2s · esc to interrupt)") for i in (1, 2)]
+        self.add(*panes)
+        tab = NS(id=7, active_window=panes[0])
+
+        class Tabs(list):
+            active_tab = tab
+        with (mock.patch.object(scan, "_publish_agents") as publish,
+              mock.patch.object(self.k.boss, "os_window_map", {1: Tabs([tab])}, create=True),
+              mock.patch.object(scan, "refresh_bar"),
+              mock.patch.object(scan.kittymux_rest, "_RT", scan.kittymux_rest.runtime()),
+              mock.patch.object(scan.time, "monotonic", return_value=1000) as now):
+            for _ in range(2):
+                scan.scan_all(scan._RT.scan_timer)
+                now.return_value += .3
+            publish.reset_mock()
+            scan.scan_all(scan._RT.scan_timer)
+            publish.assert_not_called()
+            tab.active_window = panes[1]
+            scan.scan_all(scan._RT.scan_timer)
+            publish.assert_called_once()
+
     def test_steady_screen_still_heartbeats_and_a_second_pane_cannot_be_hidden(self):
         w = FakeWindow(1, "claude", "✳ Reading… (2s · esc to interrupt)")
         self.add(w)
