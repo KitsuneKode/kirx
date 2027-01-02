@@ -68,6 +68,36 @@ class Picks(unittest.TestCase):
         m.close()
         self.assertFalse(m.picks)
 
+    def point(self, i, button=-1, action=0):
+        self.menu.mouse(types.SimpleNamespace(x=120, y=54 + 28 * i, button=button, action=action))
+
+    def test_sweep_reverse_click_and_stale_tick(self):
+        m = self.menu
+        m.previous = None
+        m.boss.mouse_handler = m.mouse
+        self.enterContext(patch.object(K, "get_boss", return_value=m.boss, create=True))
+        timer = self.enterContext(patch("kittymux_timers.add", side_effect=[11, 12, 13]))
+        for i in (1, 2, 3, 2):
+            self.point(i)
+        self.assertEqual((m.index, self.render.call_count, timer.call_count), (2, 1, 1))
+        S._hover_tick(11)
+        self.assertEqual(self.render.call_args.args[2], 2)
+        self.assertEqual(self.render.call_count, 2)
+        self.point(1)
+        self.point(3, 0, 1)
+        self.assertEqual(self.render.call_args.kwargs["pressed"], 3)
+        self.point(0)
+        self.point(0, 0, 0)
+        self.assertFalse(m.over, "dragging off must cancel the press")
+        self.point(1, 0, 1)
+        self.point(1, 0, 0)
+        self.assertTrue(m.over)
+        self.assertEqual(len(m.overlay.actions_on_removal), 1)
+        draws = self.render.call_count
+        S._hover_tick(12)
+        S._hover_tick(13)
+        self.assertEqual(draws, self.render.call_count)
+
     def test_over_budget_uses_one_image(self):
         self.render.return_value.width = 3000
         self.screen.columns += 1

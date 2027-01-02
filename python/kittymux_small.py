@@ -13,6 +13,7 @@ from kittymux_above import Layer, usable, viewport
 
 STAND_IN = ("sleep", "86400")       # holds the overlay open; nobody leaves a question for a day
 OUTSIDE = "outside"
+HOVER_S = .001                      # drain this burst of pointer events before painting
 MOVES = ("up", "down", "left", "right", "tab", "back", "ctrl+n", "ctrl+p")      # the keys that may repeat
 
 
@@ -91,9 +92,21 @@ def key_name(ev) -> str:
     return ctrl + chr(code).lower() if 32 <= code < 127 else ""
 
 
+def _hover_tick(timer_id):
+    from kitty.fast_data_types import get_boss
+    card = getattr(get_boss().mouse_handler, "__self__", None)
+    if getattr(card, "hover_timer", None) == timer_id:
+        try:
+            card.draw()
+        except Exception:
+            _log()
+            card.close()
+
+
 class Small(Layer):
     """What the two cards share. A subclass draws (`render` -> png, width, height, hits) and says what a key does."""
 
+    hover_timer = None
     kind = "ask"
     where = None                    # (kind, box()) for `beside`; None: the middle of the window, or the pointer
 
@@ -125,6 +138,7 @@ class Small(Layer):
         return card
 
     def draw(self) -> None:
+        self.hover_timer = None
         from kitty.fast_data_types import viewport_for_window
         from kittymux_above import position, room
         import kittymux_cardpx as CP
@@ -163,6 +177,8 @@ class Small(Layer):
 
     # keys and pointer
     def focus(self, overlay, focused):
+        if not focused:
+            self.hover_timer = None
         super().focus(overlay, focused)
         keys = self.boss.mappings.__dict__
         mine = self.keys is not None and keys.get("dispatch_possible_special_key") is self.keys
@@ -204,12 +220,20 @@ class Small(Layer):
         try:
             target = self.at(int(ev.x), int(ev.y))
             if ev.button == -1:
-                if self.hover(target) and (self.pressed is None or self.pressed != OUTSIDE):
+                if self.hover(target) and self.pressed != OUTSIDE:
+                    if self.kind == "tab" and self.pressed is None:
+                        if self.hover_timer is not None:
+                            return
+                        import kittymux_timers
+                        self.hover_timer = kittymux_timers.add(__name__, "_hover_tick", HOVER_S, False)
+                        if self.hover_timer is not None:
+                            return
                     self.draw()
             elif ev.button == GLFW_MOUSE_BUTTON_LEFT and ev.action == GLFW_PRESS:
+                self.hover_timer = None
                 self.pressed = target
                 self.hover(target)
-                if target not in (None, OUTSIDE):
+                if target not in (None, OUTSIDE) or self.kind == "tab":
                     self.draw()
             elif ev.button == GLFW_MOUSE_BUTTON_LEFT and ev.action == GLFW_RELEASE:
                 was, self.pressed = self.pressed, None
