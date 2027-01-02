@@ -5,6 +5,10 @@ description: Every kirX command with its options and an example, from the health
 
 Start with **`kirx palette`** (`ctrl+alt+shift+space`) and search for a tab, agent, session, action or Settings. `kittymux` remains an alias for `kirx`. Run `kirx help` for the same list in your terminal. Commands that act on a kitty use the kitty they were started inside. Outside kitty, they use the newest socket you own whose kitty is still running.
 
+## `kirx app`
+
+Drive a terminal program on Linux without starting kitty. Run `kirx app open -- cat`, `kirx app type hello`, `kirx app check hello` and `kirx app close`. Requires Rex and, by default, Bubblewrap. See [testing terminal apps](/docs/developer/app-driver) for the actions, isolation limits and replay format.
+
 ## `kirx find`
 
 Press **`ctrl+shift+f`** or **`ctrl+shift+/`**, choose **Find in terminals** in the palette or run `kirx find` inside kitty. If you already use `ctrl+shift+f` in your kitty config, the slash shortcut still works. Type text exactly as it appears, including punctuation. A capital letter turns on case matching. Click Pane, Tab or All to change the search. Tab steps forward and Shift+Tab goes back.
@@ -412,6 +416,7 @@ kirx skill setup --dry-run
 kirx skill setup --agent claude
 kirx skill status --json
 kirx skill remove --project
+kirx skill app --print
 ```
 
 Choose `--agent claude`, `codex`, `opencode`, `agents` or `all` (default). Each gets `skills/kirx/SKILL.md` under its profile. Claude and Codex use `CLAUDE_CONFIG_DIR` and `CODEX_HOME` (defaults `~/.claude` and `~/.codex`). OpenCode uses `OPENCODE_CONFIG_DIR` or the XDG config directory's `opencode` folder. Shared skills use `~/.agents`. With `--project [DIR]` the roots are `.claude`, `.agents` (also Codex) and `.opencode` under DIR or the current folder.
@@ -444,6 +449,8 @@ Use the returned `id` (current address) or `kid` (persistent ID) as TARGET below
 ## `kirx close`
 
 `kirx close TARGET` closes a companion, including a running command. A foreign pane requires `--not-mine`. Closing a focused pane also requires `--focus`.
+
+Add `app` before the option for the separate `kirx-app` skill. It covers text, colour, pictures and recordings in [headless terminal tests](/docs/developer/app-driver).
 
 ## `kirx tabs`
 

@@ -28,6 +28,7 @@
   kirx changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
   kirx continue    see what would go to another computer with a project, and what stays (secrets, ignored files): continue --dry-run [--all] [DIR]   (nothing is sent)
+  kirx app         drive a terminal app in a private Rex server (app --help)
   kirx rex         optional persistence: attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
                          rex status [--json] | rex setup [--start] | rex rename LABEL | rex zoom | rex sync-theme
                          rex workspace [SESSION] [--new] | rex mode [on|off] | rex restore [--all] | rex running [--json]
@@ -43,7 +44,7 @@
                          explain [--window ID] [--last N] [--all] [--json]
   kirx settings    every on/off setting in one list (bar, notifications, safety, opt-in), what each does and why it is on or off:
                          settings [list] | on NAME [--yes] | off NAME | toggle NAME [--yes] | set NAME CHOICE | reset NAME|GROUP|all | apply | open     (open: the palette's Settings page)
-  kirx skill       install or print the kirX agent skill for Claude Code, Codex, and OpenCode: skill setup|status|remove|show [--agent NAME] [--project [DIR]] [--dry-run] [--json]
+  kirx skill       install or print the kirX agent skill for Claude Code, Codex, and OpenCode: skill [app] setup|status|remove|show [--agent NAME] [--project [DIR]] [--dry-run] [--json]
   kirx open        open [--target TARGET] [--tab|--split] [--focus] [--json] -- COMMAND [ARGS...]
   kirx read        read TARGET [--json] (redacted visible screen)
   kirx send        send TARGET TEXT [--enter] [--not-mine] [--json] (plain programs only)
@@ -108,6 +109,9 @@ def _dispatch(argv: list[str]) -> int:
         name = "kittymux" if os.path.basename(sys.argv[0]) == "kittymux" else "kirX"
         print(f"{name} {VERSION}")
         return 0
+    if cmd == "app":
+        from kirx_app.cli import main as app_cmd
+        return app_cmd(argv[1:])
     if cmd == "uninstall":
         from .uninstall import uninstall
         return uninstall(argv[1:])

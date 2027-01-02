@@ -355,6 +355,19 @@ reason codes and window ids, never screen text.
 
 Run `kirx skill show` for a review handoff, tests beside you and a dev server. From a kirX pane, `kirx open --split --json -- python3 -m unittest` keeps focus where it is. Save the returned ID for `kirx wait ID --exit`, `kirx read ID` and `kirx close ID`. Use `kirx send ID TEXT` only with plain programs.
 
+## Drive a terminal app without a display
+
+On Linux with Rex and Bubblewrap installed, try a private terminal in a temporary home with no network.
+
+```sh
+kirx app open --size 80x24 -- cat
+kirx app type hello
+kirx app check hello
+kirx app close
+```
+
+Use `kirx app press --time down` to measure a response. Use `kirx app shot menu.png --rows 4-9` for a crop or `kirx app record start` followed by `kirx app record stop demo.gif` for motion. Pictures require Pillow and may contain private text. Add `--json` for scripts. Use `kirx app fuzz --for 60s --forbid q -- CMD` for a long session that skips a quit key. Print the short skill with `kirx skill app --print`. See the [agent guide](docs/developer/app-driver.mdx) for mouse input, snapshots, sandbox limits, seeded fuzzing, replays and the optional MCP tool.
+
 ## Agent status hooks (optional)
 
 Hooks add what the screen cannot say — the exact message an agent is waiting on and instant

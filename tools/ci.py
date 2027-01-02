@@ -62,7 +62,6 @@ PR = {
     "workflow_argv": 7,  # newline paths and stale owners (workflows)
     "focus": 7,          # history and reopen in original cwd (panes)
     "apps": 30,          # real TUIs, mouse, resize, alternate screen (panes)
-    # parity/app-driver: register rig_app here with its own timing.
 }
 FULL = {
     "drag": 26,          # reorder tabs with pointer (card_clicks drags panes)

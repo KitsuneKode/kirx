@@ -89,6 +89,8 @@ Use `kirx_tabs` to find a pane key such as `w1234.7`. You can use the tools alon
 
 ### Confirm a permission decision
 
+To test a separate, sandboxed program, see [the optional app tool](/docs/developer/app-driver#use-mcp). It has its own opt-in and cannot address desktop panes.
+
 The server hides `kirx_answer` and rejects direct calls with `disabled_by_default`. To enable it, install Zenity at `/usr/bin/zenity`, set `KIRX_MCP_ALLOW_ANSWER=1` in the server environment and restart the server.
 
 Supply a pane `key`, a `decision` and the event's `request_id`. A decision that is not in its `decisions` is refused, and so is a screen `prompt_id`.
