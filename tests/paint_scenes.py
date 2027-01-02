@@ -100,6 +100,15 @@ def preview(theme, scale):
     return types.SimpleNamespace(png=png, hits=())
 
 
+def odd(theme, scale):
+    """Letters that no font has (a box with their number), and lines that do not start in the script they go on in: how high each part stands."""
+    import kittymux_barpx
+    import kittymux_groups as G
+    titles = ("\u0378\u0379 in front", "Behind \u0378", "3   \u0378 \U000effff", "3   " + SCRIPTS[0], "a " + SCRIPTS[0], "\u65e5\u672c\u8a9e v2 (3)", "3 \uc548\ub155 v2", "\u0928 2 v2")
+    rows = tuple(G.Row(i, title, "web", mark="claude") for i, title in enumerate(titles, 1))
+    return kittymux_barpx.render([G.Group("web", "main", rows)], palette(theme), 300, 400, scale=scale)
+
+
 def page(theme, scale, rows, index, **kw):
     import kittymux_cardpx
     return kittymux_cardpx.render(rows, "", index, 0, palette(theme), int(900 * scale), int(640 * scale), scale, **kw)
@@ -209,4 +218,4 @@ class Ink:
 
 SCENES = {"sidebar": sidebar, "rail": rail, "card": card, "find": find, "undo": undo, "undo-rail": undo_rail, "question": question, "menu": menu,
           "ideas": ideas, "ideas-narrow": ideas_narrow, "compact": compact, "activity": activity, "preview": preview, "request": request,
-          "reply": reply, "load": load}
+          "reply": reply, "load": load, "odd": odd}

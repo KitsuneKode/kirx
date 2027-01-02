@@ -1,7 +1,7 @@
 //! One glyph as pixels: exact coverage of an outline, or a colour picture (COLR paint graphs, CBDT and sbix bitmaps).
 use crate::{
     canvas::pixels,
-    fonts::{Fonts, Sized},
+    fonts::{Digits, Fonts, Sized},
     text::Shape,
     Result,
 };
@@ -54,7 +54,7 @@ impl PathSink for Outline {
 /// None: nothing to draw, as for a space.
 pub fn raster(fonts: &mut Fonts, shape: Shape, size: f32, quarter: u8) -> Result<Option<Glyph>> {
     let (face, id) = match shape {
-        Shape::Missing { .. } => return missing(size).map(Some),
+        Shape::Missing { face, mono, c } => return boxed(fonts, face, mono, c, size).map(Some),
         Shape::Glyph { face, id } => (face, GlyphId::new(id)),
     };
     let s = fonts.sized(face, size);
@@ -116,23 +116,134 @@ fn outline(s: &Sized, id: GlyphId, shift: f32) -> Result<Option<Glyph>> {
     }))
 }
 
-fn missing(size: f32) -> Result<Glyph> {
-    let side = size.ceil().max(3.0) as usize;
-    let edge = (size / 14.0).round().max(1.0) as usize;
-    let mut data = pixels(side * side)?;
-    for (y, row) in data.chunks_exact_mut(side).enumerate() {
-        if y < edge || y >= side - edge {
+/// The box for a character that no font here has, with its number in it: Pango's, to the pixel, so that a title is as long with either painter.
+pub struct Blank {
+    pub advance: f32,
+    pub ascent: f32,
+    pub descent: f32,
+    rows: usize,
+    small: f32, // the size of the digits
+    digit: (usize, usize),
+    pad: usize,
+    high: usize,
+    below: usize, // how much of it is under the baseline
+}
+
+/// The digits of `c`, and how many stand side by side.
+fn number(c: char, rows: usize) -> (Vec<char>, usize) {
+    let text = if c as u32 > 0xFFFF {
+        format!("{:06X}", c as u32)
+    } else {
+        format!("{:04X}", c as u32)
+    };
+    (text.chars().collect(), text.len() / rows)
+}
+
+fn digit(s: &Sized, c: char) -> Result<Option<Glyph>> {
+    match s.font.charmap().map_unicode(c) {
+        Some(id) => outline(s, id, 0.0),
+        None => Ok(None),
+    }
+}
+
+fn digits(s: &Sized) -> Result<&Digits> {
+    if let Some(known) = s.digits.get() {
+        return Ok(known);
+    }
+    let each = "0123456789ABCDEF"
+        .chars()
+        .map(|c| digit(s, c))
+        .collect::<Result<Vec<_>>>()?;
+    let most = each
+        .iter()
+        .flatten()
+        .fold((1, 1), |m, g| (m.0.max(g.w), m.1.max(g.h)));
+    Ok(s.digits.get_or_init(|| Digits { most, each }))
+}
+
+/// How big the digits are in text of this size, and in how many rows.
+pub fn small(size: f32) -> (f32, usize) {
+    let small = ((size / 2.2) - 1e-3).ceil();
+    if small < 6.0 {
+        ((size - 1.0).clamp(1.0, 6.0), 1)
+    } else {
+        (small, 2)
+    }
+}
+
+/// `face`: the font of the text around it; `mono`: the one for the digits.
+pub fn missing(fonts: &mut Fonts, face: u32, mono: u32, c: char, size: f32) -> Result<Blank> {
+    let s = fonts.sized(face, size);
+    let (ascent, descent) = (s.ascent, s.descent);
+    let whole = |v: f32| (v - 1e-3).ceil();
+    let (small, rows) = self::small(size);
+    let most = digits(&fonts.sized(mono, small))?.most;
+    let line = if ascent + descent > 0.0 {
+        ascent + descent
+    } else {
+        14.0
+    };
+    let pad = whole((line / 43.0).min(small)).max(1.0);
+    let high = 3.0 * pad + rows as f32 * (pad + most.1 as f32);
+    let below = if rows == 1 || high <= ascent {
+        2.0 * pad
+    } else if high <= line - 2.0 * pad {
+        2.0 * pad + high - ascent
+    } else {
+        whole(descent * high / line)
+    };
+    let (_, across) = number(c, rows);
+    Ok(Blank {
+        advance: 5.0 * pad + across as f32 * (most.0 as f32 + pad),
+        ascent: high + pad - below,
+        descent: below + pad,
+        rows,
+        small,
+        digit: (most.0 as usize, most.1 as usize),
+        pad: pad as usize,
+        high: high as usize,
+        below: below as usize,
+    })
+}
+
+fn boxed(fonts: &mut Fonts, face: u32, mono: u32, c: char, size: f32) -> Result<Glyph> {
+    let b = missing(fonts, face, mono, c, size)?;
+    let (digits, across) = number(c, b.rows);
+    let small = fonts.sized(mono, b.small);
+    let drawn = &self::digits(&small)?.each;
+    let (pad, wide, high) = (b.pad, b.advance as usize - 2 * b.pad, b.high);
+    let mut data = pixels(wide * high)?;
+    for (y, row) in data.chunks_exact_mut(wide).enumerate() {
+        if y < pad || y >= high - pad {
             row.fill(255);
         } else {
-            row[..edge].fill(255);
-            row[side - edge..].fill(255);
+            row[..pad].fill(255);
+            row[wide - pad..].fill(255);
+        }
+    }
+    for (i, &d) in digits.iter().enumerate() {
+        let Some(g) = &drawn[d.to_digit(16).unwrap_or(0) as usize] else {
+            continue;
+        };
+        let (x, y) = (
+            2 * pad + i % across * (b.digit.0 + pad),
+            high - 2 * pad - (b.rows - 1 - i / across) * (b.digit.1 + pad),
+        );
+        for (dy, row) in g.data.chunks_exact(g.w as usize).enumerate() {
+            for (dx, &v) in row.iter().enumerate() {
+                let (x, y) = (x as i32 + g.left + dx as i32, y as i32 - g.top + dy as i32);
+                if (0..wide as i32).contains(&x) && (0..high as i32).contains(&y) {
+                    let at = &mut data[y as usize * wide + x as usize];
+                    *at = v.max(*at);
+                }
+            }
         }
     }
     Ok(Glyph {
-        left: 1,
-        top: (size * 0.85).round() as i32,
-        w: side as i32,
-        h: side as i32,
+        left: 2 * pad as i32,
+        top: (high - b.below) as i32,
+        w: wide as i32,
+        h: high as i32,
         colour: false,
         data,
     })

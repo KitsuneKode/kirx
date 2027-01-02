@@ -1,7 +1,7 @@
 //! One line of text: which font draws what, the order it is read in, where it is cut, and where each glyph goes.
 use crate::{
-    fonts::{unseen, Fonts},
-    Error, Result,
+    fonts::{language, unseen, Fonts},
+    glyph, Error, Result,
 };
 use harfrust::{unicode, Buffer, Direction, Feature, Script, ShapeOptions, ShaperFont, Tag};
 use std::ops::Range;
@@ -23,7 +23,7 @@ pub struct Style<'a> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shape {
     Glyph { face: u32, id: u32 },
-    Missing { face: u32 },
+    Missing { face: u32, mono: u32, c: char },
 }
 
 pub struct Placed {
@@ -242,81 +242,62 @@ fn shape(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Shaped> {
         let face = run.face.unwrap_or(base);
         let sized = fonts.sized(face, style.size);
         let mut inked = vec![];
-        let missing = |cluster| Inked {
-            shape: Shape::Missing { face: base },
-            advance: style.size.ceil() + 2.0,
-            dx: 0.0,
-            dy: 0.0,
-            cluster,
+        let (mut above, mut below) = (0.0f32, 0.0f32);
+        let mut blank = |fonts: &mut Fonts, c, cluster| -> Result<Inked> {
+            let mono = fonts.digits(style.weight, glyph::small(style.size).0)?;
+            let b = glyph::missing(fonts, face, mono, c, style.size)?;
+            (above, below) = (above.max(b.ascent), below.max(b.descent));
+            Ok(Inked {
+                shape: Shape::Missing { face, mono, c },
+                advance: b.advance,
+                dx: 0.0,
+                dy: 0.0,
+                cluster,
+            })
         };
-        if run.face.is_none() {
-            for (i, c) in text[run.text.clone()]
-                .char_indices()
-                .filter(|&(_, c)| !unseen(c))
-            {
-                if c.is_whitespace() {
-                    let id = sized
-                        .font
-                        .charmap()
-                        .map_unicode(' ')
-                        .map_or(0, |g| g.to_u32());
-                    inked.push(Inked {
-                        shape: Shape::Glyph { face, id },
-                        advance: style.size * 0.25,
-                        dx: 0.0,
-                        dy: 0.0,
-                        cluster: run.text.start + i,
-                    });
-                } else {
-                    inked.push(missing(run.text.start + i));
-                }
-            }
-            if run.level.is_rtl() {
-                inked.reverse();
-            }
-        } else {
-            let mut buffer = Buffer::new();
-            for (i, c) in text[run.text.clone()].char_indices() {
-                buffer.push(c as u32, (run.text.start + i) as u32);
-            }
-            buffer.set_pre_context(&text[..run.text.start]);
-            buffer.set_post_context(&text[run.text.end..]);
-            buffer.set_direction(if run.level.is_rtl() {
-                Direction::RightToLeft
-            } else {
-                Direction::LeftToRight
-            });
-            buffer.set_script(Some(run.script));
-            harfrust::shape(
-                &ShaperFont::new(&sized.font),
-                &mut buffer,
-                ShapeOptions::new().features(&features),
-            )
-            .map_err(|_| Error("text that could not be shaped"))?;
-            let k = style.size / sized.per_em;
-            for (info, at) in buffer.glyph_infos().iter().zip(buffer.glyph_positions()) {
-                let cluster = info.cluster as usize;
-                let c = text[cluster..].chars().next().unwrap_or(' ');
-                if info.glyph_id == 0 && !unseen(c) && !c.is_whitespace() {
-                    inked.push(missing(cluster));
-                    continue;
-                }
-                inked.push(Inked {
-                    shape: Shape::Glyph {
-                        face,
-                        id: info.glyph_id,
-                    },
-                    advance: (at.x_advance as f32 * k * 1024.0).round() / 1024.0, // Pango's unit, so that widths add up as there
-                    dx: at.x_offset as f32 * k,
-                    dy: at.y_offset as f32 * k,
-                    cluster,
-                });
-            }
+        let mut buffer = Buffer::new();
+        for (i, c) in text[run.text.clone()].char_indices() {
+            buffer.push(c as u32, (run.text.start + i) as u32);
         }
-        (line.ascent, line.descent) = (
-            line.ascent.max(sized.ascent),
-            line.descent.max(sized.descent),
-        );
+        buffer.set_pre_context(&text[..run.text.start]);
+        buffer.set_post_context(&text[run.text.end..]);
+        buffer.set_direction(if run.level.is_rtl() {
+            Direction::RightToLeft
+        } else {
+            Direction::LeftToRight
+        });
+        buffer.set_script(Some(run.script));
+        buffer.set_language(language(run.script).parse().ok()); // a font can have a space, or a letter, of its own for Korean
+        harfrust::shape(
+            &ShaperFont::new(&sized.font),
+            &mut buffer,
+            ShapeOptions::new().features(&features),
+        )
+        .map_err(|_| Error("text that could not be shaped"))?;
+        let k = style.size / sized.per_em;
+        for (info, at) in buffer.glyph_infos().iter().zip(buffer.glyph_positions()) {
+            let cluster = info.cluster as usize;
+            let c = text[cluster..].chars().next().unwrap_or(' ');
+            if info.glyph_id == 0 && !unseen(c) && !c.is_whitespace() {
+                inked.push(blank(fonts, c, cluster)?);
+                continue;
+            }
+            inked.push(Inked {
+                shape: Shape::Glyph {
+                    face,
+                    id: info.glyph_id,
+                },
+                advance: (at.x_advance as f32 * k * 1024.0).round() / 1024.0, // Pango's unit, so that widths add up as there
+                dx: at.x_offset as f32 * k,
+                dy: at.y_offset as f32 * k,
+                cluster,
+            });
+        }
+        // A run of nothing but boxes is as high as they are.
+        if inked.iter().any(|g| matches!(g.shape, Shape::Glyph { .. })) || inked.is_empty() {
+            (above, below) = (above.max(sized.ascent), below.max(sized.descent));
+        }
+        (line.ascent, line.descent) = (line.ascent.max(above), line.descent.max(below));
         line.runs.push((run.level, inked));
     }
     if style.track != 0.0 {
