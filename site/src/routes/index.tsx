@@ -5,6 +5,7 @@ import { DocLink } from '@/components/doc-link';
 import { Logo } from '@/components/logo';
 import { Workspace } from '@/components/landing/workspace';
 import { Demos } from '@/components/landing/demos';
+import { Clips } from '@/components/landing/clips';
 import { FAQ, Faq } from '@/components/landing/faq';
 import { Install } from '@/components/landing/install';
 import { THEME_PROPS } from '@/lib/theme-props';
@@ -52,6 +53,7 @@ function Home() {
           </div>
         </section>
         <Demos/>
+        <Clips/>
         <Install/>
         <Faq/>
       </main>

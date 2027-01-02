@@ -196,6 +196,17 @@
   & .meter i { display: block; height: .42em; border-radius: 10px; background: var(--pick); overflow: hidden; }
   & .meter i i { background: var(--brand); }
 
+  & .clips-band { background: var(--surface); border-top: 1px solid var(--line-strong); padding-block: var(--space); }
+  & .clips-head { margin-bottom: clamp(28px, 3vw, 44px); }
+  & .clips-head p { margin-top: 14px; font-size: clamp(17px, 1.38vw, 20px); line-height: 1.5; color: var(--muted); max-width: 34em; }
+  & .clip-row { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); gap: min(5vw, 72px); align-items: center; padding-block: clamp(26px, 3.4vw, 44px); border-top: 1px solid var(--line); }
+  & .clip-sentence { font-size: clamp(18px, 1.48vw, 22px); line-height: 1.5; letter-spacing: -.012em; color: var(--fg); max-width: 24em; font-weight: 460; }
+  & .clip-note { display: block; margin-top: 10px; font-size: 14px; line-height: 1.45; color: var(--muted); }
+  & .clip-frame { position: relative; border-radius: 14px; overflow: hidden; background: var(--stage-bg); border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); box-shadow: 0 22px 44px -18px #21061f42, 0 4px 12px -4px #17101924; }
+  & .clip-frame video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: var(--stage-bg); }
+  & .clip-toggle { position: absolute; left: 12px; bottom: 12px; min-height: 32px; padding: 0 12px; border-radius: 99px; font-size: 12.5px; font-weight: 560; background: #0a0d11d8; color: #fff6fa; border: 1px solid #ffffff38; }
+  & .clip-toggle:hover { background: #1d232cf0; }
+
   & #install { background: var(--brand); color: var(--on-brand); scroll-margin-top: 1rem; }
   & #install .copy p, & .recipe p, & .after-install { color: var(--on-brand-soft); }
   & #install .copy a { text-decoration: underline; text-underline-offset: .26em; font-weight: 540; }
@@ -263,7 +274,7 @@
   .kx {
     & .intro { flex-direction: column; align-items: flex-start; gap: 20px; }
     & .intro > div { width: 100%; max-width: 460px; padding-bottom: 0; }
-    & .pair, & #narrow .pair { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+    & .pair, & #narrow .pair, & .clip-row { grid-template-columns: minmax(0, 1fr); gap: 28px; }
     & #narrow .copy { grid-area: auto; }
     & .duet { grid-template-columns: minmax(0, 1fr); gap: 52px; }
     & .duet small { min-height: 0; }
