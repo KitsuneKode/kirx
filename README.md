@@ -353,7 +353,7 @@ reason codes and window ids, never screen text.
 
 ## Work with coding agents
 
-Run `kirx skill show` for a review handoff, tests beside you and a dev server. From a kirX pane, `kirx open --split --json -- python3 -m unittest` keeps focus where it is. Save the returned ID for `kirx wait ID --exit`, `kirx read ID` and `kirx close ID`. Use `kirx send ID TEXT` only with plain programs.
+Run `kirx skill show` for a review handoff, tests beside you and a dev server. Use `kirx grant TARGET` to give a pane permission to start local commands as you and `kirx revoke TARGET` to withdraw it. From that pane, `kirx open --split --json -- python3 -m unittest` keeps focus where it is. Save the returned ID for `kirx wait ID --exit`, `kirx read ID` and `kirx close ID`. Use `kirx send ID TEXT` only with plain programs.
 
 ## Drive a terminal app without a display
 

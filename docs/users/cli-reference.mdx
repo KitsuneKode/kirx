@@ -427,9 +427,17 @@ Choose `--agent claude`, `codex`, `opencode`, `agents` or `all` (default). Each 
 
 All actions accept `--dry-run` and `--json`. Setup migrates the original unedited `kittymux` skill. Conflicts stay untouched and return 1. The old flags `--install`, `--print` and `--remove` still work.
 
+## `kirx grant`
+
+In a shell in the same kitty, run `kirx grant TARGET` and confirm to let that pane start local commands as you. Without TARGET it grants access to this pane. The grant belongs to its current pane process. Only companions opened under this grant can receive input or be closed. This is an accident guard. Programs running as your user can still use kitty directly.
+
+## `kirx revoke`
+
+Run `kirx revoke TARGET` to withdraw access immediately. Existing commands keep running. A new grant does not take over those panes.
+
 ## `kirx open`
 
-From a kirX pane, run a command in a new tab or a side-by-side split. Use `--target QUERY` to choose its neighbour and working directory. The default is your pane. Only `--focus` selects the new pane. The program's screen stays open after exit.
+From a kirX pane, run a command in a new tab or a side-by-side split. Use `--target QUERY` to choose its neighbour and working directory. The default is your pane. The new pane stays in the background. Choose your own pane or one of its companions as the target. The program's screen stays open after exit.
 
 ```sh
 kirx open --split --json -- python3 -m unittest
@@ -444,7 +452,7 @@ Use the returned `id` (current address) or `kid` (persistent ID) as TARGET below
 
 ## `kirx send`
 
-`kirx send TARGET TEXT [--enter]` sends one printable line to a plain program. Focused panes, recognised agents and permission prompts are refused. For a pane you did not open, get permission before adding `--not-mine`. Check the screen before retrying an uncertain send.
+`kirx send TARGET TEXT [--enter]` sends one printable line to a plain program. Focused panes, recognised agents and permission prompts are refused. Check the screen before retrying an uncertain send.
 
 ## `kirx wait`
 
@@ -452,7 +460,7 @@ Use the returned `id` (current address) or `kid` (persistent ID) as TARGET below
 
 ## `kirx close`
 
-`kirx close TARGET` closes a companion, including a running command. A foreign pane requires `--not-mine`. Closing a focused pane also requires `--focus`.
+`kirx close TARGET` closes a companion, including a running command. It refuses a focused pane or one you did not open under the current grant.
 
 Add `app` before the option for the separate `kirx-app` skill. It covers text, colour, pictures and recordings in [headless terminal tests](/docs/developer/app-driver).
 

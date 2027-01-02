@@ -20,6 +20,8 @@ GUIDE = """# kirX
 
 ## Ask another agent to review this and tell me when it's done
 
+Before opening companions, ask the person to run `kirx grant TARGET` for your pane. They can withdraw access with `kirx revoke TARGET`. Never grant access yourself or bypass a refusal.
+
 Hand over one clear task as a launch argument. Use an installed agent and the project's commands. Examples use jq. Keep each returned ID.
 
 ```sh

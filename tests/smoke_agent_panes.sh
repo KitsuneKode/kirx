@@ -27,13 +27,15 @@ if [[ ${1:-} == --driver ]]; then
     }
     focus
     echo "$origin" > "$T/watch"
+    if kirx open --json -- true >/dev/null; then echo "FAIL: no grant required"; exit 1; fi
+    kirx grant
     # Negative control: a foreign pane cannot be closed or typed into.
     if kirx send "$origin" unsafe --json >/dev/null || kirx close "$origin" --json >/dev/null; then
         echo "FAIL: missing ownership guard"; exit 1
     fi
     review=$(kx open --split --json -- "$T/bin/claude" 'Review the current diff for regressions. Report findings only.' | jq -er .id)
     kx wait "$review" --state working --json | jq -e '.agent.state == "working"'
-    if kirx send "$review" 1 --enter --not-mine --json >/dev/null; then echo 'FAIL: typed into agent'; exit 1; fi
+    if kirx send "$review" 1 --enter --json >/dev/null; then echo 'FAIL: typed into agent'; exit 1; fi
     kx wait "$review" --state "done" --state waiting --state error --state limited --timeout 30 --json | jq -e '.agent.state == "done"'
     kx read "$review" --json | jq -e '.text | contains("Reviewed")'
     kx changes --window "${review##*:}" --diff --json | grep test_ok.py >/dev/null
@@ -42,7 +44,7 @@ if [[ ${1:-} == --driver ]]; then
     kx inbox --json | jq -e '.events | type == "array"'
     touch "$T/ask"
     kx wait "$review" --state waiting --json | jq -e '.agent.state == "waiting"'
-    if kirx send "$review" 1 --enter --not-mine --json >/dev/null; then echo 'FAIL: answered permission'; exit 1; fi
+    if kirx send "$review" 1 --enter --json >/dev/null; then echo 'FAIL: answered permission'; exit 1; fi
     tests=$(kx open --split --target "$review" --json -- python3 -m unittest | jq -er .kid)
     kx wait "$tests" --exit --json | jq -e '.exit_status == 0'
     kx read "$tests" --json | jq -e '.text | contains("REDACTED") and contains("OK") and (contains("hidden") | not)'
@@ -54,6 +56,8 @@ if [[ ${1:-} == --driver ]]; then
     kx read "$server" --json | jq -e '.text | contains("Server help")'
     for pane in "$tests" "$review" "$server" "$failed"; do kx close "$pane" --json >/dev/null; done
     ls_kitty | jq -e '[.[].tabs[].windows[]] | length == 1'
+    kirx revoke
+    if kirx open --json -- true >/dev/null; then echo "FAIL: revoked grant still opens panes"; exit 1; fi
     [[ ! -e $T/moved ]] || { echo 'FAIL: focus watcher saw another pane'; exit 1; }
     exit 0
 fi
@@ -117,6 +121,10 @@ echo '# edit' >> test_ok.py
 kitty -o linux_display_server=x11 --class kirx-agent bash "$ROOT/tests/smoke_agent_panes.sh" --driver "$T" >"$T/log" 2>&1 & KP=$!
 for _ in {1..100}; do [[ -s $T/state/tabs.json ]] && break; sleep .2; done
 [[ -s $T/state/tabs.json ]] || { tail -5 "$T/log"; exit 1; }
+for _ in {1..80}; do grep -q 'Grant this?' "$T/driver.log" 2>/dev/null && break; sleep .1; done
+if grep -q 'Grant this?' "$T/driver.log"; then
+    kitty @ --to "unix:$RUN/mykitty-$KP" send-text --match id:1 $'yes\r'
+fi
 for _ in {1..600}; do
     [[ -s $T/result ]] && break
     kill -0 "$KP" 2>/dev/null || break

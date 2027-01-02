@@ -10,7 +10,7 @@ if __name__ == "__main__":
     if os.getenv("KITTY_PID") != sys.argv[1].split(":")[1]:
         sys.exit("kirX command belongs to a previous kitty session")
     try:
-        proc = subprocess.Popen(sys.argv[2:])
+        proc = subprocess.Popen(sys.argv[3:])
     except OSError as exc:
         print("kirX:", exc.strerror, file=sys.stderr)
         code = 127 if isinstance(exc, FileNotFoundError) else 126
