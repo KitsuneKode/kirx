@@ -27,6 +27,8 @@ PR = {
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "compact": 20,       # narrow rail dwell, dismissal, drop and close (toggle)
+    "frames": 40,        # one frame for a typed letter, by count (cost)
+    "windows": 45,       # a window without the focus after a reload, and beside larger ones (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
     "ask": 67,           # the close question from every door, keys and clicks (closeguard)
     "menus": 50,         # row, project, pane and sidebar targets, close and undo (ask)
@@ -35,7 +37,6 @@ PR = {
     "fuzz": 60,          # seeded random use: pile-ups, leftovers, memory (above)
     "above": 58,         # bad intermediate swaps, reader and reload (palette)
     "cost": 45,          # pictures and publishes per action, by count (cards)
-    "frames": 40,        # one frame for a typed letter, by count (cost)
     "rest": 44,         # private memory, wake-ups and positive controls (cost)
     "exit": 40,          # what draws ends without a signal: kitty and the card (exit_save)
     "tabnav": 3,         # keyboard order follows grouped rows (panes)
@@ -53,6 +54,7 @@ PR = {
     "closeguard": 40,    # key confirmation, held keys, lapse, disable (card_clicks)
     "ending": 30,        # leftovers of a closed pane, detached work survives (closeguard)
     "close_actions": 45, # disappearing row, menu teardown and mixed close sequences (undo)
+    "rail_windows": 45,  # one rail width shared by OS windows with different fonts (compact)
     "undo": 35,          # the same program back in the same place, every way it ends (ending)
     "exit_save": 4,      # quit before autosave settles (resume)
     "workflow_argv": 7,  # newline paths and stale owners (workflows)
@@ -92,7 +94,7 @@ FULL = {
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "ports"}
-NEWEST = {"compact", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "cards", "cards_ink", "toggle", "agents", "rest"}
+NEWEST = {"compact", "rail_windows", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "cards", "cards_ink", "windows", "toggle", "agents", "rest"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 
@@ -112,7 +114,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"compact", "close_actions", "card_clicks", "cards", "cards_ink", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "start", "rest"})}
+             "cargo": bool(set(names) & {"compact", "rail_windows", "close_actions", "card_clicks", "cards", "cards_ink", "windows", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "start", "rest"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

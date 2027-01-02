@@ -5,7 +5,7 @@
 set -eu
 b=${1:-} name=${2:-} said= t= claimed= nl='
 '
-case $name in '' | */* | -* | . | .. | .[gG][iI][tT] | .[sS][sS][hH] | *"$nl"*) echo "bad name" >&2; exit 2 ;; esac
+case $name in '' | */* | -* | . | .. | .[gG][iI][tT] | .[sS][sS][hH] | .kirx-unpack-* | *"$nl"*) echo "bad name" >&2; exit 2 ;; esac
 case $b in /*) ;; *) b=$PWD/$b ;; esac
 [ -f "$b" ] || { echo "no such file" >&2; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "git is not installed" >&2; exit 3; }
@@ -34,7 +34,7 @@ g() { HOME=$t XDG_CONFIG_HOME=$t GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 GIT_C
   git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.attributesFile=/dev/null -c gc.auto=0 -c maintenance.auto=false "$@"; }
 try() { said=$(g "$@" 2>&1); }      # what git says is for `fail`, not for the person
 w=$t/project
-kind=sha1; if head -c 300 "$b" | grep -aq 'object-format=sha256'; then kind=sha256; fi
+kind=sha1; if head -n 2 "$b" | grep -aqx '@object-format=sha256'; then kind=sha256; fi
 try init -q --template= --object-format=$kind "$w" || fail 3 "git is too old"
 cd "$w"
 try fetch -q --update-head-ok --no-tags --no-write-fetch-head "$b" 'refs/*:refs/*' && try rev-parse -q --verify refs/kirx/work || fail 5 "the copy is damaged"

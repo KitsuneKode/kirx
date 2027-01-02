@@ -47,6 +47,51 @@ class Moving(Case):
         self.assertEqual(self.why(p.stays), {"new.py": "looks like a key"})
         self.assertNotIn(KEY.encode(), self.reach())
 
+    def test_one_that_is_put_back_while_it_is_read_goes_as_it_was(self):
+        for where in ("committed", "staged"):
+            with self.subTest(where):
+                self.write("src/app.py", "one\n")
+                if where == "staged":
+                    self.write("src/app.py", "staged\n")
+                    self.git("add", "src/app.py")
+                clean = (self.repo / "src/app.py").read_bytes()
+                self.write("src/app.py", "two\n")
+                self.write("new.txt", "new\n")
+                real, hits = P._Git.__call__, []
+
+                def git(this, *args, **kw):
+                    out = real(this, *args, **kw)
+                    if args[0] == "update-index" and "--add" in args and not hits:
+                        hits.append(1)
+                        self.write("src/app.py", clean)
+                    return out
+                with mock.patch.object(P._Git, "__call__", git):
+                    p = P.pack(str(self.repo), str(self.out), str(self.state))
+                there = self.unpack()
+                self.assertEqual(((there / "src/app.py").read_bytes(), p.moving, p.changes), (clean, [], 1 + (where == "staged")))
+
+    def test_a_secret_that_changes_while_others_are_read_leaves_nothing_to_compare_with(self):
+        """Its words of a moment ago may be in a file that was read by then, whether it is written anew, goes away or is only now there."""
+        self.write(".gitignore", "deep/\n")
+        self.commit()
+        self.git("init", "-q", str(self.repo / "deep/inner"))
+        for name, before, after in ((".env", WORD, "new words"), ("deep/.env", WORD, "new words"), ("deep/inner/.env", WORD, "new words"), (".env", WORD, None), ("a.key", None, "new words")):
+            with self.subTest(name, after=after):
+                if before:
+                    self.write(name, before)
+                self.write("settings.txt", WORD)
+                real = P._capture
+
+                def capture(*args):
+                    got = real(*args)
+                    self.write(name, after) if after else (self.repo / name).unlink()
+                    return got
+                with mock.patch.object(P, "_capture", capture):
+                    p = P.pack(str(self.repo), str(self.out), str(self.state))
+                self.assertEqual(self.why(p.stays).get("settings.txt"), "not compared")
+                self.assertNotIn(WORD.encode(), self.reach())
+                (self.repo / name).unlink(missing_ok=True)
+
     def meanwhile(self, when, do):
         """`do()` once, just before the first git command for which `when(args)` holds."""
         real, hits = P._Git.__call__, []
@@ -97,7 +142,7 @@ class Moving(Case):
     def test_a_rule_to_encrypt_that_comes_while_it_is_read_holds(self):
         self.write("plan.txt", WORD)
         p = self.meanwhile(lambda a: a[0] == "update-index" and "--add" in a, lambda: self.write(".gitattributes", "plan.txt filter=git-crypt\n"))
-        self.assertEqual(self.why(p.stays), {"plan.txt": "changed by a git filter"})
+        self.assertEqual(self.why(p.stays), {"plan.txt": "changed by a git filter", ".gitattributes": "not compared"})
         self.assertNotIn(WORD.encode(), self.reach())
 
     def test_a_key_that_is_there_only_while_git_reads_stays(self):

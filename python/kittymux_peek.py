@@ -89,12 +89,22 @@ def place(state):
     return next((h for h in picture["hits"] if h.tab_id == state.row), None), picture["sig"][1:5]
 
 
+def titles(tab):
+    """The names of the panes on a card, as the scanner compares them: an agent's spinner in its title is no change."""
+    import kittymux_pxbar as px
+    from kittymux_titles import clean
+    return [clean(w.title) for w in px._panes(tab)] if tab else []
+
+
 def settle(state):
     """The bar changed. The card stays while its own row does, and is drawn again only for its own tab."""
     import kittymux_pxbar as px
     if not state.row or place(state) != getattr(state, "place", None):
         dismiss(state)
-    elif state.layer is not None and state.timer is None and px.row(state.osw, state.row) != state.text:
+    elif state.layer is not None and state.timer is None:
+        from kitty.fast_data_types import get_boss
+        if px.row(state.osw, state.row) == state.text and titles(get_boss().tab_for_id(state.row)) == getattr(state, "titles", None):
+            return
         import kittymux_timers
         state.timer = kittymux_timers.add(__name__, "ready", SWITCH_DELAY, False)       # not from inside a draw
 
@@ -231,7 +241,7 @@ def show(state):
     windows = px._panes(tab)
     if not windows:
         return
-    panes = [pane_info(w) for w in windows]
+    panes, state.titles = [pane_info(w) for w in windows], titles(tab)
     index = next((i for i, w in enumerate(windows) if str(w.id) == row.speaker), 0)
     report = {}
     private = kittymux_switches.enabled("notify-private")

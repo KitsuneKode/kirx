@@ -30,9 +30,11 @@ for device in "${devices[@]}"; do
         ./gpu "$device" 4 kittymux-pxbar "$gap"
         ./gpu "$device" 4 kittymux-pxbar-cards "$gap"
     done | tee timing
-    for moment in 2 1; do                    # the frame in which the cards moved, and the one that keeps them
-        echo "moment $moment: $(CARDS_GPU_MOMENT=$moment ./gpu "$device" 4 kittymux-pxbar-cards 200)"
-    done
+    # A laptop's Intel chip compiles for 16 pixels at a time when the shader's values fit in its registers, and for 8 when they do
+    # not: then every frame takes nearly twice as long, and nothing else tells. Values held across a loop are what fills them.
+    if grep -q Intel timing && ! MESA_SHADER_CACHE_DISABLE=true INTEL_DEBUG=fs ./gpu "$device" 4 kittymux-pxbar-cards 0 2>&1 | grep '^SIMD16 shader:'; then
+        echo 'FAIL: the cards shader does not fit in the registers for 16 pixels at a time'; exit 1
+    fi
     awk '/Intel/ {if ($(NF-2)==0 && $(NF-3)=="kittymux-pxbar-cards" && $(NF-1)>6) bad=1;
          if ($(NF-2)==200) {if ($(NF-3)=="kittymux-pxbar") base=$(NF-1); else if ($(NF-1)>1.5*base) bad=1}}
          END {if (bad) {print "FAIL: Intel four-pane timing"; exit 1}}' timing

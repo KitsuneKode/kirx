@@ -3,6 +3,7 @@
 # four panes, and every page of the palette. Look at them; that is what this is for.
 #   bash tests/look.sh dark|light OUT_DIR [SCENE...]      no scene = all of them (about 40 s)
 #   KMX_TREE=/other/checkout draws another tree (before/after); KMX_SIZE=2000x1400 KMX_DPI=192 draws at twice the size; KMX_CPU=10 also prints the idle CPU, memory and redraw time
+#   KMX_FONT=24 is the font size: cells so wide leave the narrowest rail
 #   KMX_OPACITY=0.85 draws the cards-* scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
 # HOME, state, cache, sockets and the Rex endpoint are all private: nothing of yours can appear in a picture. Invented names only.
 # Needs Xvfb, xdotool, kitty, git, ImageMagick (`import`); else SKIP.
@@ -93,7 +94,7 @@ C
 fi
 cat > "$CFG/kitty.conf" <<C
 font_family JetBrainsMono Nerd Font Mono
-font_size 10.5
+font_size ${KMX_FONT:-10.5}
 window_padding_width 8
 confirm_os_window_close 0
 allow_remote_control socket-only
@@ -280,7 +281,6 @@ if [[ "$1" == cards-* || "$1" == rail-* ]]; then
   fi
   echo "enabled_layouts grid,stack,splits" >> "$CFG/kitty.conf"
   echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
-  if [[ ${KMX_KEYS:-} == plain ]]; then touch "$STATE/pxbar-off"; fi      # no shader: the floor of smoke_frames.sh
 else
   rm -f "$STATE/cards-on"
 fi
@@ -289,7 +289,7 @@ if [[ -n ${KMX_RAIL_BENCH:-} || -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || -n ${
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
   audit=$T/frames.so
 fi
-if [[ -n ${KMX_COST:-}${KMX_KEYS:-} ]]; then
+if [[ -n ${KMX_COST:-}${KMX_WINDOWS:-} ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/gl_count.c" -o "$T/gl.so" || fail compiler
   audit=$T/gl.so
 fi
@@ -362,6 +362,15 @@ page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, p
   for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.1; done; sleep "${LOOK_WAIT:-1.8}"; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
   [ -n "${4:-}" ] && { local -a keys; read -ra keys <<< "$4"; X key "${keys[@]}"; sleep 0.8; }
   snap "$1"; X key Escape; for _ in $(seq 30); do K ls | grep -q kittymux_modal || break; sleep 0.1; done;
+}
+card() {   # card RIGHT X Y: the pointer to a row of the rail, then wait until what is right of the bar has changed and two pictures in a row agree
+  local now last="" rest; rest=$(DISPLAY=$DISP import -window root -crop "320x$SH+$1+0" rgb:- | sha256sum); X mousemove "$2" "$3"
+  for _ in $(seq 60); do
+    now=$(DISPLAY=$DISP import -window root -crop "320x$SH+$1+0" rgb:- | sha256sum)
+    [ "$now" != "$rest" ] && [ "$now" = "$last" ] && return 0
+    last=$now; sleep 0.1
+  done
+  return 1
 }
 idle() {   # CPU over KMX_CPU seconds with nothing happening (kitty stops its cursor blinking after 15), memory, and the time one redraw of the sidebar takes
   local hz t0 t1; cols 38; sleep 18; hz=$(getconf CLK_TCK); t0=$(awk '{print $14+$15}' "/proc/$KPID/stat"); sleep "$KMX_CPU"; t1=$(awk '{print $14+$15}' "/proc/$KPID/stat")
@@ -507,7 +516,10 @@ PYBOARD
         K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s-rail.json" || fail geometry
       fi
       if [[ -n ${KMX_COST:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/cost.py" "$SOCK" "$(win)" "$KPID" "$OUT" "$T" || fail cost; fi
-      if [[ -n ${KMX_KEYS:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/key_frames.py" "$SOCK" "$(win)" "$OUT/resize.frames" || fail keys; fi
+      if [[ -n ${KMX_WINDOWS:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/two_windows.py" "$SOCK" "$(win)" "$OUT/resize.frames" "$OUT" "$T/agent" || fail "two windows"
+        echo ok > "$OUT/windows.ok"
+      fi
       if [[ -n ${KMX_TOGGLE:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/check_toggle.py" "$SOCK" "$OUT" || fail toggle; fi
       if [[ -n ${KMX_CARDS_BENCH:-} ]]; then
         K kitten "$REPO/tests/probe_cards_redraw.py" "$STATE" || fail redraw
@@ -555,7 +567,8 @@ row = tabs[min(1, len(tabs) - 1)]
 print(state["right"] // 2, (row[1] + row[2]) // 2)
 PYTHON
         )
-        X mousemove "$x" "$y"; sleep .7; snap "$s-peek"
+        card "$((2 * x))" "$x" "$y" || fail "no preview beside the row"
+        snap "$s-peek"
       fi
       if [[ -n ${KMX_RAIL_CHECK:-}${KMX_RAIL_BENCH:-} ]]; then
         DISPLAY=$DISP python3 "$REPO/tests/compact.py" "$SOCK" "$OUT" "$THEME" "$KPID" || fail "compact rail"

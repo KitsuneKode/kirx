@@ -7,7 +7,7 @@ from pathlib import Path
 
 def shaders(root):
     """What kitty itself would compile for this checkout's `custom_shaders` line, every pipeline of it, and the floor. NAME.groups
-    says where each group writes and how wide it is, in order: gpu.c runs them all, as kitty does, because a group costs a pass over the window."""
+    says how many groups: gpu.c runs them all, as kitty does, because a group costs a pass over the window."""
     import tempfile
 
     from kitty.shaders import slang
@@ -26,7 +26,7 @@ def shaders(root):
             vert, frag, _ = slang.build_custom_shader_pipeline_glsl(pipeline, cache_dir=str(Path.cwd() / "cache"))
         Path(name + ".vert").write_text(vert)
         Path(name + ".frag").write_text(frag)
-        Path(name + ".groups").write_text("".join(f"{str(g['output_texture']).rpartition('.')[2]} {g['viewport_size'][0]}\n" for g in pipeline["groups"]))
+        Path(name + ".groups").write_text(str(len(pipeline["groups"])))
     # The floor: what kitty's own copy of the window costs.
     Path("copy.vert").write_text(vert)
     Path("copy.frag").write_text("""#version 330
@@ -34,7 +34,7 @@ uniform sampler2D backbuffer_0; in vec2 texcoord_0; out vec4 colour;
 vec3 srgb(vec3 x) { return mix(12.92 * x, 1.055 * pow(x, vec3(1. / 2.4)) - .055, step(vec3(.0031308), x)); }
 void main() { vec4 c = texture(backbuffer_0, texcoord_0); colour = vec4(srgb(c.rgb / c.a) * c.a, c.a); }
 """)
-    Path("copy.groups").write_text("default 1\n")
+    Path("copy.groups").write_text("1")
 
 
 def images(root):

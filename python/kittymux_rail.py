@@ -123,7 +123,7 @@ def item(pt, row, width, y, lo, hi, pal, alpha):
     if row.stack:
         n = str(1 + len(row.stack))
         tw = pt.text_w(n, COUNT, family=bar.UI, weight=bar.SEMIBOLD)
-        bx, by = x, top + side - 2
+        bx, by = max(x, edge + tw / 2), top + side - 2
         cutout(bx, by, max(BADGE, tw / 2 + 2))
         pt.text(bx - tw / 2, by, n, COUNT, pal.text, family=bar.UI, weight=bar.SEMIBOLD)
     if not row.muted and row.state in (*bar.SPOKEN, "done", "working", "unread"):
