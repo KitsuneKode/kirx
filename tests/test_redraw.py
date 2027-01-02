@@ -13,7 +13,7 @@ PYTHON = str(Path(__file__).resolve().parents[1] / "python")
 # What kitty's loop does around a card: save the mode, go raw, put the mode back.
 # The input comes after that, while the window is still on screen.
 READER = """
-import os, sys, termios, tty
+import os, select, sys, termios, tty
 fd = os.open(sys.argv[1], os.O_RDWR)          # a new session: this becomes its terminal
 if sys.argv[2] == "card":
     sys.path.insert(0, sys.argv[3])
@@ -24,6 +24,7 @@ tty.setraw(fd)
 termios.tcsetattr(fd, termios.TCSANOW, saved)
 print("closing", flush=True)
 sys.stdin.readline()
+select.select([fd], [], [], 9)              # the kernel hands input over a moment later: a whole line means its echo is out too
 os.write(fd, b"|end|")
 """
 
@@ -35,7 +36,7 @@ class EchoTests(unittest.TestCase):
             p = subprocess.Popen([sys.executable, "-c", READER, os.ttyname(slave), kind, PYTHON], stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, start_new_session=True)
             self.assertEqual(p.stdout.readline(), b"closing\n")
-            os.write(master, b"\x1b[27;1:3u\x1b[<35;10;20M")   # Escape going up, then the pointer moving
+            os.write(master, b"\x1b[27;1:3u\x1b[<35;10;20M\n")   # Escape going up, then the pointer moving
             p.communicate(b"\n", timeout=10)
             out = b""
             while b"|end|" not in out:
