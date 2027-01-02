@@ -7,7 +7,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
@@ -18,6 +20,41 @@ import kittymux_procs as P  # noqa: E402
 
 def proc(pid, ppid, pgrp, sid=100, fg=300, state="S", name="prog"):
     return (pid, 1000 + pid, ppid, pgrp, sid, fg, state, name)
+
+
+@unittest.skipUnless(E.LINUX, "needs /proc")
+class Bounded(unittest.TestCase):
+    """What is read before a close, on kitty's own thread: never all of a big pane."""
+
+    def test_numbers_are_read_up_to_a_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            name = os.path.join(folder, "cgroup.procs")
+            Path(name).write_text("".join(f"{n}\n" for n in range(1_000_000, 1_020_000)))
+            self.assertEqual(P.in_scope(folder, 3), [1_000_000, 1_000_001, 1_000_002])
+            self.assertEqual(len(P.in_scope(folder)), 20_000)
+            for n in range(20):
+                os.mkdir(os.path.join(folder, str(n)))
+                Path(folder, str(n), "cgroup.procs").write_text("7\n")
+            with patch.object(P, "_numbers", return_value=[]) as read:
+                P.in_scope(folder, 5)
+                self.assertEqual(read.call_count, 5)
+
+    def test_a_family_stops_at_its_limit(self):
+        def threads(pid, most=0):
+            for n in range(1000):
+                opened.append(pid)
+                yield [pid * 1000 + n]
+        opened = []
+        with patch.object(P, "children", threads), patch.object(P, "read", lambda pid: opened.append(pid) or P.Proc(*proc(pid, 1, 100))):
+            self.assertIn(5, P.family([5], 300))
+        self.assertLessEqual(len(opened), 301)
+
+    def test_a_program_that_ends_while_it_is_looked_at_keeps_its_pane(self):
+        me = P.read(os.getpid())
+        with patch.object(P, "family", return_value={me.pid: me}):                # the root went between the two reads
+            snap = P.snapshot(os.getppid(), 1)
+        self.assertIn(os.getppid(), [p[0] for p in snap["procs"]])
+        P.Pane(snap)
 
 
 def pane(procs, fg=300, deaf=(), quiet=()):
@@ -55,6 +92,11 @@ class Sorting(unittest.TestCase):
         self.assertEqual(self.ends(job, deaf=(300, 301), quiet=(301,)), [100, 300, 301])              # a program that will not go, and its child on a pipe
         self.assertEqual(self.ends([proc(300, 1, 300)], deaf=(300,), quiet=(300,)), [100])
 
+    def test_nohup_under_a_shell_that_ignores_the_hangup_looks_like_its_job(self):
+        self.assertEqual(self.ends([proc(300, 100, 300)], deaf=(100, 300), quiet=(300,)), [100, 300], "setsid is what is spared there")
+        self.assertEqual(self.ends([proc(300, 100, 300, sid=300)], deaf=(100, 300), quiet=(300,)), [100])
+
+    @unittest.skipUnless(E.LINUX, "needs /proc")
     def test_a_number_used_again_is_somebody_else(self):
         me = P.read(os.getpid())
         old = pane([SHELL, tuple(me._replace(start=me.start - 1, ppid=100, pgrp=300, sid=100))])
@@ -76,7 +118,8 @@ class Live(unittest.TestCase):
         for pid, start in self.started:
             if P.alive(pid, start):
                 os.kill(pid, signal.SIGKILL)
-        for pid in self.roots:
+        for pid in self.roots:                     # ours until this wait, so the number is nobody else's
+            os.kill(pid, signal.SIGKILL)
             os.waitpid(pid, 0)
 
     def open(self, script, sleeping=()):
@@ -159,11 +202,112 @@ class Live(unittest.TestCase):
         self.assertEqual(oct(os.stat(L.path(self.dir)).st_mode & 0o777), "0o600")
         L.add(self.dir, self.spared)
         self.assertEqual(len(L.load(self.dir)), 3, "listed twice")
+        self.assertEqual(len(json.loads(Path(L.path(self.dir)).read_text())["left"]), 3)
         item = L.items(self.dir)[0]
         self.assertEqual((item["group"], item["title"], item["action"]["op"]), ("Left running", "End sleep for good", "left-end"))
         self.assertTrue(L.finish(self.dir, names["setsid"], P.read(names["setsid"]).start))
         self.assertEqual(self.gone(*names.values()), [True, False, False])
         self.assertEqual(len(L.load(self.dir)), 2)
+
+    def worker(self):
+        """A program somebody left running and what it started: ((pid, start), (pid, start)). Both are in the list, the second under the first."""
+        p = subprocess.Popen(["bash", "-c", "trap '' TERM; sleep 600 & echo $!; wait; sleep 600"], stdout=subprocess.PIPE, text=True)
+        child = P.read(int(p.stdout.readline()))
+        self.started += [(child.pid, child.start), (p.pid, P.read(p.pid).start)]
+        self.addCleanup(p.wait)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.kill)
+        L.add(self.dir, [(P.read(p.pid), "web"), (child, "web")])
+        return p, (p.pid, P.read(p.pid).start), (child.pid, child.start)
+
+    def test_what_a_listed_program_started_stays_in_the_list_without_it(self):
+        p, parent, child = self.worker()
+        self.assertEqual([r["pid"] for r in L.load(self.dir)], [p.pid])
+        p.kill()
+        p.wait()
+        self.assertEqual([(r["pid"], r["start"], r["where"]) for r in L.load(self.dir)], [(*child, "web")])
+        self.assertTrue(L.finish(self.dir, *child))
+        self.assertEqual(L.load(self.dir), [])
+
+    def test_ended_means_all_of_it_and_what_is_left_stays_listed(self):
+        p, parent, child = self.worker()
+        send = P.send
+        with patch.object(P, "send", lambda q, sig: q.pid != child[0] and send(q, sig)):             # it is somebody else's
+            self.assertFalse(L.finish(self.dir, *parent, wait=.3))
+        self.assertFalse(P.alive(*parent))
+        self.assertEqual([r["pid"] for r in L.load(self.dir)], [child[0]])
+        self.assertTrue(L.finish(self.dir, *child))
+
+    def test_a_number_that_changed_hands_is_never_signalled(self):
+        p, parent, child = self.worker()
+        after = {p.pid: P.read(p.pid)._replace(start=parent[1] + 1), child[0]: P.read(child[0])}      # somebody else has it, with children
+        with patch.object(P, "family", return_value=after), patch.object(P, "send") as send:
+            L.finish(self.dir, *parent, wait=.1)
+        send.assert_not_called()
+
+    def test_who_outlives_the_deadline_is_listed(self):
+        snap, names = self.open("(trap '' HUP TERM; exec sleep 600) & say a $!")
+        send = P.send
+        with patch.object(E, "GIVE_UP_S", 1.3), patch.object(P, "send", lambda q, sig: q.pid == names["a"] or send(q, sig)):       # says yes, does nothing
+            self.close((snap, self.fd))
+        self.assertEqual(([p.pid for p, _w in self.spared], [p.pid for p, _w in self.refused]), ([], [names["a"]]))
+
+    def deliver(self, *commands, panes=None):
+        """Hand a closed pane over, with what the helper is replaced with at each start."""
+        import io
+        import contextlib
+        starts, popen = [], subprocess.Popen
+        job = {"panes": panes, "since": time.monotonic() - E.GRACE_S, "state": self.dir}            # their second is over
+
+        def start(command, **how):
+            starts.append(command)
+            return popen(commands[len(starts) - 1] or command, **how)
+        code = f"import sys; sys.path.insert(0, {str(ROOT / 'python')!r}); import kittymux_ending; kittymux_ending.main()"
+        with patch.object(subprocess, "Popen", start), contextlib.redirect_stderr(io.StringIO()) as log:
+            E._start([sys.executable, "-I", "-S", "-c", code], job, False)
+            for _ in range(400):
+                E.watch()
+                if not E._jobs():
+                    break
+                time.sleep(.01)
+        self.assertEqual(E._jobs(), [])
+        return len(starts), log.getvalue()
+
+    def test_a_helper_that_fails_is_started_once_more_and_then_what_runs_is_listed(self):
+        for first in (["false"], ["/nonexistent"], ["sh", "-c", "cat > /dev/null"], ["sh", "-c", "cat > /dev/null; echo taken"]):
+            with self.subTest(first=first):
+                snap, names = self.open("(trap '' HUP TERM; exec sleep 600) & say a $!")
+                os.close(self.fd)
+                self.assertEqual(self.deliver(first, None, panes=[{**snap, "where": "web"}]), (2, ""))
+                self.assertEqual(self.gone(names["a"]), [True])
+        snap, names = self.open("(trap '' HUP TERM; exec sleep 600) & say a $!")
+        os.close(self.fd)
+        starts, said = self.deliver(["false"], ["false"], panes=[{**snap, "where": "web"}])
+        self.assertEqual((starts, "failed twice" in said), (2, True))
+        self.assertIn(names["a"], [r["pid"] for r in json.loads(Path(L.path(self.dir)).read_text())["left"]])
+
+    def hand(self, command, alone):
+        """`hand_over` of a list far longer than a pipe holds, to `command`. Seconds it took."""
+        import shutil
+        kitty = types.SimpleNamespace(kitty_exe=lambda: "kitty")
+        def start(_command, **how):
+            return popen(command, **how)
+        popen, before = subprocess.Popen, time.monotonic()
+        with patch.dict(sys.modules, {"kitty": types.SimpleNamespace(), "kitty.constants": kitty}), patch.object(subprocess, "Popen", start), \
+                patch.object(E, "_own_scope"), patch.object(shutil, "which", lambda _n: sys.executable):
+            E.hand_over([{"procs": [[n] * 8 for n in range(400)]}] * 20, alone)
+        return time.monotonic() - before
+
+    def test_a_long_list_never_holds_kitty_up(self):
+        self.addCleanup(E._jobs().clear)
+        self.assertLess(self.hand(["sleep", "2"], False), .5)               # it reads nothing at all
+
+    def test_a_kitty_that_quits_waits_only_until_the_list_is_taken(self):
+        self.addCleanup(E._jobs().clear)
+        self.assertLess(self.hand(["sh", "-c", "wc -c >/dev/null; echo taken; exec sleep 5"], True), .5)
+        E._jobs().clear()
+        with patch.object(E, "QUIT_S", .3):
+            self.assertLess(self.hand(["sleep", "5"], True), .8)
 
     def test_only_what_is_listed_can_be_ended(self):
         p = subprocess.Popen(["sleep", "600"])
@@ -177,7 +321,8 @@ class Live(unittest.TestCase):
         job = {"panes": [{**snap, "where": "web"}], "since": time.monotonic(), "state": self.dir}
         os.close(self.fd)
         code = f"import sys; sys.path.insert(0, {str(ROOT / 'python')!r}); import kittymux_ending; kittymux_ending.main()"
-        subprocess.run([sys.executable, "-I", "-S", "-c", code], input=json.dumps(job).encode(), check=True, timeout=10)
+        said = subprocess.run([sys.executable, "-I", "-S", "-c", code], input=json.dumps(job).encode(), check=True, timeout=10, stdout=subprocess.PIPE).stdout
+        self.assertEqual(said, E.TAKEN + E.DONE)
         self.assertEqual(self.gone(names["a"], names["b"]), [True, False])
         self.assertEqual([(r["pid"], r["where"]) for r in L.load(self.dir)], [(names["b"], "web")])
 

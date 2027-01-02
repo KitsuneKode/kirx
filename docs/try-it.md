@@ -31,7 +31,7 @@ The bar itself:
 
 - **Resize:** drag the bar's right edge. Try a fast flick and stop: the edge must land exactly under the pointer, not trail behind it. Drag with the pointer far outside the bar too — it stays captured.
 - **Divider:** one quiet hairline. It takes the accent while you drag it.
-- **Clicks:** a click on a tab activates it even if your hand drifts up to ~14 px or you hold the button up to 1.5 s (kitty alone needs < 5 px and 0.5 s). A middle-click closes a plain tab but is ignored on a tab running an agent. Double-click a tab to rename it (kitty's own).
+- **Clicks:** a click on a tab activates it even if your hand drifts up to ~14 px or you hold the button up to 1.5 s (kitty alone needs < 5 px and 0.5 s). A middle-click closes a tab by the same rule as the cross: a busy agent or program asks first. Double-click a tab to rename it (kitty's own).
 - **Collapse:** click the left button in the header for the slim rail; click the rail's top to open it again. `ctrl+alt+backslash` goes wide, slim, hidden.
 - **What you can do with a tab:** right-click it.
 - **Cursor:** in a tab with **split panes** (the `panes` tab) hover the divider — it is kitty's native resize arrow, and the drag is kitty's own. In a single-pane tab kitty does not hit-test borders, so the cursor stays a hand there (over the bar kitty always shows a hand); the bar's last column is the grab zone.

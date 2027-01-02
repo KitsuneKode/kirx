@@ -409,7 +409,7 @@ Exit status is 2 for an unknown argument, and 1 when it is not started inside a 
 
 ## `kirx left`
 
-Programs that run on after their pane was closed, because they were detached on purpose (`nohup`, `setsid`, a background job). Closing a pane ends everything else that ran in it.
+Programs that run on after their pane was closed, because they were detached on purpose (`nohup`, `setsid`, a background job), and any that kirX could not end. Closing a pane, by hand or from a script, ends everything else that ran in it. What a program leaves behind when it ends by itself is not listed.
 
 ```sh
 kirx left                 # list them

@@ -54,6 +54,14 @@ class Program(unittest.TestCase):
         self.conn, self.parent = self.start()
         self.assertEqual(self.conn.recv(1), W.READY)
 
+    def test_a_kitty_closed_while_this_loads_leaves_no_error(self):
+        ours, theirs = socket.socketpair()
+        ours.close()
+        code = PARENT.format(python=os.path.join(ROOT, "python"), idle=60, more="")
+        with theirs:
+            r = subprocess.run([sys.executable, "-c", code, "", "", self.name + "2"], stdin=theirs, capture_output=True, text=True, timeout=20)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
     def start(self, more="", python=None):
         ours, theirs = socket.socketpair()
         ours.settimeout(10)

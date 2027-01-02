@@ -15,7 +15,7 @@ trap 'rm -f "$frames" "$out/record-frames"' EXIT
 export KMX_ABOVE=$PWD/tests/open_again.py KMX_ABOVE_FRAMES=$frames BENCH_PARTS=check
 bash tests/look.sh "${THEME:-dark}" "$out" cards-2
 parent=$(< "$out/parent")
-for _ in {1..40}; do [[ -d /proc/$parent ]] || break; sleep .1; done
+# look.sh waits for everything kitty started, and fails when it has to stop something itself.
 [[ ! -d /proc/$parent ]] || { echo 'FAIL: it still waits, and every kitty is gone'; exit 1; }
 echo 'ok  it ended with the last kitty'
 mkdir -p "$out/control/tree"

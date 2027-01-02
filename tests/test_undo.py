@@ -15,6 +15,9 @@ import kittymux_palette as P  # noqa: E402
 import kittymux_undo as U  # noqa: E402
 
 
+CHANGED = U._changed
+
+
 class Window:
     def __init__(self, wid, tab=None, **more):
         self.id, self.tab, self.title, self.user_vars, self.overlay_parent = wid, tab, f"pane {wid}", {}, None
@@ -25,11 +28,21 @@ class Window:
         return self.tab
 
 
+class Group(list):
+    """kitty's WindowGroup: a dock lies beside the tab's groups, in its owner or in the tab."""
+
+    def __init__(self, windows, dock=None):
+        super().__init__(windows)
+        self.dock, self.docks = dock, []
+
+
 class Tab(list):
     def __init__(self, tm, *windows):
         super().__init__(windows)
         self.tm, self.name, self.title = tm, "", "api\x07server"
-        self.windows = types.SimpleNamespace(groups=[[w] for w in windows])
+        self.windows = types.SimpleNamespace(groups=[Group([w]) for w in windows], tab_docks=[])
+        self.windows.group_for_window = lambda w: next(
+            (g for g in [*self.windows.groups, *self.windows.tab_docks, *(d for g in self.windows.groups for d in g.docks)] if w in g), None)
         for w in windows:
             w.tab = self
 
@@ -56,6 +69,8 @@ def manager(osw=1):
 
 class Keeping(unittest.TestCase):
     def setUp(self):
+        import kittymux_scan
+        self.journal = self.enterContext(patch.dict(vars(kittymux_scan._RT), {"journal": {"recs": {}, "keys": {}}}))["journal"]
         self.rt = types.SimpleNamespace(kept=[], timer=None, number=0, asked=False)
         self.stay, self.changed = 30, 0
         self.hidden = []
@@ -135,6 +150,52 @@ class Keeping(unittest.TestCase):
         U.close_tab(self.boss, self.b)
         self.assertEqual((self.boss.closed, self.rt.kept), ([9, 5, 6, 3], []), "the last tab, a Rex view, an overlay, and anything with the setting off")
 
+    def dock(self, tab, owner, wid):
+        w = Window(wid, tab)
+        tab.append(w)
+        (owner.docks if owner else tab.windows.tab_docks).append(Group([w], "bottom"))
+        return w
+
+    def test_a_dock_closes_alone_and_a_pane_with_docks_the_ordinary_way(self):
+        import kittymux_ask as ask
+        on_tab = self.dock(self.b, None, 30)
+        on_pane = self.dock(self.b, self.b.windows.groups[0], 31)
+        for w in (on_tab, on_pane):                          # beside the tab's only pane
+            self.assertEqual(ask.deadline(self.boss, pane=w), "")
+            U.close_pane(self.boss, w)
+        self.dock(self.a, self.a.windows.groups[0], 32)
+        self.assertEqual(ask.deadline(self.boss, pane=self.a[0]), "")
+        U.close_pane(self.boss, self.a[0])
+        self.assertEqual((self.boss.closed, self.rt.kept, self.hidden), ([30, 31, 1], [], []))
+        self.assertIn("30 seconds", ask.deadline(self.boss, pane=self.b[0]))
+        U.close_pane(self.boss, self.b[0])                   # the only pane: its tab goes, docks and all
+        self.assertEqual([w.id for w in U.kept()[0].windows], [3, 30, 31])
+
+    def test_what_it_is_sorted_by_is_the_close_not_the_end(self):
+        self.journal.update(recs={"claude:x": {"open": True}}, keys={"3": "claude:x"})
+        U.close_tab(self.boss, self.b)
+        entry, = U.kept()
+        self.assertEqual((self.b[0]._kirx_closed, self.journal["recs"]["claude:x"]["closed"]), (entry.closed, entry.closed))
+        import kittymux_journal as J
+        J.close_missing({"claude:x": {**self.journal["recs"]["claude:x"], "kitty_pid": 1}}, 1, set(), entry.closed + 30)
+        self.assertEqual(self.journal["recs"]["claude:x"]["closed"], entry.closed)
+
+    def test_the_published_agents_follow_though_no_verdict_changed(self):
+        import kittymux_scan as scan
+        with tempfile.TemporaryDirectory() as folder, patch.object(scan, "state_dir", return_value=folder), patch.object(scan, "_ack_window"), \
+                patch.object(scan, "refresh_bar"), patch.object(U, "_changed", CHANGED), patch.object(U, "_write"), \
+                patch.dict(sys.modules, {"kittymux_timers": types.SimpleNamespace(add=lambda *a: None)}), \
+                patch.object(scan._RT, "verdicts", {"3": {"state": "working"}}), patch.object(scan._RT, "last_sig", ""), patch.object(scan._RT, "last_write", 0):
+            def published():
+                return list(json.loads(Path(scan.scan_path()).read_text()))
+            scan._flush(time.monotonic())
+            self.assertEqual(published(), ["3"])
+            U.close_tab(self.boss, self.b)
+            self.assertEqual(published(), [])
+            with patch.object(U, "_show_tab"):
+                self.assertTrue(U.undo(self.boss))
+            self.assertEqual(published(), ["3"])
+
     def test_a_script_ends_it_a_person_may_change_their_mind(self):
         self.boss.mark_window_for_close(self.a[0])                               # `kitty @ close-window`
         self.assertEqual((self.boss.closed, self.rt.kept), ([1], []))
@@ -186,7 +247,7 @@ class Listed(unittest.TestCase):
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {"KITTYMUX_STATE": self.dir}))
         now = time.monotonic()
-        self.entries = [types.SimpleNamespace(number=n, what="tab", name=name, until=now + s, agent=False) for n, name, s in ((4, "api", 20), (3, "old", -5))]
+        self.entries = [types.SimpleNamespace(number=n, what="tab", name=name, until=now + s, closed=0.0, agent=False) for n, name, s in ((4, "api", 20), (3, "old", -5))]
 
     def test_the_list_is_private_and_goes_when_it_is_empty(self):
         U._write(self.entries)

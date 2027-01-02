@@ -53,6 +53,10 @@ GLASS_VEIL = 0.25   # the active row's own alpha on glass: enough to land on its
 SCALE_RUN = 8       # column 0's last pixels: a run of round(8 × scale) device px in the scale marker, so the shader knows the scale
 LIST_X, LIST_DOT_R = 3, 1.1   # the list mark (Ideas): three dots, a line after each
 LIST_LINE, LIST_STROKE = (6, 14), 1.4
+ALERT_X, ALERT_Y = 14, STEP             # the header's marks, right of and above the icon's middle: clear of its stroke on the narrowest rail
+ALERT_STEP = 10               # from the request's mark to the failure's below it
+COUNT_MARK = 7                # the room of a state mark before a folded group's number, and the gap after it
+COUNT_GAP = 4
 BOTTOM = 12         # logical px kept clear at the bottom for the scale run
 MEDIUM, SEMIBOLD, REGULAR = dp.Pango.Weight.MEDIUM, dp.Pango.Weight.SEMIBOLD, dp.Pango.Weight.NORMAL
 
@@ -402,27 +406,32 @@ def _dimmed(cr, offline: bool, y: float, w: float, h: float):
         cr.restore()
 
 
-def attention_dots(pt, counts, pal, cx, cy):
-    # Keep both dots outside the icon's right stroke, even on the narrowest rail.
-    x, y = cx + STEP * 1.5, cy - STEP
-    for count, ink in zip(counts, (pal.accent, pal.alert)):
+URGENT = tuple(G.Row(0, "", "", state=state) for state in ("waiting", "error"))       # what attention counts, in its order
+
+
+def attention_marks(pt, counts, pal, cx, cy):
+    x, y = cx + ALERT_X, cy - ALERT_Y
+    for count, row in zip(counts, URGENT):
         if count:
-            pt.dot(x, y, 3, ink)
-            y += STEP
+            state_mark(pt, x, y, row, pal)
+            y += ALERT_STEP
 
 
 def fold_counts(pt, group, pal, right, cy, *, compact=False):
-    """Show actual urgent counts, never a whole project's size in the request colour."""
-    counts = [(str(n), color) for n, color in ((group.needs, pal.accent), (group.failed, pal.alert)) if n]
+    """Show actual urgent counts behind their mark, never a whole project's size in the request colour."""
+    counts = [(str(n), ink, row) for n, ink, row in zip((group.needs, group.failed), (pal.accent, pal.alert), URGENT) if n]
     if not counts:
-        counts = [(("+" if compact else "") + str(group.hidden), pal.faint)]
-    for i, (label, ink) in enumerate(reversed(counts)):
+        counts = [(("+" if compact else "") + str(group.hidden), pal.faint, None)]
+    for i, (label, ink, row) in enumerate(reversed(counts)):
         w = pt.text_w(label, T_META, family=UI, weight=SEMIBOLD, tnum=True)
-        x = right - (w / 2 if compact else w)
+        mark = COUNT_MARK + COUNT_GAP if row else 0
+        x = right + (mark - w) / 2 if compact else right - w
         y = cy + (len(counts) - 1 - 2 * i) * LINE / 2 if compact else cy
         pt.text(x, y, label, T_META, ink, family=UI, weight=SEMIBOLD, tnum=True)
+        if row:
+            state_mark(pt, x - COUNT_GAP - COUNT_MARK / 2, y, row, pal)
         if not compact:
-            right = x - STEP
+            right = x - mark - STEP
     return right
 
 
@@ -433,7 +442,7 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
     if activity:
         _surface(pt, right - 14, cy - 14, 28, 28, pal.bar, alpha)
     _activity_icon(pt, right, cy, pal.text if activity else pal.muted)
-    attention_dots(pt, G.attention(groups), pal, right, cy)
+    attention_marks(pt, G.attention(groups), pal, right, cy)
     _action(hits, "activity", right - 14, cy - 14, 28, 28, s)
     _search_icon(pt, right - 32, cy, pal.muted)
     _action(hits, "search", right - 46, cy - 14, 28, 28, s)

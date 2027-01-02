@@ -184,8 +184,18 @@ def check():
     until("no card without the waiting program", is_open, 8)
     key("Escape")
     until("nobody waits again", lambda: waiting() and waiting() != [parent])
+    (parent,) = waiting()
+
+    def serves():                                            # one that is still loading ends by another way than one that waits
+        key(CHORD)
+        until("no card", is_open, 8)
+        copied = bool(children(parent))
+        key("Escape")
+        until("the card stayed", lambda: not is_open())
+        return copied
+    until("the new one never made a card", serves, 20)
     print("ok  a second kitty uses the same one, and a killed one is replaced")
-    (out / "parent").write_text(str(waiting()[0]))
+    (out / "parent").write_text(str(parent))
     print("PASS: one waiting program makes every card")
 
 

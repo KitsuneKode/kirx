@@ -30,6 +30,24 @@ class FoldAttention(unittest.TestCase):
             px.prune({})
             self.assertFalse(px.folds(8, "project"))
 
+    def test_a_request_and_a_failure_differ_without_their_colours(self):
+        import dataclasses
+        from tests.test_barpx import B, decode_png, pal
+        if B is None:
+            self.skipTest("needs the pixel renderer")
+        one_ink = dataclasses.replace(pal(), accent=pal().alert)
+        for width in (48, 72, 240):
+            with self.subTest(width=width):
+                seen = []
+                for state in ("waiting", "error"):
+                    group = G.Group("web", "", (G.Row(1, "test", "web", state=state),)).fold()
+                    pic = B.render([group], one_ink, width=width, height=320)
+                    hit = next(h for h in pic.hits if h.kind == "group")
+                    _, _, px_ = decode_png(pic.png)
+                    seen.append((px_[:B.HEADER_H], px_[hit.y0:hit.y1]))
+                self.assertNotEqual(seen[0][0], seen[1][0], "the header")
+                self.assertNotEqual(seen[0][1], seen[1][1], "the folded project")
+
     def test_attention_ink_in_header_and_fold_at_both_widths(self):
         from tests.test_barpx import B, decode_png, pal
         if B is None:

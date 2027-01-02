@@ -284,6 +284,20 @@ class ViewportFollowTest(unittest.TestCase):
             self.assertTrue(PX.toggle_folds(4))
         self.assertEqual(PX._S.expanded, {"elsewhere"})
 
+    def test_a_project_folded_by_hand_is_folded_again(self):
+        import types as T
+        from unittest.mock import patch
+        with patch.object(PX._S, "expanded", set()), patch.object(PX._S, "folds", {}):
+            PX.fold_project(4, "web", True)
+            bar = lambda: [T.SimpleNamespace(project=p, hidden=p in PX.folds(4, "project")) for p in ("web", "api")]  # noqa: E731
+            with patch.object(PX, "drawn_groups", side_effect=lambda osw: bar()):
+                for folded in (set(), {"web"}, set()):
+                    self.assertTrue(PX.toggle_folds(4))
+                    self.assertEqual(PX.folds(4, "project"), folded)
+                PX.fold_project(4, "web", False)                   # opened by hand since: it stays open
+                PX.toggle_folds(4)
+                self.assertEqual(PX.folds(4, "project"), set())
+
     def test_clearing_the_picture_forgets_the_view(self):
         PX.publish(3, self.groups(35), None)
         PX.clear(3)
