@@ -51,13 +51,14 @@ class Base(unittest.TestCase):
         if pss_kb is not None:
             (proc / "smaps_rollup").write_text(f"0000-ffff ---p 0 00:00 0 [rollup]\nRss: {rss * 4} kB\nPss: {pss_kb} kB\n")
 
-    def scope(self, current=500 * MIB, inactive=470 * MIB, usec=100000, name="kitty-10-9.scope", procs=(42,)):
+    def scope(self, current=500 * MIB, inactive=470 * MIB, usec=100000, name="kitty-10-9.scope", procs=(42,), groups=0):
         scope = self.root / "user.slice" / name
         scope.mkdir(parents=True, exist_ok=True)
         (scope / "memory.current").write_text(str(current))
         (scope / "memory.stat").write_text(f"anon {20 * MIB}\ninactive_file {inactive}\nactive_file {3 * MIB}\n")
         (scope / "cpu.stat").write_text(f"usage_usec {usec}\nuser_usec 90000")
         (scope / "cgroup.procs").write_text("\n".join(map(str, procs)) + ("\n" if procs else ""))
+        (scope / "cgroup.stat").write_text(f"nr_descendants {groups}\nnr_dying_descendants 3\n")
         (self.root / "42/cgroup").write_text(f"0::/user.slice/{name}\n")
         return scope
 
@@ -111,6 +112,36 @@ class Readings(Base):
         self.process(42, 10, children=[60])
         self.process(60, 42, ticks=900000, start=20)
         self.assertEqual(self.read()["cpu_percent"], 0.0)
+
+    def test_a_process_born_in_the_tick_of_the_reading_keeps_its_first_interval(self):
+        self.now = 1000.003                                         # the kernel rounds a start down to a whole tick
+        self.read(0)
+        self.process(42, 10, children=[60])
+        self.process(60, 42, ticks=100, start=100000)
+        self.assertEqual(self.read()["cpu_percent"], 50.0)
+
+    def test_a_process_born_during_a_slow_reading_is_new_to_the_next_one(self):
+        # The walk takes a while, and a child starts behind its back: the clock has to be read before the walk.
+        tree = R._tree
+
+        def slow(*args):
+            got = tree(*args)
+            self.now += .1
+            return got
+        with patch.object(R, "_tree", slow):
+            self.read(0)
+        self.process(42, 10, children=[60])
+        self.process(60, 42, ticks=100, start=100005)
+        self.assertEqual(self.read(1.9)["cpu_percent"], 50.0)
+
+    def test_new_work_counts_when_old_work_left_without_a_wait(self):
+        self.process(42, 10, children=[50])
+        self.process(50, 42, children=[51])
+        self.process(51, 50, ticks=1000)
+        self.read(0)
+        self.process(42, 10, children=[60])                         # 50 ended without waiting for 51; 60 came later and did one second
+        self.process(60, 42, ticks=70, kids=30, start=100050)
+        self.assertEqual(self.read()["cpu_percent"], 50.0)
 
     def test_a_recycled_or_unrelated_process_is_never_credited(self):
         self.read()
@@ -181,6 +212,17 @@ class Readings(Base):
         self.scope(current=300 * MIB, inactive=0, procs=(10, 42))
         self.assertEqual(self.read()["source"], "tree")
 
+    def test_a_scope_with_groups_inside_it_is_not_taken_at_its_word(self):
+        # 900 is nobody's child here and sits in a group a program made inside the scope: the scope's counters include it.
+        inner = self.scope(current=250 * MIB, inactive=0, groups=1) / "inner"
+        inner.mkdir()
+        (inner / "cgroup.procs").write_text("900\n")
+        self.process(900, 1, rss=50000, pss_kb=200000)
+        got = self.read()
+        self.assertEqual((got["source"], got["memory_bytes"]), ("tree", 15 * 4096))
+        (self.scope(groups=0) / "cgroup.stat").unlink()             # a kernel that does not say: not taken at its word either
+        self.assertEqual(self.read()["source"], "tree")
+
     def test_nested_kitty_in_background_is_not_charged_to_outer_pane(self):
         # Outer kitty 10 -> pane 1 (pid 42) -> nested kitty 50 -> pane 1 (pid 55).
         self.process(42, 10, rss=10, pss_kb=40, children=[50])
@@ -247,6 +289,23 @@ class Listing(Base):
             ["zsh"], ["vim", "tmux"], ["vim", "rex", "attach"], ["claude"], ["python3", "rex.py"],
             ["rex", "serve"], ["kitty", "@", "ls"], ["kitty", "+kitten", "icat"], [])
         self.assertEqual([r["source"] for r in ordinary], ["tree"] * 9)
+
+    def test_a_kitty_without_agents_is_not_charged_to_the_agent_it_runs_under(self):
+        # Kitty 50 was started from the agent's pane and shows a plain shell: no agent there, so no row, and no memory on the agent's row either.
+        self.process(42, 10, rss=10, pss_kb=40, children=[50])
+        self.process(50, 42, rss=5000, pss_kb=20000, children=[55])
+        self.process(55, 50, rss=8000, pss_kb=32000)
+        panes = {"unix:demo-10": 42, "unix:demo-50": 55}
+
+        def collect(_state, _now, sockets, listing):
+            for sock in sockets:
+                listing(sock)
+            return [], [{"pid": 10, "w": 1, "agent": "claude"}], None, None
+        with patch.object(pick, "_sockets", return_value=list(panes)), patch.object(pick.kittymux_pick, "collect", collect), \
+                patch.object(pick, "_ls", lambda sock: [{"tabs": [{"windows": [{"id": 1, "pid": panes[sock]}]}]}]), \
+                redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(pick.activity_cmd(["--json"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["windows"][0]["resources"]["memory_bytes"], 40 * 1024)
 
     def test_each_kitty_is_its_own(self):
         with patch.object(pick, "_sockets", return_value=["unix:demo-10", "unix:demo-11"]), \

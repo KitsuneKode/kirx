@@ -1,11 +1,15 @@
 """Driven only inside look.sh's isolated rail-8 scene."""
 import json
+import math
 import os
 from pathlib import Path
 import statistics
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
+from kittymux_atlas import margin  # noqa: E402
 
 sock, directory, theme, pid = sys.argv[1:]
 out = Path(directory)
@@ -101,8 +105,24 @@ def center(row):
     return (row[1] + row[2]) // 2
 
 
+def disk(row):
+    return min(width / 2 + scale * 12, width - margin(width, scale) - scale * 8), row[1] + scale * 9
+
+
 def cross(row):
-    return x + round(scale * 12), row[1] + round(scale * 9)
+    return tuple(map(round, disk(row)))
+
+
+def whole(row):
+    """Is the close button a whole disk? Its two halves mirror each other, and it is not the bar that does."""
+    cx, cy = disk(row)
+    r = 7 * scale
+    left, top = math.ceil(cx - r), math.ceil(cy - r)
+    button = screen().convert("RGB").crop((left, top, math.floor(cx + r), math.floor(cy + r)))
+    diff = ImageChops.difference(button, button.transpose(Image.Transpose.FLIP_LEFT_RIGHT)).load()
+    round_ = [(i, j) for i in range(button.width) for j in range(button.height)
+              if (left + i + .5 - cx) ** 2 + (top + j + .5 - cy) ** 2 < (r - scale) ** 2]
+    return max(max(diff[at]) for at in round_) < 40 and len({button.getpixel(at) for at in round_}) > 2
 
 
 state = probe()
@@ -180,6 +200,17 @@ until("the card kept its tab's old words", lambda: changed() and ImageChops.diff
 screen().save(out / f"{theme}-peek-new.png")
 pointer("mousemove", width + 80, y)
 until("preview did not close", lambda: not changed())
+# A pane behind the first one gets another name: no row in the bar says so, the open card does.
+pointer("mousemove", x, center(first))
+until("preview did not return", changed)
+time.sleep(.2)
+card = screen().crop(box)
+behind = next(t for t in json.loads(kitty("ls"))[0]["tabs"] if t["id"] == first[3])["windows"][1]
+with open(f"/proc/{behind['pid']}/fd/1", "w") as tty:
+    tty.write("\033]2;Write the docs\033\\")
+until("the card kept a pane's old name", lambda: changed() and ImageChops.difference(card, screen().crop(box)).getbbox(), 8)
+pointer("mousemove", width + 80, y)
+until("preview did not close", lambda: not changed())
 print("PASS: the card stays over another tab's news and follows its own", flush=True)
 
 # A gap opens the sidebar's own menu, never kitty's empty-space action.
@@ -209,13 +240,18 @@ time.sleep(.65)
 until("drop missed its row", lambda: wid in tabs().get(second[3], []))
 assert len(tabs()) == len(before)
 print("PASS: drag onto the drawn second row", flush=True)
-for font in ("14", "10.5"):
+for font in ("14", "24.1", "10.5"):          # the second leaves two cells, the narrowest rail
     kitty("set-font-size", font)
     time.sleep(.6)
     cw = geometry()["cell"][0]
     actual = probe()["right"]
     assert actual % cw == 0 and actual <= 56 * scale and actual + cw > 48 * scale, (cw, actual)
-print("PASS: font changes refit the viewport", flush=True)
+    x, width = actual // 2, actual
+    row = rows()[1]
+    pointer("mousemove", x, center(row))
+    until(f"the close button is cut off in a rail of {actual} px", lambda: whole(row))
+    pointer("mousemove", width + 80, y)
+print("PASS: font changes refit the viewport, and the close button is whole in each", flush=True)
 
 # A busy agent: the question, and its Cancel keeps every pane.
 busy = next(h for h in rows() if h[3] == first[3])
@@ -236,17 +272,31 @@ def say(*_):
 signal.signal(signal.SIGWINCH, say)
 say()
 while True: signal.pause()""", str(sizes))
-until("the split never started", sizes.exists)
-time.sleep(.5)
+
+
+def quiet(seconds=.3, timeout=5):
+    """What the program has heard, once it has heard nothing new for a moment."""
+    start = last = time.monotonic()
+    said = None
+    while time.monotonic() - last < seconds:
+        assert time.monotonic() - start < timeout, "the program is resized again and again"
+        if (now := sizes.read_text().splitlines()) != said:
+            said, last = now, time.monotonic()
+        time.sleep(.02)
+    return said
+
+
+until("the split never started", lambda: sizes.exists() and sizes.read_text())
 for wide in (1000, 1074, 1111, 1148, 1222):
-    heard = len(sizes.read_text().splitlines())
+    heard = len(quiet())
     pointer("windowsize", window, wide, base.height, "mousemove", width + 300, y, "sleep", ".3")
+    until(f"{wide} px: the program never heard of it", lambda: len(sizes.read_text().splitlines()) > heard)
     row = rows()[0]
     corner = (*[round(v - 6 * scale) for v in cross(row)], *[round(v + 6 * scale) for v in cross(row)])
     rest = screen().crop(corner)
     pointer("mousemove", x, center(row))
     until(f"no cross under the pointer, {wide} px", lambda: ImageChops.difference(rest, screen().crop(corner)).getbbox(), 2)
-    heard = sizes.read_text().splitlines()[heard:]
+    heard = quiet()[heard:]
     assert len(heard) == 1, f"{wide} px: a program in a split was resized {len(heard)} times: {heard}"
 print("PASS: the cross shows at every window width, and each width resizes a program once", flush=True)
 (out / "compact.ok").touch()

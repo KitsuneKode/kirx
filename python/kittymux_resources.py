@@ -110,12 +110,14 @@ def _scope_path(kitty_pid, root) -> str | None:
 
 
 def _scope_clean(path, root, exclude) -> bool:
-    """True only when every live process in `path/cgroup.procs` descends from `root` and none belongs to `exclude`."""
+    """True only when every live process in `path/cgroup.procs` descends from `root` and none belongs to `exclude`. The counters hold the
+    groups inside the scope as well, and cgroup.procs does not list what runs in those: with any, the tree is the reading."""
     try:
         pids = [int(tok) for tok in _read(path + "/cgroup.procs").split()]
+        groups = _read(path + "/cgroup.stat").split()
     except (OSError, ValueError):
         return False
-    if root not in pids:
+    if root not in pids or groups[:2] != [b"nr_descendants", b"0"]:
         return False
     inside = {root}
     for pid in pids:
@@ -192,9 +194,10 @@ def snapshot(kitty_pid, root, *, exclude=(), scope_path=None) -> dict | None:
         if stat[0] != kitty_pid:
             return None
         path = _scope_path(kitty_pid, root) if scope_path is None else scope_path
+        t = _clock()                    # before the walk: whatever starts while it runs is new to the next reading
         scoped = _scope(path, root, exclude) if path else None
         memory, cpu = scoped or _tree(root, stat, exclude)
-        return {"t": _clock(), "start": stat[1], "memory": memory, "cpu": cpu}
+        return {"t": t, "start": stat[1], "memory": memory, "cpu": cpu}
     except (OSError, IndexError, ValueError):
         return None
 
@@ -207,11 +210,12 @@ def percent(first, last) -> float | None:
         return None
     if isinstance(a, dict):
         # A finished child's time moves to the parent that waited for it, so the tree's total keeps it. What left the tree without a wait
-        # takes its time along: then the processes seen twice still say what they did. An older process that joined the tree brings no work.
-        since = first["t"] * HZ
-        total = sum(own + kids for pid, (start, own, kids) in b.items() if a.get(pid, [None])[0] == start or start >= since) \
-            - sum(own + kids for _, own, kids in a.values())
-        stayed = sum(max(0.0, own - a[pid][1]) for pid, (start, own, _) in b.items() if pid in a and a[pid][0] == start)
+        # takes its time along: then the processes that are there still say what they did. An older process that joined the tree brings no work.
+        since = int(first["t"] * HZ)                            # a start is a whole tick, rounded down
+        twice = {pid for pid, (start, _, _) in b.items() if a.get(pid, [None])[0] == start}
+        new = sum(own + kids for pid, (start, own, kids) in b.items() if pid not in twice and start >= since)
+        total = new + sum(b[pid][1] + b[pid][2] for pid in twice) - sum(own + kids for _, own, kids in a.values())
+        stayed = new + sum(max(0.0, b[pid][1] - a[pid][1]) for pid in twice)
         seconds = max(total, stayed)
     else:
         seconds = b - a
@@ -246,8 +250,9 @@ def _save(path, panes) -> None:
             pass
 
 
-def sample(panes, state_dir) -> dict:
-    """Map (kitty PID, window ID) -> child PID or client name to readings. Never waits."""
+def sample(panes, state_dir, others=()) -> dict:
+    """Map (kitty PID, window ID) -> child PID or client name to readings. Never waits. `others`: kitties that are open too; one may run
+    inside one of these panes, and what it runs is not that pane's."""
     path = os.path.join(state_dir, NAME)
     result, changed = {}, False
     live = {}
@@ -259,7 +264,7 @@ def sample(panes, state_dir) -> dict:
     if not live:
         return result
     known = _load(path, _clock())
-    all_pids = {k[0] for k in live} | set(live.values())
+    all_pids = {*others, *(k[0] for k in live)} | set(live.values())
     scopes = {key: _scope_path(key[0], root) for key, root in live.items()}
     counts: dict[str, int] = {}
     for sp in scopes.values():

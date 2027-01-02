@@ -197,7 +197,7 @@ def activity_cmd(argv: list[str]) -> int:
 
     events, windows, _, _ = kittymux_pick.collect(state_dir, now, sockets, listing)
     agents = {(w["pid"], w["w"]) for w in windows}
-    readings = resources.sample({key: panes.get(key) for key in agents}, state_dir)
+    readings = resources.sample({key: panes.get(key) for key in agents}, state_dir, {pid for pid, _ in panes})
     for w in windows:
         w["resources"] = readings.get((w["pid"], w["w"]))
     keep = ("id", "pid", "w", "severity", "t")

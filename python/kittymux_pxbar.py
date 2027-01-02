@@ -252,6 +252,25 @@ def _laid_out(os_window_id, fb_h) -> bool:
     return viewport_for_window(os_window_id)[3] == int(fb_h)
 
 
+def _upload(boss, os_window_id: int, png: bytes) -> None:
+    """kitty sends a picture to the GPU in whatever GL context is current, and right after an OS window closed there is none: then make this
+    window's current, as kitty does before it draws. Without it the sidebar and the cards went away and came back, and the panes with them."""
+    def send():
+        boss.set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=png)
+    try:
+        send()
+    except ValueError:
+        import ctypes as ct
+        from kitty.constants import glfw_path, is_wayland
+        from kitty.fast_data_types import handle_for_window_id
+        glfw = ct.PyDLL(glfw_path("wayland" if is_wayland() else "x11"), mode=os.RTLD_NOLOAD)
+        glfw.glfwGetCurrentContext.restype = ct.c_void_p
+        if glfw.glfwGetCurrentContext():
+            raise                                  # something else is wrong with it
+        glfw.glfwMakeContextCurrent(ct.c_void_p(handle_for_window_id(os_window_id)))
+        send()
+
+
 def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     """Render and show the picture when what it shows changed. Returns True when it swapped."""
     try:
@@ -322,7 +341,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene, closed)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
     hook_exit(get_boss())
-    get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
+    _upload(get_boss(), os_window_id, pic.png)
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
