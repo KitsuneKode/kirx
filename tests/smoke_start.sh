@@ -57,7 +57,7 @@ def handle_result(args, answer, wid, boss):
     return "on" if get_options().custom_shaders and kittymux_cards.ready() and drawn else "off"
 EOF
 ENV=(env -u WAYLAND_DISPLAY -u KITTY_LISTEN_ON DISPLAY=":$(cat "$T/display")" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" KITTYMUX_SOCKET_DIRS="$T/run"
-     KITTYMUX_STATE="$T/state" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xs" KITTY_CONFIG_DIRECTORY="$T/cfg" LIBGL_ALWAYS_SOFTWARE=1 SLANGC="$T/slangc")
+     KITTYMUX_STATE="$T/state" XDG_CACHE_HOME="$T/cache" KITTY_CACHE_DIRECTORY="$T/cache/kitty" XDG_STATE_HOME="$T/xs" KITTY_CONFIG_DIRECTORY="$T/cfg" LIBGL_ALWAYS_SOFTWARE=1 SLANGC="$T/slangc")
 fail=0
 ok() { echo "  ok   $1"; }
 bad() { echo "  FAIL $1"; fail=1; }
