@@ -9,6 +9,7 @@ import kittymux_small as S
 import kittymux_tabactions as actions
 from kittymux_pages import menu_items
 
+PICK_BYTES = 1 << 20       # both decoded RGBA images together, only while the menu is open
 STEPS = {"down": 1, "ctrl+n": 1, "ctrl+j": 1, "up": -1, "ctrl+p": -1, "ctrl+k": -1}
 
 
@@ -164,11 +165,55 @@ def open_bar(boss, tm, project, pointer):
 def _open(boss, origin, pointer, items, perform):
     class Menu(S.Small):
         kind = "tab"
-        colors, index = S.palette(), 0
+        index = 0
         labels = tuple(it["title"] for it in items)
 
         def __init__(self, boss, origin, overlay, view):
+            self.picks, self.signature, self.visible = {}, None, 1
             super().__init__(boss, origin, overlay, view, pointer)
+
+        def paint(self):
+            if self.size and not self.over and not self.overlay.destroyed and self.colors != S.palette():
+                self.draw()
+            else:
+                super().paint()
+
+        def show(self, room, scale):
+            # The stand-in owns this entire screen. Keep only image IDs and geometry in Python.
+            self.colors = S.palette()
+            signature = self.grid, self.view, scale, self.colors, repr(items), S.resources()
+            send = self.overlay.screen.restore_scrollback
+            if self.signature != signature or self.pressed is not None:
+                if self.picks:
+                    send(b"\x1b_Ga=d,d=I,i=2,q=2;\x1b\\")
+                self.picks.clear()
+                self.signature = signature
+                self.visible = 1
+            if self.index in self.picks:
+                image, card = self.picks[self.index]
+                if image != self.visible:
+                    cols, rows = self.grid
+                    send(f"\x1b[H\x1b_Ga=d,d=i,i={self.visible},q=2;\x1b\\\x1b_Ga=p,i={image},p=1,q=2,C=1,z=1,c={cols},r={rows};\x1b\\".encode())
+                    self.visible = image
+                return card
+            card = self.render(room, scale)
+            if self.picks and self.size[:2] != [card.width, card.height]:
+                send(b"\x1b_Ga=d,d=I,i=2,q=2;\x1b\\")
+                self.picks.clear()
+            image = 3 - self.visible if self.picks else 1
+            if self.picks:
+                send(b"\x1b_Ga=d,d=i,i=%d,q=2;\x1b\\" % self.visible)
+            send(S.picture(card.png, *self.grid, 1, image))
+            self.visible = image
+            if self.pressed is None and 8 * card.width * card.height <= PICK_BYTES:
+                self.picks = {i: pair for i, pair in self.picks.items() if pair[0] != image}
+                self.picks[self.index] = image, card._replace(png=b"")
+            return card
+
+        def leave(self):
+            # Kitty frees both images with the overlay. Keep the last one visible until then.
+            self.picks.clear()
+            self.signature = None
 
         def render(self, room, scale):
             import kittymux_cardpx as CP

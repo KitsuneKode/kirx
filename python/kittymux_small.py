@@ -16,14 +16,14 @@ OUTSIDE = "outside"
 MOVES = ("up", "down", "left", "right", "tab", "back", "ctrl+n", "ctrl+p")      # the keys that may repeat
 
 
-def picture(png: bytes, cols: int, rows: int, placement: int) -> bytes:
+def picture(png: bytes, cols: int, rows: int, placement: int, image: int = 1) -> bytes:
     """The card over the whole overlay, and the one before it gone, in one piece."""
     data = standard_b64encode(png)
     out = [b"\x1b[?25l\x1b[H"]
     for at in range(0, len(data), 4096):
-        head = f"a=T,N=1,f=100,q=2,C=1,i=1,p={placement},z=1,c={cols},r={rows}," if at == 0 else "q=2,"
+        head = f"a=T,N=1,f=100,q=2,C=1,i={image},p={placement},z=1,c={cols},r={rows}," if at == 0 else "q=2,"
         out.append(b"\x1b_G%sm=%d;%s\x1b\\" % (head.encode(), at + 4096 < len(data), data[at:at + 4096]))
-    out.append(b"\x1b_Ga=d,d=i,i=1,p=%d,q=2;\x1b\\" % (3 - placement))
+    out.append(b"\x1b_Ga=d,d=i,i=%d,p=%d,q=2;\x1b\\" % (image, 3 - placement))
     return b"".join(out)
 
 
@@ -118,6 +118,12 @@ class Small(Layer):
         """It went away without an answer."""
 
     # drawing
+    def show(self, room, scale):
+        card = self.render(room, scale)
+        self.placement = 3 - self.placement
+        self.overlay.screen.restore_scrollback(picture(card.png, *self.grid, self.placement))
+        return card
+
     def draw(self) -> None:
         from kitty.fast_data_types import viewport_for_window
         from kittymux_above import position, room
@@ -127,10 +133,9 @@ class Small(Layer):
             return
         scale = scale_of(self.view, viewport_for_window(a.os_window_id)[5])
         self.menu_scale = scale
-        card = self.render(room(self.view, self.kind == "tab" or self.where, scale), scale)
-        self.hits, self.placement = card.hits, 3 - self.placement
         self.grid = a.screen.columns, a.screen.lines
-        a.screen.restore_scrollback(picture(card.png, *self.grid, self.placement))
+        card = self.show(room(self.view, self.kind == "tab" or self.where, scale), scale)
+        self.hits = card.hits
         if self.size is None or list(self.size[:2]) != [card.width, card.height]:
             self.size = [card.width, card.height, position(*self.view[:2], card.width, card.height, margin=round(scale * CP.MARGIN))[1]]
         if self.where:
