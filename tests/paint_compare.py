@@ -150,9 +150,11 @@ def judge(a, b):
     x, y = (np.frombuffer(v[3], np.uint8).reshape(h, -1)[:, :w * channels].reshape(h, w, channels).astype(int) for v in (a, b))
     far = np.abs(x - y).max(2) > FAR
     share = float(far.mean())
-    squares = np.add.reduceat(np.add.reduceat(far.astype(int), np.arange(0, h, 8), 0), np.arange(0, w, 8), 1)
-    wrong = f"{share:.2%} of the pixels are far apart" if share > FAR_SHARE else f"{squares.max()} far pixels in one 8 x 8 square" if squares.max() > BLOT else ""
-    return wrong, share, int(squares.max())
+    tall, wide = min(8, h), min(8, w)                          # every place a square can be, not a grid that could cut a mark in four
+    sums = np.pad(far.astype(int), ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+    blot = int((sums[tall:, wide:] - sums[:-tall, wide:] - sums[tall:, :-wide] + sums[:-tall, :-wide]).max())
+    wrong = f"{share:.2%} of the pixels are far apart" if share > FAR_SHARE else f"{blot} far pixels in one 8 x 8 square" if blot > BLOT else ""
+    return wrong, share, blot
 
 
 def sheet(where: str, shipped: dict, rust: dict) -> None:

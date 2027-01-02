@@ -5,7 +5,9 @@ import struct
 from pathlib import Path
 
 LIB = Path(__file__).resolve().parents[1] / "native/target/release/libkirx_paint.so"
-_held = globals().get("_held", {})  # the loader remembers paths, so keep successful descriptors open
+# The loader remembers paths, so keep successful descriptors open. One more only when a new build is installed under a running kitty:
+# a handful in its life, and what the old one made still needs it, so there is no limit here.
+_held = globals().get("_held", {})
 
 
 def load(path) -> ct.CDLL:
