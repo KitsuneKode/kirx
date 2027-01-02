@@ -18,8 +18,9 @@ XPID="" KPID="" GPID=""
 # shellcheck disable=SC2329  # EXIT trap
 cleanup() {
   local status=$?
-  if [ -n "${OTHERS+x}" ] && [ "$(other_panes)" != "$OTHERS" ]; then echo "FAIL: another kitty changed"; [ "$status" != 0 ] || status=1; fi
-  for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
+  if [ -n "${OTHERS_BEFORE+x}" ]; then others_same || status=1; fi
+  if [ -n "$KPID" ]; then stop_test_kitty "$KPID" || status=1; fi
+  for p in $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
   # What kitty started may outlive it for a moment and still write into $T (bytecode, state): wait for those, then stop a stuck one.
   for n in $(seq 50); do
     local left; left=$(grep -lzsF "PYTHONPYCACHEPREFIX=$T/" /proc/[0-9]*/environ | cut -d/ -f3)
@@ -299,7 +300,7 @@ SOCK=unix:$T/run/mykitty-$KPID
 for _ in $(seq 200); do [ -S "${SOCK#unix:}" ] && break; sleep 0.1; done
 [ -S "${SOCK#unix:}" ] || fail "kitty never opened its socket"
 }
-stop() { kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; KPID=""; }
+stop() { local pid=$KPID; KPID=""; stop_test_kitty "$pid" || exit 1; }
 X() { DISPLAY=$DISP xdotool "$@"; }
 K() { kitty @ --to "$SOCK" "$@"; }
 win() { X search --class kl-look 2>/dev/null | head -1; }
@@ -427,7 +428,9 @@ PY
 }
 group() { case $1 in rail-*|projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
-OTHERS=$(other_panes)   # cleanup compares it, whether the run passed or not
+# shellcheck source=tests/others.sh
+source "$REPO/tests/others.sh"
+others_before
 for s in $SCENES; do
   g=$(group "$s")
   if [ "$g" != "$NOW" ]; then [ -n "$NOW" ] && stop; boot "$g"; place; NOW=$g; cols 30; sleep 2.5; [ -n "${KMX_CPU:-}" ] && idle "$g"; fi
@@ -491,6 +494,9 @@ PYBOARD
       fi
       if [[ -n ${KMX_ABOVE:-} ]]; then
         DISPLAY=$DISP python3 "$KMX_ABOVE" "$SOCK" "$OUT" "$THEME" "$T" "$s" "$(win)" "$KPID" || fail "floating card"
+      fi
+      if [[ -n ${KMX_MENUS:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/menu_pointer.py" "$SOCK" "$OUT" "$THEME" "$SH" || fail "context menus"
       fi
       if [[ -n ${KMX_CARD_CLICKS:-} ]]; then
         DISPLAY=$DISP python3 "$REPO/tests/card_clicks.py" "$SOCK" "$OUT" "$THEME" "$T" || fail "card pointer events"

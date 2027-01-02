@@ -61,7 +61,7 @@ float scale_of(KittyTextures t, float2 px, float mx) {
 }
 
 // the terminal as a rounded card on the sidebar's material: outside the card (a thin margin and the corners) shows the
-// sidebar picture's own colour at that height, so the two read as one surface with the content resting on it
+// sidebar picture's own colour, so the two read as one surface with the content resting on it
 float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span) {
     float2 px = 1.0 / float2(d.viewport_size_pixels);
     float2 p = t.pos / px;
@@ -77,7 +77,8 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
     float dist = length(p - c) - rad;                               // < 0 inside the rounded card
     float out_ = smoothstep(-0.75, 0.75, dist);
     if (dist < -1.0) return color;                                   // inside the card: untouched
-    float4 matc = straight(t.backbuffer.Sample(float2(span.y - 2.0 * px.x, t.pos.y)));     // the sidebar's plain material at this height
+    // The sidebar's plain material, one colour all the way down. Read at the very top: a floating card may cover it lower.
+    float4 matc = straight(t.backbuffer.Sample(float2(span.y - 2.0 * px.x, 1.0 - 2.0 * px.y)));
     float3 rgb = dec(lerp(enc(color.rgb), enc(matc.rgb), out_));     // two tones and nothing drawn between them
     return float4(rgb, lerp(color.a, matc.a, out_));
 }

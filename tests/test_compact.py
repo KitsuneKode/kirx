@@ -132,14 +132,8 @@ class Pointer(unittest.TestCase):
         bar = NS(is_vertical=True, os_window_id=1, window_geometry=NS(top=9))
         self.assertEqual(px.drop_spans(bar, 95, 0, []), (95, [(1, 0, 80), (2, 80, 160)]))
 
-    def test_middle_click_and_cross_share_the_guard_and_release_identity(self):
-        with patch.object(px, "close_tab") as close, patch.object(px, "cross_shown", return_value=True):
-            px.middle_click(None, 1, 40, 12, 1)
-            px.middle_click(None, 1, 40, 90, 0)
-            close.assert_not_called()
-            px.middle_click(None, 1, 40, 12, 1)
-            px.middle_click(None, 1, 40, 12, 0)
-            close.assert_called_once_with(None, 1)
+    def test_the_cross_covers_the_corner_and_leaves_the_middle_of_the_row(self):
+        with patch.object(px, "cross_shown", return_value=True):
             for x in range(52, 92):
                 for y in range(40):
                     self.assertEqual(px.close_hit(1, x, y), 1)
@@ -267,40 +261,49 @@ class RailVisualContract(unittest.TestCase):
                     self.assertLessEqual(abs(top - bottom), 1, f"scale={scale} tab={hb.tab_id} tile off-centre vertically: T={top} B={bottom}")
 
 
-class StaleHitsAfterMoveOrClose(unittest.TestCase):
-    def test_close_cross_and_right_click_refresh_dirty_hits_after_tabs_move_or_close(self):
+class ClosingOnTheRail(unittest.TestCase):
+    """The rows are the ones in the picture, and a press and a release both have to be on the same one."""
+
+    def setUp(self):
         import kittymux_barsize as BS
-        saved_w = dict(px._S.windows)
-        self.addCleanup(lambda: (px._S.windows.clear(), px._S.windows.update(saved_w)))
-        # Initially hits say tab 1 is at y=[44,84), tab 2 is at y=[84,124)
-        Hit = lambda tid, y0, y1: NS(kind="tab", y0=y0, y1=y1, tab_id=tid, project="", x0=0, x1=0)
-        px._S.windows[1] = {"sig": ((), None, 48, 400, 1.0), "right": 48, "hits": (Hit(1, 44, 84), Hit(2, 84, 124))}
-        # Simulate tabs moved/closed so hits are now dirty; update_tab_bar_data will publish tab 2 at y=[44,84)
-        def refresh():
-            px._S.windows[1]["hits"] = (Hit(2, 44, 84),)
-            tm._kirx_hits_dirty = False
-        tb = NS(is_vertical=True, os_window_id=1, window_geometry=NS(left=0, top=0, right=48, bottom=400),
-                tab_id_at=lambda x, y: BS.pxbar_tab_at(tb, x, y))
-        tm = NS(os_window_id=1, tab_bar=tb, _kirx_hits_dirty=True, update_tab_bar_data=refresh)
-        closed, opened = [], []
-        fdt = NS(GLFW_MOUSE_BUTTON_LEFT=0, GLFW_MOUSE_BUTTON_RIGHT=1, GLFW_PRESS=1, GLFW_RELEASE=0,
-                 get_boss=lambda: NS(), redirect_mouse_handling=Mock())
-        with patch.dict(sys.modules, {"kitty.fast_data_types": fdt}), \
-                patch.object(px, "cross_shown", return_value=True), \
-                patch.object(px, "close_tab", side_effect=lambda boss, tid: closed.append(tid)), \
-                patch.object(BS, "_in_divider", return_value=False), \
-                patch.object(BS, "_open_tab_menu", side_effect=lambda tm_, tid, x, y: opened.append(tid)):
-            # Right-click at y=60 must target tab 2 (the tab now there), not stale tab 1
-            BS._handle(tm, 24, 60, 1, 1)
-            BS._handle(tm, 24, 60, 1, 0)
-            self.assertEqual(opened, [2])
-            # Now mark dirty again (tab 2 moved down, tab 3 moved to y=[44,84))
-            def refresh2():
-                px._S.windows[1]["hits"] = (Hit(3, 44, 84), Hit(2, 84, 124))
-                tm._kirx_hits_dirty = False
-            tm.update_tab_bar_data = refresh2
-            tm._kirx_hits_dirty = True
-            # Close cross click at (36, 53) must close tab 3, not stale tab 2
-            BS._handle(tm, 36, 53, 0, 1)
-            BS._handle(tm, 36, 53, 0, 0)
-            self.assertEqual(closed, [3])
+        self.bs = BS
+        self.rows(1, 2, 3)
+        bar = NS(is_vertical=True, os_window_id=1, cell_width=9, cell_height=20, window_geometry=NS(left=0, top=0, right=48, bottom=400),
+                 tab_id_at=lambda x, y: BS.pxbar_tab_at(bar, x, y))
+        self.tm = NS(os_window_id=1, tab_bar=bar, tab_for_id=lambda tid: [])
+        fast = NS(GLFW_MOUSE_BUTTON_LEFT=0, GLFW_MOUSE_BUTTON_RIGHT=1, GLFW_MOUSE_BUTTON_MIDDLE=2, GLFW_PRESS=1, GLFW_RELEASE=0,
+                  get_boss=lambda: "boss", get_click_interval=lambda: .5, get_tab_being_dragged=lambda: (0, False),
+                  redirect_mouse_handling=Mock())
+        self.enterContext(patch.dict(sys.modules, {"kitty.fast_data_types": fast}))
+        self.enterContext(patch.object(px, "cross_shown", return_value=True))
+        self.enterContext(patch.object(BS, "_in_divider", return_value=True))       # the grab zone reaches under the cross
+        self.enterContext(patch.dict(vars(BS._S), last_cross=(0, 0, 0, 0, 0)))
+        self.ask = self.enterContext(patch("kittymux_ask.ask_close"))
+
+    def rows(self, *ids):
+        hits = [NS(kind="tab", tab_id=t, y0=44 + 40 * i, y1=84 + 40 * i, x0=0, x1=0, project="") for i, t in enumerate(ids)]
+        if px._S.windows.get(1, {}).get("test"):
+            px._S.windows[1]["hits"] = hits
+        else:
+            self.enterContext(patch.object(px._S, "windows", {1: dict(test=True, right=48, hits=hits, sig=((), None, 48, 400, 1.0))}))
+
+    def closed(self):
+        ids = [c.args[1][0] for c in self.ask.call_args_list]
+        self.ask.reset_mock()
+        return ids
+
+    def test_cross_and_middle_click_close_the_row_under_the_pointer(self):
+        for click in (lambda y, a: self.bs._handle(self.tm, 36, y, 0, a), lambda y, a: self.bs._tap_before(self.tm, 24, y, 2, a)):
+            with self.subTest(click=click):
+                self.assertTrue(click(93, 1))
+                self.assertEqual(self.closed(), [])
+                click(93, 0)
+                self.assertEqual(self.closed(), [2])
+
+    def test_a_row_that_moves_up_during_the_click_is_not_closed(self):
+        for x, button, handler in ((36, 0, self.bs._handle), (24, 2, self.bs._tap_before)):
+            self.rows(1, 2, 3)
+            handler(self.tm, x, 93, button, 1)
+            self.rows(1, 3)                       # 2 ended by itself: 3 is under the pointer now
+            handler(self.tm, x, 93, button, 0)
+            self.assertEqual(self.closed(), [])

@@ -8,6 +8,28 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 import kittymux_closeguard as G  # noqa: E402
 
 
+class HeldTests(unittest.TestCase):
+    def test_only_a_repeat_of_the_same_key_event_is_held(self):
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        import kittymux_held as H
+        seen, kitty = [], ModuleType("kitty")
+
+        def dispatch(mappings, ev):
+            seen.append(H.held())
+            if ev.action == 3:
+                raise RuntimeError("a mapping failed")
+            return True
+        with patch.dict(sys.modules, {"kitty": kitty, "kitty.fast_data_types": SimpleNamespace(GLFW_REPEAT=2)}):
+            run = H.wrap(dispatch)
+            for action in (1, 2, 1):
+                self.assertTrue(run(None, SimpleNamespace(action=action)))
+            with self.assertRaises(RuntimeError):
+                run(None, SimpleNamespace(action=3))
+        self.assertEqual(seen, [False, True, False, False])
+        self.assertFalse(H.held(), "a click after a held key is not held")
+
+
 class GuardTests(unittest.TestCase):
     def setUp(self):
         G.clear()
