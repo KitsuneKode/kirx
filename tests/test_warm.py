@@ -83,7 +83,7 @@ class Program(unittest.TestCase):
         pid = int.from_bytes(conn.recv(4), "little")
         if send:
             with open(w, "w") as f:
-                json.dump({"ls": None, "window": 42, "args": ["--page", "usage"], "cwd": "/", **(words or {})}, f)
+                json.dump({"ls": None, "window": 42, "args": ["--page", "usage"], "cwd": "/", "env": {"ONLY": "this"}, **(words or {})}, f)
         else:
             os.close(w)
         return pid, master
@@ -133,12 +133,11 @@ with socket.socket(socket.AF_UNIX) as s:
         finally:
             os.chmod(self.runtime, 0o700)
 
-    def test_request_cannot_set_the_program_or_environment(self):
-        card = self.said(self.ask(words={"argv": ["/other", "other.py", "--page", "keys"],
-                                         "env": {"PATH": "/other", "EXTRA": "other"}})[1])
+    def test_the_program_is_the_helpers_own_and_the_environment_is_kittys(self):
+        card = self.said(self.ask(words={"argv": ["/other", "other.py", "--page", "keys"], "env": {"PATH": "/home/me/.local/bin:/usr/bin", "KITTY_PID": "1"}})[1])
         self.assertEqual(card["args"][:2], ["/cfg", "kit.py"])
-        self.assertNotEqual(card["env"].get("PATH"), "/other")
-        self.assertNotIn("EXTRA", card["env"])
+        self.assertEqual({k: v for k, v in card["env"].items() if k != "LC_CTYPE"},
+                         {"PATH": "/home/me/.local/bin:/usr/bin", "KITTY_WINDOW_ID": "42", "KITTY_PID": str(os.getpid())}, "a card finds what kitty finds")
 
     def test_every_opening_is_the_same_as_the_first(self):
         for n in range(4):
@@ -148,7 +147,7 @@ with socket.socket(socket.AF_UNIX) as s:
                              "the files of its kitty are named after its parent's number")
             self.assertEqual(card["count"], 1, "something was left from the card before")
             self.assertEqual((card["args"], card["cwd"]), (["/cfg", "kit.py", "--page", "usage"], "/"))
-            self.assertEqual({k: v for k, v in card["env"].items() if k != "LC_CTYPE"}, {"KITTY_WINDOW_ID": "42", "KITTY_PID": str(os.getpid()), "PATH": os.defpath})
+            self.assertEqual({k: v for k, v in card["env"].items() if k != "LC_CTYPE"}, {"ONLY": "this", "KITTY_WINDOW_ID": "42", "KITTY_PID": str(os.getpid())}, "the parent's environment came along")
             self.assertEqual(card["ls"], "[1]" if n == 2 else "asked kitty")
             self.assertEqual(len(card["fds"]), 4, "0, 1, 2 and the listing itself: a kept socket would keep the parent or another kitty waiting")
             os.write(master, b"\n")
@@ -178,12 +177,12 @@ with socket.socket(socket.AF_UNIX) as s:
             pids = [int.from_bytes(conn.recv(4), "little") for _n, conn, _m in cards]
             for n in (1, 0):
                 with open(tells[n], "w") as f:
-                    json.dump({"ls": f"[{n}]", "window": 70 + n, "args": [f"--{n}"], "cwd": ("/", "/usr")[n]}, f)
+                    json.dump({"ls": f"[{n}]", "window": 70 + n, "args": [f"--{n}"], "cwd": ("/", "/usr")[n], "env": {"MINE": str(n), f"ONLY_{n}": "x" * 24}}, f)
             for n, _conn, master in cards:
                 card = self.said(master)
                 env = {k: v for k, v in card["env"].items() if k != "LC_CTYPE"}
                 fd = env.pop("KITTY_LISTEN_ON")
-                self.assertEqual(env, {"KITTY_WINDOW_ID": str(70 + n), "KITTY_PID": str(os.getpid()), "PATH": os.defpath})
+                self.assertEqual(env, {"MINE": str(n), f"ONLY_{n}": "x" * 24, "KITTY_WINDOW_ID": str(70 + n), "KITTY_PID": str(os.getpid())})
                 self.assertEqual((card["pid"], card["ppid"], card["args"][2:], card["cwd"], card["ls"], card["count"]), (pids[n], os.getpid(), [f"--{n}"], ("/", "/usr")[n], f"[{n}]", 1))
                 sockets = [f for f in card["files"] if f.startswith("socket:")]
                 self.assertEqual(sockets, [kitties[n][2]], "its own kitty's socket, and no other")

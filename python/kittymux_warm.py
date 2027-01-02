@@ -6,7 +6,7 @@ as the first, and nothing is left over from the card before. (A second copy wait
 quicker on screen.)
 
 Kitties with the same code, settings folder and language share one parent: its socket's name says what it loaded (`name`), and it is given
-nothing else (`shared`). Theme, size, folder and terminal are asked for or handed over card by card, after the fork: the parent
+nothing else (`shared`). Theme, size, folder, terminal and environment are asked for or handed over card by card, after the fork: the parent
 never sees them. An upgrade makes another name, so a card never meets old code. Both ends check that the other is the same user (`mine`). Without one ready, the card starts the ordinary way. kitty waits for one answer, the copy's pid,
 for at most ANSWER_S.
 
@@ -32,7 +32,7 @@ LOAD_S = 10.0
 ANSWER_S = .1
 AFTER_START = 2.0                # seconds after the sidebar's first load: the window comes first
 AFTER_CARD = 0.6                 # and after a card that had to start the ordinary way: it draws first
-ENV = ("KITTYMUX_PROJECTS", "KITTYMUX_SOCKET_DIRS", "KITTYMUX_USAGE_HOME", "KITTYMUX_STATE", "KITTYMUX_READY_S", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
+ENV = ("KITTYMUX_STATE", "KITTYMUX_READY_S", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
        "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "HOME", "SHELL", "LANG", "LANGUAGE",
        "FONTCONFIG_FILE", "FONTCONFIG_PATH", "PYTHONPYCACHEPREFIX", "PYTHONPATH", "PYTHONHOME", "GI_TYPELIB_PATH", "LD_LIBRARY_PATH")
 MODULES = ("kittymux_cardpx", "kittymux_above", "kittymux_tabsnap", "kittymux_pick", "kittymux_sockets", "kittymux_ports", "kittymux_away")
@@ -85,9 +85,7 @@ def address(runtime: str, key: str) -> str:
 
 def shared() -> dict:
     """The parent's whole environment: nothing of one kitty reaches another's card that is not the same in both, for all of it is in the name."""
-    from kittymux_switches import CATALOG
-    settings = {key for switch in CATALOG for key in switch.env_names()}
-    return {k: v for k, v in _env().items() if k in ENV or k in settings or k.startswith("LC_")}
+    return {k: v for k, v in _env().items() if k in ENV or k.startswith("LC_")}
 
 
 def _env() -> dict:
@@ -142,7 +140,7 @@ def _spawn(address: str):
     code = f"import sys; sys.path.insert(0, {HERE!r}); import kittymux_warm; kittymux_warm.serve()"
     with theirs:
         kittymux_scan.track_child(subprocess.Popen([kitty_exe(), "+runpy", code, config_dir, KIT, address], stdin=theirs, stdout=subprocess.DEVNULL,
-                                                   start_new_session=True, cwd="/", env={**shared(), "PATH": os.defpath, "PYTHONWARNINGS": "ignore", "KITTY_CONFIG_DIRECTORY": config_dir}))
+                                                   start_new_session=True, cwd="/", env={**shared(), "PYTHONWARNINGS": "ignore", "KITTY_CONFIG_DIRECTORY": config_dir}))
     return ours
 
 
@@ -274,9 +272,10 @@ def listing(boss) -> str | None:
 
 
 def send(overlay, fd: int, args: tuple, ls: str | None = None) -> None:
-    """Only card arguments and view context vary. The helper already has the program and its environment."""
+    """What varies from card to card. The program is the helper's own. The environment is what kitty gives any child, so that the tenth card finds
+    the same programs (an agent in ~/.local/bin) as the first."""
     from kitty.fast_data_types import thread_write
-    words = {"ls": ls, "window": overlay.id, "args": args, "cwd": overlay.child.cwd}
+    words = {"ls": ls, "window": overlay.id, "args": args, "cwd": overlay.child.cwd, "env": overlay.child.final_env}
     thread_write(fd, json.dumps(words).encode())
 
 
@@ -312,7 +311,10 @@ def serve() -> None:
             if stamp() == before:
                 _serve(door, first, start, lock)
         finally:
-            os.unlink(address)
+            try:
+                os.unlink(address)
+            except FileNotFoundError:
+                pass                             # the login ended first, and its directory with it
 
 
 def _serve(door, first, start, lock) -> None:
@@ -404,6 +406,8 @@ def _card(start, kitty: int, tty: int, words_fd: int, remote: int = -1) -> None:
     if not said:
         return                                   # the overlay never came
     words = json.loads(said)
+    os.environ.clear()
+    os.environ.update(words["env"])
     os.environ["KITTY_PID"] = str(kitty)
     os.environ["KITTY_WINDOW_ID"] = str(int(words["window"]))
     if remote > -1:
