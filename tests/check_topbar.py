@@ -130,6 +130,13 @@ wait(lambda p: p["total"] == first["total"], "middle click")
 kitty("focus-tab", "--match", "id:" + str(order[-1]))
 last = wait(lambda p: p["active"] == order[-1], "last tab")
 click(last["spans"][-1][2] - 12*s, cy)
+for _ in range(50):
+    if 'kittymux_modal_kind": "ask"' in kitty("ls"):
+        break
+    time.sleep(.1)
+else:
+    raise AssertionError("close cross did not ask on busy tab")
+mouse("key", "y")
 wait(lambda p: p["total"] == first["total"] - 1, "close cross")
 kitty("focus-tab", "--match", "id:" + str(order[0]))
 kitty("launch", "--type=window", "sh")
