@@ -28,7 +28,7 @@ import kittymux_rex as R
 import kittymux_theme as T
 import kittymux_ui as U
 
-GROUPS = ("Since you last looked", "Needs you", "Just closed", "Inbox", "Tabs", "Ports", "Left running", "Floating", "Sessions", "Reopen", "New agent", "Actions")
+GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Just closed", "Ports", "Left running", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New agent...` is the first Action
 

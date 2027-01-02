@@ -157,12 +157,12 @@ class Listed(unittest.TestCase):
             Path(U.path(self.dir, 7)).write_text(text)
             self.assertEqual(U.load(self.dir, 7), [])
 
-    def test_the_palette_offers_it_near_the_top(self):
+    def test_the_palette_offers_it_after_the_tabs(self):
         U._write(self.entries)
         item, = U.items(self.dir, os.getpid())
         self.assertEqual((item["group"], item["title"], P.validate_action(json.loads(json.dumps(item["action"])))),
                          ("Just closed", "Bring back api", {"op": "undo-close", "id": 4}))
-        self.assertLess(P.GROUPS.index("Just closed"), P.GROUPS.index("Tabs"))
+        self.assertEqual(P.GROUPS.index("Just closed"), P.GROUPS.index("Tabs") + 1, "Enter in a card just opened still goes to a tab")
         self.assertIsNone(P.validate_action({"op": "undo-close", "id": "4"}))
 
     def test_the_choices(self):

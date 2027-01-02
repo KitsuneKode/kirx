@@ -421,8 +421,8 @@ def items(sdir: str, pid: int) -> list:
     import kittymux_palette as palette
     out = []
     for r in load(sdir, pid):
-        it = palette._item("Just closed", f"Bring back {r['name']}", "still running", right=f"{max(1, round(r['until'] - time.time()))} s",
-                           action={"op": "undo-close", "id": r["id"]})
+        it = palette._item("Just closed", f"Bring back {r['name']}", right="still running", action={"op": "undo-close", "id": r["id"]})
+        it["icon"] = "arrow-left"
         it["words"] = "undo close reopen closed " + r["what"]
         out.append(it)
     return out
