@@ -61,7 +61,7 @@ class Motion(unittest.TestCase):
         self.tab = NS(id=5, tab_manager_ref=lambda: self.tm)
         px._S.windows[1] = {"cards": {i: ((w.geometry.left, 0, w.geometry.left + 400, 700), None, ()) for i, w in self.panes.items()},
                             "hits": [NS(kind="tab", tab_id=5, x0=0, x1=300, y0=120, y1=160)], "right": 300,
-                            "sig": [(), NS(accent=0x4C9DF3, ok=0x3FB950, alert=0xF85149), 300, 1600, 1.25]}
+                            "rows": {}, "sig": [(), NS(bg=0x0D1117, accent=0x4C9DF3, ok=0x3FB950, alert=0xF85149), 300, 1600, 1.25]}
 
         def write(osw, tab, wid, screen, *numbers):
             self.written[wid] = numbers[4:8]
@@ -140,7 +140,7 @@ class Motion(unittest.TestCase):
         self.assertEqual(M.LASTS[M.OPEN], .14)                     # 0.1 and up to 0.04 later at the far corner
         self.assertIn("left(v.age - 0.04 * away, 0.1)", cards)
         for text in cards, bar:
-            self.assertIn("age - 0.045, 0.155", text)               # LIGHT: 0.2 together
+            self.assertIn("age - 0.029, 0.155", text)               # LIGHT: 0.184 together
 
     # focus
     def test_a_click_starts_at_the_old_pane_and_leaves_nothing(self):
@@ -274,30 +274,30 @@ class Motion(unittest.TestCase):
         self.rest()
 
     # the sidebar
-    def test_hover_crosses_over_and_comes_back(self):
+    def test_the_row_under_the_pointer_waits_for_nothing(self):
         a, b = (NS(kind="tab", tab_id=i, y0=40 * i, y1=40 * i + 40) for i in (3, 4))
         M.hover(1, a)
-        self.assertEqual((self.at(1).kind, self.at(1).number, self.at(1).right >> 12), (M.HOVER, 0, 0))
-        self.run_out()
+        self.assertEqual(self.timers, 0, "the shader lights it by itself: nothing may start, or it would come up slowly")
         M.hover(1, b)
-        got = self.at(1)
-        self.assertEqual((got.number, got.right >> 12, got.right & 4095, got.bottom & 4095), (0, 15, 120, 160))
+        got = self.at(1)                                             # what moves is the surface of the row it left
+        self.assertEqual((got.kind, got.right & 4095, got.right >> 16, got.bottom & 4095, got.top & 0x7FFFF), (M.HOVER, 120, M.LEFT, 160, 0x7FFFF))
         self.now += .02
-        k = M.ease(.02, .12)
         M.hover(1, a)
-        got = self.at(1)
-        self.assertEqual((got.number, got.right >> 12, got.right & 4095), (round(15 * k), round(15 * (1 - k)), 160))
+        self.assertEqual((self.at(1).right & 4095, self.at(1).bottom & 4095), (160, 200))
         M.hover(1, a)                                                # the same row: nothing starts again
-        self.assertEqual(self.timers, 2)
+        self.assertEqual(self.timers, 1)
         M.hover(1, None)
-        self.run_out()
+        M.hover(1, a)                                                # back while it is going out: it is there again at once
+        self.assertEqual(self.written[1], tuple(self.panes[1].geometry.spaces))
+        M.hover(1, None)
+        self.assertLessEqual(self.run_out() * M.TICK, .1)
         self.rest()
 
     def test_a_key_ends_what_moves_but_not_a_pane_in_the_hand(self):
         M.typed(1)
         M.resized(self.tm)
         M.published(self.tm)
-        M._RT.windows[1].light = 1, 1, "accent"
+        M._RT.windows[1].light = 5, 1, "waiting", "accent", self.now
         M.typed(1)
         self.assertIsNone(M._RT.windows[1].track)
         self.assertIsNone(M._RT.windows[1].light)
@@ -316,23 +316,67 @@ class Motion(unittest.TestCase):
         self.rest()
 
     # agents
-    def test_one_light_for_news_and_none_when_quiet(self):
+    def picture(self, **state):
+        """A new picture of the sidebar, whose row for the tab shows this."""
+        px._S.windows[1]["rows"] = {5: NS(**{"state": "", "muted": False, **state})}
+        M.published(self.tm)
+
+    def test_the_light_comes_in_the_picture_with_its_mark(self):
+        self.picture(state="working")
         for kind, quiet in (("info", None), ("done", "muted")):
             M.news(self.panes[2], kind, quiet)
+            self.picture(state="done")
         self.assertEqual(self.timers, 0)
         M.news(self.panes[2], "error", None)
+        self.assertEqual(self.timers, 0, "no mark yet, so no light")
+        self.picture(state="working")
+        self.assertEqual(self.timers, 0)
+        self.picture(state="error")
         got = self.at(1)
-        self.assertEqual((got.kind, got.right & 4095, got.right >> 12, got.bottom & 4095, got.bottom >> 12), (M.LIGHT, 120, 2, 160, 8))
-        red = got.top >> 13 & 63
-        self.assertEqual(red, 0xF8 >> 2)
-        M.news(self.panes[3], "done", None)                          # a burst: the first one shines
-        self.assertEqual(self.written.get(1) and self.at(1).right >> 12, 2)
+        self.assertEqual((got.kind, got.right & 4095, got.right >> 12 & 15, got.bottom & 4095, got.bottom >> 12), (M.LIGHT, 120, 2, 160, 8))
+        self.assertEqual((got.top >> 13 & 63, got.right >> 16), (0xF8 >> 2, M.PEAK))
+        self.run_out()
+        M.news(self.panes[2], "error", None)                         # told again, with the mark still there
+        self.assertIsNone(M._RT.timer)
+        self.picture(state="working")
+        self.picture(state="error")
+        self.assertIsNone(M._RT.timer, "a mark alone is no news")
+        M.news(self.panes[2], "error", None)                         # the mark was there first (a busy inbox)
+        self.assertEqual(self.at(1).kind, M.LIGHT)
         self.run_out()
         self.rest()
+
+    def test_no_light_without_a_mark(self):
+        self.picture(state="waiting")
+        M.news(self.panes[2], "done", None)                          # another pane of this tab asks: the row says that, not this
+        self.picture(state="waiting", muted=True)
+        M.news(self.panes[3], "question", None)
+        self.assertEqual(self.timers, 0)
+        self.now += M.MARK_S + 1
+        self.picture(state="done")                                   # too late to be news
+        self.assertEqual(self.timers, 0)
+        px._S.windows[1]["hits"] = []                                # scrolled away, or folded
+        M.news(self.panes[2], "done", None)
+        self.assertEqual(self.timers, 0)
+
+    def test_in_a_burst_the_first_one_shines(self):
+        M.news(self.panes[2], "error", None)
+        M.news(self.panes[3], "error", None)
+        self.picture(state="error")
+        self.assertEqual(self.at(1).right >> 12 & 15, 2)
+        self.run_out()
+        self.rest()
+
+    def test_a_pale_theme_gets_less_light(self):
+        px._S.windows[1]["sig"][1].bg = 0xFFFFFF
+        M.news(self.panes[2], "done", None)
+        self.picture(state="done")
+        self.assertEqual(self.at(1).right >> 16, M.PEAK_PALE)
 
     def test_news_waits_for_what_moves(self):
         self.click(2)
         M.news(self.panes[3], "question", None)
+        self.picture(state="waiting")
         self.assertEqual(self.at(2).kind, M.FOCUS)
         while self.at(2).kind == M.FOCUS:
             self.now += M.TICK

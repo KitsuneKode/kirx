@@ -7,6 +7,7 @@ The state lives in the scanner's `_RT.notices` and outlives a config reload.
 import json
 import socket
 import subprocess
+import sys
 import time
 import types
 
@@ -120,6 +121,14 @@ def clear(rt, wid):
             hub.channel.send(json.dumps({"clear": wid}).encode(), socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL)
         except OSError:                                               # also a full queue: EOF makes a stuck helper withdraw everything
             _lost(hub)
+
+
+def light(window, kind, sure):
+    """An agent's news also lights its row once, in the picture that brings the mark (kittymux_motion.news)."""
+    motion = sys.modules.get("kittymux_motion") if sure else None
+    if motion is not None:
+        import kittymux_scan
+        motion.news(window, kind, kittymux_scan._quiet_reason(window))
 
 
 def guard_request(book, view, marker, now):

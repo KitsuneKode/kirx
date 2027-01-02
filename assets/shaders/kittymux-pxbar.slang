@@ -86,9 +86,8 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
     return float4(rgb, lerp(color.a, matc.a, out_));
 }
 
-// `level`: how much of the row's highlight and its cross is there.
 // Every value held across the loops below takes registers the laptop's chip does not have: see tests/probe_cards_gpu.sh.
-float4 bar(float4 color, KittyTextures t, KittyCustomShaderData d, float level) {
+float4 bar(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // The floating reader tags its render rectangle, never a pane's padding.
     bool modal = (d.active_window_padding.x > 1 && d.active_window_padding.x < 2) || all(abs(d.active_window_padding.yzw * float3(d.viewport_size_pixels.yxy)
                          - float3(4, 3, 2)) < 0.1);
@@ -169,9 +168,9 @@ float4 bar(float4 color, KittyTextures t, KittyCustomShaderData d, float level) 
     float3 veil = light ? float3(0.0) : float3(1.0);
     // in gamma-encoded space, like the picture's own cards (cairo paints the active card's veil 0.085 in sRGB): the hover is
     // about half that step, a press a little more; linear-light lerps looked brighter than the active card on a dark bar
-    float lift = (light ? 0.028 : 0.045) * (d.mouse_button_pressed.x > 0.5 ? 1.6 : 1.0) * level;
+    float lift = (light ? 0.028 : 0.045) * (d.mouse_button_pressed.x > 0.5 ? 1.6 : 1.0);
     float3 e = enc(color.rgb), eb = enc(bar);
-    float3 ink = (e - eb) * 0.3 * inside * level;                           // a settled title lifts toward full strength under the pointer
+    float3 ink = (e - eb) * 0.3 * inside;                           // a settled title lifts toward full strength under the pointer
     float3 hi = dec(clamp(lerp(e, veil, lift * inside) + ink, 0.0, 1.0));
     // Rounded brand tiles never carry state and never move: mask the tile interiors out of hover/press while letting
     // the 1.5 pt gap rings between stacked tiles take the row's current hover/press background.
@@ -185,7 +184,7 @@ float4 bar(float4 color, KittyTextures t, KittyCustomShaderData d, float level) 
         float2 badge = float2(min(mid + 12 * sc, 2 * mid - gutter - 8 * sc), y1 - 9 * sc);
         float2 rel = (p - badge) / sc;
         bool hot = beside && y1 < d.mouse_pos.y / px.y + 20 * sc;
-        float disk = (1 - smoothstep(7.6, 8.4, length(rel))) * level;
+        float disk = 1 - smoothstep(7.6, 8.4, length(rel));
         float arm = 1 - smoothstep(2.1, 2.9, max(abs(rel.x), abs(rel.y)));
         float mark = arm * (1 - smoothstep(0.45, 1.65, abs(abs(rel.x) - abs(rel.y))));
         float3 face = dec(lerp(eb, veil, hot ? 0.32 : 0.21));
@@ -215,11 +214,11 @@ float4 bar(float4 color, KittyTextures t, KittyCustomShaderData d, float level) 
     // and feather the left edge of the cover so wider end marks (age, percent, wave) dissolve cleanly without jagged scraps.
     float4 row_px = straight(t.backbuffer.Sample(float2((x0 + 5.0 * sc) * px.x, (y1 - 5.0 * sc) * px.y)));
     float3 row_base = row_px.rgb;
-    float3 base_ink = (enc(row_base) - eb) * 0.3 * level;
+    float3 base_ink = (enc(row_base) - eb) * 0.3;
     float3 cover_col = dec(clamp(lerp(enc(row_base), veil, lift) + base_ink, 0.0, 1.0));
     float cover_x = smoothstep(-20.0, -12.0, r.x) * (1.0 - smoothstep(10.0, 12.0, r.x));
     float cover_y = 1.0 - smoothstep(9.0, 10.5, abs(r.y));
-    float cover = cover_x * cover_y * inside * level;
+    float cover = cover_x * cover_y * inside;
     hi = lerp(hi, cover_col, cover);
     float alpha = lerp(color.a, row_px.a, cover);                  // on glass the hidden mark's own density goes with it
     // the cross itself (the mockup's 10 px glyph, stroke 1.6): arms 3 px from the centre, a ~1.3 px line, muted until the
@@ -233,7 +232,7 @@ float4 bar(float4 color, KittyTextures t, KittyCustomShaderData d, float level) 
     }
     float d1 = abs(r.x - r.y) * 0.7071, d2 = abs(r.x + r.y) * 0.7071;
     float arm = 1.0 - smoothstep(3.0, 3.0 + 0.9 / sc, max(abs(r.x), abs(r.y)));       // round-ish ends, no hard square cut
-    float on = arm * (1.0 - smoothstep(0.62 - 0.45 / sc, 0.62 + 0.45 / sc, min(d1, d2))) * level;
+    float on = arm * (1.0 - smoothstep(0.62 - 0.45 / sc, 0.62 + 0.45 / sc, min(d1, d2)));
     float3 cross_ink = lerp(bar, veil, light ? (hot ? 0.92 : 0.76) : (hot ? 0.82 : 0.5));   // linear light: half way to black still reads as pale
     hi = lerp(hi, cross_ink, on);
     return float4(hi, lerp(alpha, 1.0, on));
@@ -277,7 +276,7 @@ float plate(KittyCustomShaderData d, float2 p) {
 
 public float4
 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
-    if (!HAS_CARDS) return bar(color, t, d, 1.0);
+    if (!HAS_CARDS) return bar(color, t, d);
     float2 size = float2(d.viewport_size_pixels);
     float word = d.active_window_padding.x * size.x;
     // The panes are done. One test for them and for the plate over them: a second one costs every frame at rest 0.1 ms.
@@ -289,40 +288,36 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         return amount > 0 ? float4(c * c, color.a) : color;        // one way out: a second does not fit the registers
     }
     color.a = -color.a - 1;
-    float level = 1.0;
     if (word >= 1048575 && t.pos.x <= d.central_area.x) {
         int w = int(round(word)), kind = (w >> 16) & 7;
-        float number = float((w >> 12) & 15), age = since(d, w & 4095);
-        int2 more = int2(round(d.active_window_padding.yz * size.yx));
-        float y0 = float(more.y & 4095), y1 = float(more.x & 4095), y = (1.0 - t.pos.y) * size.y;      // a row, from the top
-        // Squares for the eye's curve: a power is long code, and a software renderer keeps all of it in kitty's memory.
-        float3 ink = float3(0.0), e = sqrt(max(color.rgb, 0.0));
-        float amount = 0.0;
+        float age = since(d, w & 4095), amount = 0.0;
         float4 plain = straight(t.backbuffer.tex.Load(int3(1, int(size.y) - 5, 0)));
+        // Squares for the eye's curve: a power is long code, and a software renderer keeps all of it in kitty's memory.
+        float3 e = sqrt(max(color.rgb, 0.0)), ink = float3(0.0);
+        float y0 = 0.0, y1 = 0.0, sc = 1.0, y = (1.0 - t.pos.y) * size.y;      // a row, from the top
         if (kind == BAR) {
             color = lerp(color, plain, left(age, 0.16));
-        } else if (kind == HOVER) {
-            // The row the pointer is on comes up, and the surface of the one it left goes out, both from where they were.
-            float k = left(age, 0.12);
-            level = 1.0 - (1.0 - number / 15) * k;
-            bool light = dot(d.background.rgb, float3(0.2126, 0.7152, 0.0722)) > 0.4;
-            ink = light ? float3(0.0) : float3(1.0);
-            amount = (light ? 0.028 : 0.045) * k * float(more.y >> 12) / 15;
-        } else if (kind == LIGHT) {
-            int tone = int(round(d.active_window_padding.w * size.y));
-            ink = float3(int3(tone >> 13, tone >> 6, tone) & int3(63, 127, 63)) / float3(63, 127, 63);
-            float up = saturate(1.0 - age / 0.045);
-            amount = 0.3 * (age < 0.045 ? 1.0 - up * up * up : left(age - 0.045, 0.155));
-            // Only the row's surface: its tile and its name keep their colours.
-            amount *= 1.0 - smoothstep(0.12, 0.3, distance(e, sqrt(plain.rgb)));
+        } else if (kind == HOVER || kind == LIGHT) {
+            // HOVER is the surface of the row the pointer left, going out. `bar` lights the one it is on, at once.
+            // LIGHT stays at its peak for two pictures: kitty takes a picture's time before the mark is painted, so the one that brings
+            // the mark is drawn at age 0, and the light has to be in it.
+            int3 more = int3(round(d.active_window_padding.yzw * size.yxy));
+            y0 = float(more.y & 4095); y1 = float(more.x & 4095); sc = 1.0 + float(more.x >> 12) / 32;
+            ink = float3(int3(more.z >> 13, more.z >> 6, more.z) & int3(63, 127, 63)) / float3(63, 127, 63);
+            // Only the row's surface: its tile and its name keep their colours. On a pale theme the sheets behind a tile are white, close
+            // to the surface but always lighter than it.
+            float3 off = e - sqrt(plain.rgb);
+            bool pale = plain.g > 0.4;
+            amount = 0.01 * float(more.y >> 16) * (kind == HOVER ? left(age, 0.09) : left(age - 0.029, 0.155))
+                * (1.0 - smoothstep(0.12, 0.3, length(off) + (pale ? 8.0 * max(off.g, 0.0) : 0.0)));
         }
         if (amount > 0.0 && y >= y0 && y < y1) {
-            float sc = 1.0 + float(more.x >> 12) / 32, side = d.central_area.x * size.x;
+            float side = d.central_area.x * size.x;
             float2 halfSize = float2(side < RAIL_MAX * sc ? min(19 * sc, side * 0.5 - 4 * sc) : side * 0.5 - INSET * sc, (y1 - y0) * 0.5);
             float edge = rrect_sd(float2(t.pos.x * size.x, y), float2(side * 0.5, (y0 + y1) * 0.5), halfSize, R * sc);
             e = lerp(e, ink, amount * (1.0 - smoothstep(-0.5, 0.5, edge)));
             color.rgb = e * e;
         }
     }
-    return bar(color, t, d, level);
+    return bar(color, t, d);
 }

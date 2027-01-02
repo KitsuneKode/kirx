@@ -96,9 +96,9 @@ Only after the mouse, or when an agent has news, and only with pane cards. Ease-
 | A menu or card opened by a click | The card is there in its own colour. What it says comes up from the corner at the pointer | 140 ms |
 | A dragged pane | A plate in the text's own colour, 7% and a line of 40%, where it would land. It comes up in place and glides to the next place. Never the accent | 120 ms |
 | A pane dropped, zoomed or restored | The same plate over the pane goes away | 180 ms |
-| A sidebar row under the pointer | Its surface and its cross come up while the last row's go | 120 ms |
+| A sidebar row under the pointer | Its surface and its cross are there in the next picture, at full strength. Only the surface of the row the pointer left goes out: people pass over rows all day, and a cross that comes up slowly feels late | 90 ms |
 | The sidebar made narrow or wide | The panes jump (kitty). The rows come up | 160 ms |
-| An agent needs you, finished or failed | One light on the row's surface and its header: accent, green or red. Up in 45 ms, then down. Not when muted or snoozed | 200 ms |
+| An agent needs you, finished or failed | One light on the row's surface and its header: accent, green or red. It is in the same picture as the mark, once for each mark, never without one. At most 30% of the colour, 18% on a pale theme. Tiles, the sheets behind them and words keep their colours. Not when muted or snoozed | 184 ms |
 
 Reduced motion (the desktop's setting, or `REDUCE_MOTION=1`): the colours still change, and the plate does not travel.
 

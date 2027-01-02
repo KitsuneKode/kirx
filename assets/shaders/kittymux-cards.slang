@@ -37,14 +37,11 @@ float3 lift(float3 base, float3 ink, float amount) {
     float3 c = lerp(sqrt(max(base, 0.0)), sqrt(max(ink, 0.0)), amount);          // a square for the eye's curve: a third of the work
     return c * c;
 }
-// LIGHT: .y the row's last pixel, .z its first and (from bit 12) the pane + 1, .w the colour in 6, 7 and 6 bits.
+// LIGHT, and HOVER in kittymux-pxbar.slang: .y the row's last pixel, .z its first, from bit 12 the pane + 1 and from bit 16 its strength in
+// hundredths, .w the colour in 6, 7 and 6 bits.
 float3 lightColour(Move v) {
     float3 c = float3(int3(v.more.z >> 13, v.more.z >> 6, v.more.z) & int3(63, 127, 63)) / float3(63, 127, 63);
     return c * c;
-}
-float lightNow(float age) {
-    float up = saturate(1 - age / 0.045);
-    return age < 0.045 ? 1 - up * up * up : left(age - 0.045, 0.155);
 }
 
 // How far from a cut or the window's edge every pixel is only text: kittymux_atlas.clear_of.
@@ -254,8 +251,11 @@ float4 cards(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // The text of a pane dims at once: only the line and the header cross over, for half the reads.
     float full = q.y < h ? lit : float(active);
     if (full < 1) ink.rgb = lerp(dimmed(bg, ink.rgb), ink.rgb, full);
-    if (v.kind == LIGHT && q.y < h && (v.more.y >> 12) == i + 1)
-        ink.rgb = lift(ink.rgb, lightColour(v), 0.34 * lightNow(v.age) * saturate(1.6 - 1.6 * q.y / h));     // no edge under the header
+    if (v.kind == LIGHT && q.y < h && ((v.more.y >> 12) & 15) == i + 1) {
+        Move light = moving(d, 0.03);          // read again, or a frame at rest costs more (see `nudge`)
+        float amount = 0.0113 * float(light.more.y >> 16) * left(light.age - 0.029, 0.155);
+        ink.rgb = lift(ink.rgb, lightColour(light), amount * saturate(1.6 - 1.6 * q.y / h));     // no edge under the header
+    }
     float radius = min(10 * sc, 0.5 * min(hi.x - lo.x, hi.y - lo.y));
     float dist = length(p - clamp(p, lo + radius, hi - radius)) - radius;
     // Integral bounds and whole device pixels at both edges of the stroke.

@@ -134,7 +134,7 @@ fi
 if [ "$3" = 'Polish the pricing page' ]; then      # Ideas pastes only where it sees the agent's own prompt
   rule=$(printf '─%.0s' {1..30}); stty -echo; printf '\033[?2004h\n%s\n❯ \n%s\n  ? for shortcuts' "$rule" "$rule"
 fi
-if [[ -n ${KMX_ABOVE:-} ]]; then exec python3 "$KMX_ABOVE" writer; fi
+if [[ -n ${KMX_ABOVE:-} ]]; then KMX_PANE=$(printf '%s\n' "$@") exec python3 "$KMX_ABOVE" writer; fi
 sleep "${6:-0.4}"
 r=; [ "$2" = idle ] || r=$(printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")")
 # Report under the agent's own name, as agents do: a report from before the exec is taken for one a dead agent left behind.

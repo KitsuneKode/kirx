@@ -533,6 +533,7 @@ def scan_window(window, now: float) -> bool:
             book["done_since"] = now
             book["done_worked"] = (now - book["work_ts"]) if book.get("work_ts") else None
             book["done_conf"] = "high" if view.get("done_source") == "agent" else "low"
+            _notices().light(window, "done", book["done_conf"] == "high")      # its own word: with the tick, before the notice
         since = book.get("done_since")
         if since is not None and now - since >= DONE_SETTLE:
             book.pop("done_since", None)           # settled: decide once
@@ -1416,8 +1417,7 @@ def _announce_saved(window, ev, result, prior, detail, worked, origin, focused, 
             looking = focused and getattr(window, "is_focused", False) and (wid not in unread or wid in here)
             (here.add if looking else here.discard)(wid)
             unread.add(wid)
-            if origin == "agent" and "kittymux_motion" in sys.modules:
-                sys.modules["kittymux_motion"].news(window, kind, _quiet_reason(window))
+            _notices().light(window, kind, origin == "agent")
         if not is_new:
             same = prior is not None and prior.get("tag") == "psp" and (prior.get("body") or "") == (ev.get("body") or "")
             if kind == "error" and tag == "psp" and not same:

@@ -16,12 +16,17 @@ import time
 from types import SimpleNamespace
 
 FOCUS, BAR, HOVER, LIGHT, OPEN, LAND, DROP = range(1, 8)
-LASTS = {FOCUS: .120, OPEN: .140, LAND: .180, BAR: .160, DROP: .120, HOVER: .120, LIGHT: .200}      # seconds, as in the shaders
+LASTS = {FOCUS: .120, OPEN: .140, LAND: .180, BAR: .160, DROP: .120, HOVER: .090, LIGHT: .184}      # seconds, as in the shaders
 TICK = .005
 HEAD_S = .016              # a card and a collapsed sidebar come with their first picture already under way, not empty
 PRESS_S = 1.0               # a card that opens this long after the click was opened by it
 ASK_S = 60.0                # how long the desktop's answer about reduced motion counts
-TONES = {"permission": "accent", "question": "accent", "limit": "accent", "done": "ok", "error": "alert"}
+MARK_S = 3.0                # news waits this long for the picture with its mark. The scanner looks at every pane within two seconds
+PEAK, PEAK_PALE = 30, 18    # a light at its strongest, in hundredths of its colour. Dark text would drown in the one for a dark theme
+LEFT, LEFT_PALE = 4, 3      # the surface a row had under the pointer, in white and in black (`bar` in kittymux-pxbar.slang)
+# An agent's news: its mark in the row (kittymux_barpx.state_mark), and the colour of that mark.
+NEWS = {"permission": ("waiting", "accent"), "question": ("waiting", "accent"), "limit": ("limited", "accent"), "done": ("done", "ok"),
+        "error": ("error", "alert")}
 
 # One entry for each window of the desktop, gone with the window. A reload of this file keeps it.
 _RT = sys.modules.setdefault("_kittymux_motion_rt", SimpleNamespace(windows={}, timer=None, reduced=None, asked=None, job=None))
@@ -151,11 +156,19 @@ def _apply(tm, track) -> bool:
     return True
 
 
-def _band(osw: int, y1: int) -> int:
-    """A row's last pixel, and the sidebar's scale in 32nds above 1 for its round corners."""
+def _row(osw: int, y0: int, y1: int, colour: int, strength: int, pane: int = 0) -> tuple[int, int, int]:
+    """(top, right, bottom) for HOVER and LIGHT: a row's first and last pixel, a colour and how much of it, in hundredths, and the sidebar's
+    scale in 32nds above 1 for the row's round corners."""
     import kittymux_pxbar as px
     scale = px._S.windows[osw]["sig"][4]
-    return y1 | min(255, max(0, round((scale - 1) * 32))) << 12
+    rgb = (colour >> 18 & 63) << 13 | (colour >> 9 & 127) << 6 | colour >> 2 & 63
+    return rgb, y0 | pane << 12 | strength << 16, y1 | min(255, max(0, round((scale - 1) * 32))) << 12
+
+
+def _pale(osw: int) -> bool:
+    import kittymux_pxbar as px
+    from kittymux_theme import luminance
+    return luminance(px._S.windows[osw]["sig"][1].bg) >= .4
 
 
 def _begin(tm, kind: int, number: int = 0, words=None, **more) -> bool:
@@ -194,7 +207,7 @@ def _end(tm) -> None:
 
 
 def _state(tm):
-    return _RT.windows.setdefault(tm.os_window_id, SimpleNamespace(track=None, row=None, pressed=0.0, bar=False, light=None))
+    return _RT.windows.setdefault(tm.os_window_id, SimpleNamespace(track=None, row=None, pressed=0.0, bar=False, light=None, lit={}))
 
 
 def tick(timer) -> None:
@@ -215,9 +228,7 @@ def tick(timer) -> None:
             track.settled = over
         if over and not held:
             _end(tm)
-            if state.light is not None:
-                light, state.light = state.light, None
-                _shine(tm, *light)
+            _shine(tm)
             busy = busy or state.track is not None
             continue
         if _apply(tm, track):
@@ -387,11 +398,18 @@ def resized(tm) -> None:
 
 
 def published(tm) -> None:
+    """A new picture of the sidebar is up: what waited for it starts."""
     state = _RT.windows.get(getattr(tm, "os_window_id", 0))
-    if state is not None and state.bar:
+    if state is None:
+        return
+    for wid, (tab_id, mark) in list(state.lit.items()):
+        if _mark(tm, tab_id) != mark:
+            del state.lit[wid]                        # its mark is gone: the next one shines again
+    if state.bar:
         state.bar = False
         if allowed(tm):
             _begin(tm, BAR, start=_now() - HEAD_S)
+    _shine(tm)
 
 
 def observes(tm) -> bool:
@@ -400,7 +418,8 @@ def observes(tm) -> bool:
 
 
 def hover(osw: int, band) -> None:
-    """The pointer is on another row of the sidebar, or on none."""
+    """The pointer is on another row of the sidebar, or on none. The row under it is lit by the shader in the same picture, at full
+    strength. Only the surface of the one it left goes out slowly."""
     try:
         state = _RT.windows.get(osw)
         row = (band.tab_id, band.y0, band.y1) if band is not None and band.kind == "tab" else None
@@ -413,50 +432,56 @@ def hover(osw: int, band) -> None:
         state = _state(tm)
         before, state.row = state.row, row
         track = state.track
-        if not allowed(tm) or track is not None and track.kind != HOVER:
+        if track is not None and track.kind != HOVER:
             return
-        k = ease(_now() - track.start, LASTS[HOVER]) if track else 0.0
-        level = 1 - (1 - track.number / 15) * k if track else 1.0                        # the row it leaves
-        start = track.out * k if track and track.old == row else 0.0                     # back to one that was still going out
-        old = before or (0, 0, 0)
-        out = level if before else 0.0
-        if before is None and track and track.old != row:
-            old, out = track.old or old, track.out * k                                   # from a gap: what goes out goes on
-        _begin(tm, HOVER, round(15 * start), (None, old[1] | round(15 * out) << 12, _band(osw, old[2])), old=old, out=out)
+        if before is not None and allowed(tm):
+            white_or_black = (0, LEFT_PALE) if _pale(osw) else (0xFFFFFF, LEFT)
+            _begin(tm, HOVER, 0, _row(osw, *before[1:], *white_or_black), old=before)
+        elif track is not None and track.old == row:
+            _end(tm)                                  # back on the one that was still going out
     except Exception:
         _log()
 
 
 def news(window, kind: str, quiet) -> None:
-    """An agent started to need you, finished or failed: one light on its row, and on its header when that is on screen."""
+    """An agent started to need you, finished or failed: one light on its row, and on its header when that is on screen. It starts in
+    the picture that brings the mark, never before it, and once for each mark."""
     try:
-        tone = TONES.get(kind)
-        tab = window.tabref() if tone and not quiet else None
+        mark, tone = NEWS.get(kind, ("", ""))
+        tab = getattr(window, "tabref", lambda: None)() if mark and not quiet else None
         tm = tab.tab_manager_ref() if tab else None
         if tm is None or not allowed(tm):
             return
         state = _state(tm)
-        if state.track is not None:
-            if state.track.kind != LIGHT and (state.track.kind != DROP or state.track.target is None):
-                state.light = tab.id, window.id, tone                                    # after what moves now. In a burst the first one shines
-        else:
-            _shine(tm, tab.id, window.id, tone)
+        if state.lit.get(window.id) != (tab.id, mark) and (state.light is None or _now() - state.light[-1] > MARK_S):
+            state.light = tab.id, window.id, mark, tone, _now()         # in a burst the first one shines
+            _shine(tm)
     except Exception:
         _log()
 
 
-def _shine(tm, tab_id: int, wid: int, tone: str) -> None:
+def _mark(tm, tab_id: int) -> str:
+    """The state that the row of a tab shows in the picture that is up now. '': none, or no such row in sight."""
     import kittymux_pxbar as px
-    picture = px._S.windows.get(tm.os_window_id)
-    if not picture:
+    row = (px._S.windows.get(tm.os_window_id) or {}).get("rows", {}).get(tab_id)
+    return row.state if row is not None and not row.muted and px.row_box(tm.os_window_id, tab_id) else ""
+
+
+def _shine(tm) -> None:
+    """The light that waits, if its mark is there and nothing else moves."""
+    import kittymux_pxbar as px
+    state = _state(tm)
+    if state.light is None or state.track is not None and state.track.kind != HOVER:
         return
-    row = px.row_box(tm.os_window_id, tab_id) or (0, 0, 0, 0)
-    pane = next((i for i, (w, _) in enumerate(_cards(tm.os_window_id), 1) if w == wid), 0)
-    if not pane and not row[3]:
-        return
-    colour = getattr(picture["sig"][1], tone)
-    rgb = (colour >> 18 & 63) << 13 | (colour >> 9 & 127) << 6 | colour >> 2 & 63
-    _begin(tm, LIGHT, 0, (rgb, row[1] | pane << 12, _band(tm.os_window_id, row[3])))
+    tab_id, wid, mark, tone, since = state.light
+    if _now() - since > MARK_S:
+        state.light = None
+    elif _mark(tm, tab_id) == mark:
+        state.light, state.lit[wid] = None, (tab_id, mark)
+        _, y0, _, y1 = px.row_box(tm.os_window_id, tab_id)
+        pane = next((i for i, (w, _) in enumerate(_cards(tm.os_window_id), 1) if w == wid), 0)
+        colour = getattr(px._S.windows[tm.os_window_id]["sig"][1], tone)
+        _begin(tm, LIGHT, 0, _row(tm.os_window_id, y0, y1, colour, PEAK_PALE if _pale(tm.os_window_id) else PEAK, pane))
 
 
 def _log() -> None:

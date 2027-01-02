@@ -3,6 +3,7 @@
 A movement is a click or an agent's news. It needs its start, something in between and its end, and after that no picture at all. What a
 key does needs exactly two, and a letter typed in the middle ends what moves. The films (dark and light) are for a person to read: OUT/THEME-NAME.png, in order, the last is the end.
 MOTION_ONLY="focus menu" takes a part, MOTION_SOAK=1 clicks back and forth 500 times and reads the memory instead."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -11,13 +12,24 @@ import subprocess
 import sys
 import time
 
+
+
+def says(what, agent):
+    """An agent's own report: OSC 7501, or nothing when it has nothing to say."""
+    return f"\033]7501;state={what}:app={agent}:msg={base64.b64encode(b'Run the tests?').decode().rstrip('=')}\033\\"
+
+
 if sys.argv[1:] == ["writer"]:
     words = "checking the import order of every module before the next build starts on the new machine".split()
     print("\033[?25l", end="")
     for i in range(60):
         print("\033[%dm%s\033[0m" % ((0, 34, 0, 32, 0, 0, 31)[i % 7], " ".join(words[i % 9:i % 9 + 3 + i % 6])), flush=i == 59)
-    time.sleep(600)
-    sys.exit()
+    agent, _, title, *_ = os.environ["KMX_PANE"].splitlines() + [""] * 4
+    if agent in ("bash", "sh"):
+        time.sleep(600)
+        sys.exit()
+    # An agent reports under its own name, as real ones do: what came before it started would be a dead one's.
+    os.execvp("bash", [agent, "-c", 'printf %s "$1"; exec -a "$0" sleep 600', agent, ""])
 
 from PIL import Image, ImageChops, ImageDraw
 
@@ -259,13 +271,47 @@ first, second = [(90, (r[1] + r[2]) // 2) for r in rows[:2]]
 side = 0, rows[0][1] - 10, state()["right"] + 10, rows[1][2] + 10
 x("mousemove", *mid[0])
 time.sleep(.4)
-measure("hover", lambda: x("mousemove", *second), box=side)
-measure("hover-next", lambda: x("mousemove", *first), box=side)
-measure("hover-leave", lambda: x("mousemove", *mid[0]), box=side)
+measure("hover", lambda: x("mousemove", *second), box=side, moves=False)
+for name, to, left in (("hover-next", first, second), ("hover-leave", mid[0], first)):
+    seen = measure(name, lambda t=to: x("mousemove", *t), box=side, most=200)
+    if seen:
+        steady(name, seen, (150, left[1] + 8))                # the surface of the row it left
+    if seen and to is first:
+        row = 8, rows[0][1] + 2, side[2] - 12, rows[0][2] - 2
+        check(not ImageChops.difference(seen[1][1].crop(row), seen[-1][1].crop(row)).getbbox(), f"{name}: the new row is complete in the first picture")
 
-# an agent
-for n, (kind, tab, pane) in enumerate((("question", 1, 0), ("done", 0, 1), ("error", 0, 2))):
-    measure(kind, lambda k=kind, t=tab, p=pane, i=n: probe("news", k, t, p, i), most=420)
+# an agent: it writes its own report to its terminal, as its hooks do, and kirX has to notice
+def reports(tab, pane, what, agent):
+    window = json.loads(rc("ls"))[0]["tabs"][tab]["windows"][pane]
+    with open(os.readlink(f"/proc/{window['pid']}/fd/0"), "w") as tty:
+        tty.write(says(what, agent))
+
+
+def colour(im, box):
+    """The strongest colour in a part of a picture: every mark has one, what is beside it is grey."""
+    return max(max(p) - min(p) for p in im.crop(box).get_flattened_data())
+
+
+MARKS = dict(question="waiting", done="done", error="error")
+for name, tab, pane, agent, what in (("question", 1, 0, "codex", "blocked:kind=question"), ("done", 0, 1, "codex", "done"), ("error", 0, 2, "gemini", "error")):
+    reports(tab, pane, "working", agent)
+    wait(lambda: state()["rows"][tab][3] in ("working", "done"), name + ": working")
+    time.sleep(.5)
+    now = state()
+    top, bottom, right = *rows[tab][1:3], now["right"]
+    seen = measure(name, lambda t=tab, p=pane, w=what, a=agent: reports(t, p, w, a), ready=lambda t=tab, n=name: state()["rows"][t][3] == MARKS[n], most=420)
+    if seen:
+        mark = [colour(im, (right - 34, top + 6, right - 8, bottom - 6)) for _, im in seen]
+        ground = [im.getpixel((right - 48, (top + bottom) // 2)) for _, im in seen]
+        lit = [sum(abs(a - b) for a, b in zip(g, ground[-1])) for g in ground]
+        check(mark[0] < 40 and all(m > .7 * mark[-1] for m in mark[1:]), f"{name}: its mark is there from the first picture on: {mark}")
+        check(max(lit) > 20 and lit[1] and not lit[-1] and lit[0] == 0, f"{name}: the light starts with the mark and goes: {lit}")
+seen = measure("error-again", lambda: reports(0, 2, "error", "gemini"), moves=None)
+if seen:
+    check(len(seen) < 2, "error-again: told twice, lit once")
+for tab, pane, agent in ((1, 0, "codex"), (0, 1, "codex"), (0, 2, "gemini")):       # a mark with an age is drawn again every 20 s
+    reports(tab, pane, "idle", agent)
+time.sleep(.5)
 
 # a pane that is dragged by its header. X11's own drag: the button stays down between the steps.
 rc("goto-layout", "splits")
