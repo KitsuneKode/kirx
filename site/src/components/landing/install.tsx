@@ -14,7 +14,7 @@ export function Install() {
       <div className="bounds pair">
         <div className="copy">
           <h2 id="install-title">Keep your kitty.<br/>Add kirX.</h2>
-          <p>Needs Linux, kitty 0.48 or newer, Python 3 and Git. Packaged releases are coming — for now, install from source.</p>
+          <p>Needs Linux, kitty 0.48 or newer, Python 3 and Git. Packaged releases are coming. For now, install from source.</p>
           <DocLink slug="users/install-and-update">Read the install guide</DocLink>
         </div>
         <div>{recipes.map(([title, cmd, note]) => <div className="recipe" key={title}>

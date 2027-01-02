@@ -54,14 +54,7 @@ function wireGlobal() {
   window.addEventListener('scroll', schedule, { passive: true });
 }
 
-export type ClipProps = {
-  slug: string;
-  label: string;
-  sentence: string;
-  note?: string;
-};
-
-export function Clip({ slug, label, sentence, note }: ClipProps) {
+export function ClipFrame({ slug, label }: { slug: string; label: string }) {
   const id = useId();
   const boxRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -131,40 +124,34 @@ export function Clip({ slug, label, sentence, note }: ClipProps) {
   };
 
   return (
-    <article className="clip-row">
-      <div className="clip-copy">
-        <p className="clip-sentence">{sentence}</p>
-        {note && <small className="clip-note">{note}</small>}
-      </div>
-      <div className="clip-frame" ref={boxRef}>
-        <video
-          ref={videoRef}
-          width={960}
-          height={540}
-          muted
-          loop
-          playsInline
-          preload="none"
-          poster={`/assets/clips/${slug}.webp`}
-          aria-label={label}
-        >
-          {near && (
-            <>
-              <source src={`/assets/clips/${slug}.webm`} type="video/webm" />
-              <source src={`/assets/clips/${slug}.mp4`} type="video/mp4" />
-            </>
-          )}
-        </video>
-        <button
-          type="button"
-          className="clip-toggle"
-          onClick={toggle}
-          aria-pressed={shouldPlay}
-          aria-label={shouldPlay ? `Pause ${label}` : `Play ${label}`}
-        >
-          {shouldPlay ? 'Pause' : 'Play'}
-        </button>
-      </div>
-    </article>
+    <div className="clip-frame" ref={boxRef}>
+      <video
+        ref={videoRef}
+        width={960}
+        height={540}
+        muted
+        loop
+        playsInline
+        preload="none"
+        poster={`/assets/clips/${slug}.webp`}
+        aria-label={label}
+      >
+        {near && (
+          <>
+            <source src={`/assets/clips/${slug}.webm`} type="video/webm" />
+            <source src={`/assets/clips/${slug}.mp4`} type="video/mp4" />
+          </>
+        )}
+      </video>
+      <button
+        type="button"
+        className="clip-toggle"
+        onClick={toggle}
+        aria-pressed={shouldPlay}
+        aria-label={shouldPlay ? `Pause ${label}` : `Play ${label}`}
+      >
+        {shouldPlay ? 'Pause' : 'Play'}
+      </button>
+    </div>
   );
 }

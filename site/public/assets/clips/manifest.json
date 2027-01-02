@@ -1,8 +1,8 @@
 {
   "placeholder": true,
-  "note": "Recorded before motion and sidebar branches merge; regenerate with: bash tools/build-site-clips.sh",
-  "commit": "58cf62e5",
-  "recorded_at": "2027-01-02T10:02:19Z",
+  "note": "Recorded before sidebar (#174) and motion (#179) branches merge; regenerate with: bash tools/build-site-clips.sh",
+  "commit": "4ccc7699",
+  "recorded_at": "2027-01-02T10:20:34Z",
   "command": "bash tools/build-site-clips.sh",
   "clips": [
     {
@@ -12,10 +12,11 @@
       "poster": "/assets/clips/01-undo.webp",
       "width": 960,
       "height": 540,
-      "webm_kb": 29.6,
-      "mp4_kb": 29.5,
-      "poster_kb": 9.8,
-      "x_mp4_kb": 59.1
+      "webm_kb": 667.3,
+      "mp4_kb": 198.4,
+      "poster_kb": 26.7,
+      "x_4x5_kb": 435.0,
+      "x_1x1_kb": 384.9
     },
     {
       "slug": "02-survive",
@@ -27,7 +28,8 @@
       "webm_kb": 32.1,
       "mp4_kb": 36.5,
       "poster_kb": 11.0,
-      "x_mp4_kb": 66.2
+      "x_4x5_kb": null,
+      "x_1x1_kb": null
     },
     {
       "slug": "03-waiting",
@@ -36,10 +38,11 @@
       "poster": "/assets/clips/03-waiting.webp",
       "width": 960,
       "height": 540,
-      "webm_kb": 75.2,
-      "mp4_kb": 46.9,
-      "poster_kb": 17.4,
-      "x_mp4_kb": 90.4
+      "webm_kb": 678.7,
+      "mp4_kb": 255.6,
+      "poster_kb": 32.0,
+      "x_4x5_kb": 431.7,
+      "x_1x1_kb": 429.3
     },
     {
       "slug": "04-drag",
@@ -51,7 +54,8 @@
       "webm_kb": 88.4,
       "mp4_kb": 67.8,
       "poster_kb": 12.9,
-      "x_mp4_kb": 125.4
+      "x_4x5_kb": null,
+      "x_1x1_kb": null
     },
     {
       "slug": "05-reconnect",
@@ -63,7 +67,8 @@
       "webm_kb": 35.3,
       "mp4_kb": 27.8,
       "poster_kb": 9.3,
-      "x_mp4_kb": 55.7
+      "x_4x5_kb": null,
+      "x_1x1_kb": null
     },
     {
       "slug": "06-palette",
@@ -72,10 +77,11 @@
       "poster": "/assets/clips/06-palette.webp",
       "width": 960,
       "height": 540,
-      "webm_kb": 78.0,
-      "mp4_kb": 59.1,
-      "poster_kb": 13.9,
-      "x_mp4_kb": 108.2
+      "webm_kb": 539.3,
+      "mp4_kb": 152.1,
+      "poster_kb": 22.3,
+      "x_4x5_kb": 337.3,
+      "x_1x1_kb": 303.4
     }
   ]
 }

@@ -5,7 +5,6 @@ import { DocLink } from '@/components/doc-link';
 import { Logo } from '@/components/logo';
 import { Workspace } from '@/components/landing/workspace';
 import { Demos } from '@/components/landing/demos';
-import { Clips } from '@/components/landing/clips';
 import { FAQ, Faq } from '@/components/landing/faq';
 import { Install } from '@/components/landing/install';
 import { THEME_PROPS } from '@/lib/theme-props';
@@ -14,7 +13,7 @@ import { SPONSOR_URL } from '@/lib/links';
 
 export const Route = createFileRoute('/')({
   head: () => pageHead({
-    title: 'kirX — a workspace for coding agents in kitty on Linux',
+    title: 'kirX: a workspace for coding agents in kitty on Linux',
     description: 'Turn kitty into a Linux workspace for coding agents. Try the sidebar, jump to a waiting agent and answer its question in a live demo.',
     path: '/', ldJson: [softwareLd(), faqLd(FAQ)],
   }),
@@ -53,7 +52,6 @@ function Home() {
           </div>
         </section>
         <Demos/>
-        <Clips/>
         <Install/>
         <Faq/>
       </main>

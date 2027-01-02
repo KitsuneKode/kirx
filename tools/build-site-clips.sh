@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Record and render all six short kirX showcase clips from private Xvfb kitties.
-# One command regenerates every clip (site 16:9 webm+mp4+webp poster AND X 1:1 H.264 mp4).
-# Takes made before motion/sidebar branches merge are marked placeholder=true in manifest.json.
+# Record and render all six kirX showcase clips from private 2x HiDPI (1920x1080 @ 192 DPI) Xvfb kitties.
+# One command regenerates every clip:
+#   - Site 16:9 (960x540 webm + mp4 + webp poster): clean real kitty, no watermark, hard-cut loop
+#   - X 4:5 (1080x1350 mp4) and 1:1 (1080x1080 mp4): Sidelong Damson frame, persistent 1-line hook,
+#     smooth 2x camera move, tactile keycaps only while pressed, quiet corner kirX mark
+#   - Phone-width (390 px) contact sheet for each X 4:5 clip (1 frame per 0.5 s)
 #
 # Usage:
 #   bash tools/build-site-clips.sh [CLIP...]
-#   CLIPs: 1 2 3 4 5 6  (or names: undo survive waiting drag reconnect palette)
+#   CLIPs: 1 2 3 4 5 6  (or: undo survive waiting drag reconnect palette)
 # Env overrides:
 #   CLIPS_SITE_OUT=...   (default: site/public/assets/clips)
 #   CLIPS_X_OUT=...      (default: .clips-x)
+#   CLIPS_SHEET_OUT=...  (default: $CLIPS_X_OUT/../contact-sheets)
 #   CLIPS_LANE_LOCK=...  (default: /tmp/kirx-rigs-4.lock)
 set -euo pipefail
 
@@ -19,14 +23,20 @@ mkdir -p "$TMPDIR"
 
 SITE_OUT=${CLIPS_SITE_OUT:-"$REPO/site/public/assets/clips"}
 X_OUT=${CLIPS_X_OUT:-"$REPO/.clips-x"}
+SHEET_OUT=${CLIPS_SHEET_OUT:-"$X_OUT/../contact-sheets"}
 LANE_LOCK=${CLIPS_LANE_LOCK:-/tmp/kirx-rigs-4.lock}
-mkdir -p "$SITE_OUT" "$X_OUT"
+mkdir -p "$SITE_OUT" "$X_OUT" "$SHEET_OUT"
 
-for dep in Xvfb xdotool kitty ffmpeg ffprobe python3 flock; do
+for dep in Xvfb xdotool xprop kitty ffmpeg ffprobe python3 flock; do
   command -v "$dep" >/dev/null 2>&1 || { echo "FAIL: missing dependency $dep" >&2; exit 1; }
 done
 
-# Internal mode: record one clip inside the lane lock (outputs raw mp4 + metadata file, then exits so lock releases fast)
+if [ ! -f "$REPO/native/target/release/libkirx_paint.so" ]; then
+  echo "==> Building native release encoder/painter..."
+  cargo build --release --manifest-path "$REPO/native/Cargo.toml"
+fi
+
+# Internal mode: record one clip inside the lane lock (outputs raw 1920x1080 mp4 + render spec JSON, then exits fast)
 if [ "${1:-}" = "--record" ]; then
   CLIP_ID=$2
   RAW_OUT=$3
@@ -38,13 +48,29 @@ else
   RAW_DIR=$(mktemp -d "${TMPDIR}/kirx-clips-raw.XXXXXX")
   trap 'rm -rf "$RAW_DIR"' EXIT
   for c in "${CLIPS[@]}"; do
-    echo "==> Recording clip $c (lane 4)"
+    echo "==> Recording clip $c (lane 4, 2x 1920x1080 @ 192 DPI)"
     raw_file="$RAW_DIR/$c.mp4"
-    meta_file="$RAW_DIR/$c.meta"
+    meta_file="$RAW_DIR/$c.json"
     flock -o "$LANE_LOCK" timeout 120 bash "$0" --record "$c" "$raw_file" "$meta_file"
-    read -r slug max_dur < "$meta_file"
-    echo "==> Rendering $slug (outside lane lock)"
-    python3 "$REPO/tools/render_clip.py" "$raw_file" "$slug" --site-out "$SITE_OUT" --x-out "$X_OUT" --trim-start 0.0 --max-dur "$max_dur"
+    python3 - "$REPO" "$raw_file" "$meta_file" "$SITE_OUT" "$X_OUT" "$SHEET_OUT" <<'PY'
+import json, subprocess, sys
+from pathlib import Path
+repo, raw_file, meta_file, site_out, x_out, sheet_out = sys.argv[1:]
+m = json.loads(Path(meta_file).read_text())
+print(f"==> Rendering {m['slug']} (outside lane lock)")
+cmd = [
+    sys.executable, f"{repo}/tools/render_clip.py", raw_file, m["slug"],
+    "--site-out", site_out, "--x-out", x_out, "--sheet-out", sheet_out,
+    "--hook", m["hook"],
+    "--camera", json.dumps(m["camera"]),
+    "--keys", json.dumps(m["keys"]),
+    "--trim-start", str(m.get("trim_start", 0.0)),
+    "--max-dur", str(m.get("max_dur", 6.5)),
+]
+if m.get("vanish_black"):
+    cmd.append("--vanish-black")
+subprocess.run(cmd, check=True)
+PY
     rm -f "$raw_file" "$meta_file"
   done
   python3 - "$REPO" "$SITE_OUT" "$X_OUT" <<'PY'
@@ -57,7 +83,8 @@ for webm in sorted(site_out.glob("*.webm")):
     slug = webm.stem
     mp4 = site_out / f"{slug}.mp4"
     poster = site_out / f"{slug}.webp"
-    xmp4 = x_out / f"{slug}-x.mp4"
+    x45 = x_out / f"{slug}-x-4x5.mp4"
+    x11 = x_out / f"{slug}-x-1x1.mp4"
     entries.append({
         "slug": slug,
         "webm": f"/assets/clips/{slug}.webm",
@@ -68,11 +95,12 @@ for webm in sorted(site_out.glob("*.webm")):
         "webm_kb": round(webm.stat().st_size / 1024, 1),
         "mp4_kb": round(mp4.stat().st_size / 1024, 1) if mp4.exists() else None,
         "poster_kb": round(poster.stat().st_size / 1024, 1) if poster.exists() else None,
-        "x_mp4_kb": round(xmp4.stat().st_size / 1024, 1) if xmp4.exists() else None,
+        "x_4x5_kb": round(x45.stat().st_size / 1024, 1) if x45.exists() else None,
+        "x_1x1_kb": round(x11.stat().st_size / 1024, 1) if x11.exists() else None,
     })
 manifest = {
     "placeholder": True,
-    "note": "Recorded before motion and sidebar branches merge; regenerate with: bash tools/build-site-clips.sh",
+    "note": "Recorded before sidebar (#174) and motion (#179) branches merge; regenerate with: bash tools/build-site-clips.sh",
     "commit": sha,
     "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     "command": "bash tools/build-site-clips.sh",
@@ -85,10 +113,11 @@ PY
 fi
 
 # ------------------------------------------------------------------------------
-# Isolated single-clip recording harness (follows tests/look.sh & tests/others.sh)
+# Isolated 2x HiDPI (1920x1080 @ 192 DPI) single-clip recording harness
 # ------------------------------------------------------------------------------
-W=1024
-H=576
+W=1920
+H=1080
+DPI=192
 T=$(mktemp -d "${TMPDIR}/kirx-clip.XXXXXX")
 CFG=$T/cfg
 STATE=$T/state
@@ -125,6 +154,8 @@ fail() {
 mkdir -p "$CFG" "$STATE" "$RUN" "$WORK" "$T/data/fonts" "$T/cache" "$T/xstate" "$T/xcfg"
 chmod 700 "$RUN" "$STATE"
 cp "$REPO/assets/kittymux-icons.ttf" "$T/data/fonts/"
+INTER=$HOME/.local/share/fonts/Inter
+[ -d "$INTER" ] && ln -s "$INTER" "$T/data/fonts/"
 for f in tab_bar.py window_title_bar.py $(cd "$REPO/python" && ls kittymux_*.py); do
   ln -s "$REPO/python/$f" "$CFG/$f"
 done
@@ -154,17 +185,17 @@ sed "s|@KITTYMUX_HOME@|$REPO|g" "$REPO/kittymux-keys.conf.tpl" > "$CFG/kittymux-
 
 cat > "$CFG/kitty.conf" <<C
 font_family JetBrainsMono Nerd Font Mono
-font_size 14.5
-window_padding_width 10
+font_size 15.5
+window_padding_width 8
 confirm_os_window_close 0
 allow_remote_control socket-only
 cursor_blink_interval 0
-mouse_hide_wait 0.15
+mouse_hide_wait 0.12
 listen_on unix:$RUN/mykitty
 remember_window_size no
 initial_window_width $W
 initial_window_height $H
-enabled_layouts splits,stack,grid
+enabled_layouts splits,grid,stack
 include theme.conf
 include $REPO/kittymux.conf
 watcher $REPO/python/pane-state.py
@@ -176,7 +207,6 @@ geninclude $REPO/python/kittymux_layout.py
 include kittymux-keys.conf
 C
 
-# Synthetic git repos (no user name/email/paths)
 unset $(git rev-parse --local-env-vars) 2>/dev/null || true
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=dev GIT_AUTHOR_EMAIL=dev@example.invalid GIT_COMMITTER_NAME=dev GIT_COMMITTER_EMAIL=dev@example.invalid
 for r in orchard api; do
@@ -185,22 +215,23 @@ for r in orchard api; do
   git -C "$WORK/$r" commit -q --allow-empty -m init
 done
 
-# Configure kirx preset + cards + crisp sidebar width
+# Configure kirx preset + native pane cards + crisp sidebar width
 PYTHONPATH="$REPO/python" python3 - "$STATE" <<'PY'
 import sys
 import kittymux_layout as L, kittymux_switches as S
 state = sys.argv[1]
 S.apply_preset(state, "kirx")
-L.save(state, 0, L.Layout("left", "full", 22))
+L.save(state, 0, L.Layout("left", "full", 21))
 PY
 touch "$STATE/cards-on"
 
-# Start isolated Xvfb via tests/xvfb.sh
+# Start isolated Xvfb at 1920x1080 and set Xft.dpi=192 for crisp 2x HiDPI UI + fonts
 bash "$REPO/tests/xvfb.sh" -noreset -screen 0 "${W}x${H}x24" 3>"$T/display" >/dev/null 2>&1 &
 XPID=$!
 for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
 [ -s "$T/display" ] || fail "Xvfb did not start"
 DISP=:$(cat "$T/display")
+DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	$DPI" || fail "could not set DPI"
 
 X() { DISPLAY=$DISP xdotool "$@"; }
 K() { kitty @ --to "$SOCK" "$@"; }
@@ -224,23 +255,23 @@ start_kitty() {
   for _ in $(seq 80); do [ -n "$(win)" ] && break; sleep 0.1; done
   for _ in $(seq 80); do [ "$(K kitten "$REPO/tests/settled.py" 2>/dev/null || true)" = yes ] && break; sleep 0.15; done
   local wid; wid=$(win)
-  X windowmove "$wid" 0 0 windowsize "$wid" $((W - 8)) $((H - 8))
+  X windowmove "$wid" 0 0 windowsize "$wid" $((W - 10)) $((H - 10))
   sleep 0.25
   X windowsize "$wid" "$W" "$H"
-  X mousemove $((W - 40)) $((H - 40))
+  X mousemove $((W - 2)) $((H - 2))
   X windowfocus "$wid" 2>/dev/null || true
   PYTHONPATH="$REPO/python" python3 - "$STATE" "$KPID" <<'PY'
 import sys
 import kittymux_layout as L
-L.save(sys.argv[1], int(sys.argv[2]), L.Layout("left", "full", 22))
+L.save(sys.argv[1], int(sys.argv[2]), L.Layout("left", "full", 21))
 PY
-  K load-config; sleep 0.35; K load-config; sleep 0.6
+  K load-config; sleep 0.35; K load-config; sleep 0.7
 }
 
 start_rec() {
   local raw=$1
   ffmpeg -loglevel error -y -f x11grab -framerate 30 -video_size "${W}x${H}" -i "$DISP" \
-    -c:v libx264 -preset ultrafast -crf 12 -pix_fmt yuv420p "$raw" &
+    -c:v libx264 -preset ultrafast -crf 11 -pix_fmt yuv420p "$raw" &
   FPID=$!
   sleep 0.15
 }
@@ -253,7 +284,6 @@ stop_rec() {
   fi
 }
 
-# Helper stand-in agent script: AGENT STATE TITLE MSG BODY_SCRIPT [TRIGGER_FILE]
 cat > "$T/agent" <<'A'
 #!/usr/bin/env bash
 b() { printf %s "$1" | base64 -w0 | tr -d =; }
@@ -276,18 +306,24 @@ chmod +x "$T/agent"
 
 case "$CLIP_ID" in
   1|undo)
-    SLUG="01-undo"
     touch "$STATE/closeguard-off"
     cat > "$T/counter.sh" <<'SH'
 #!/usr/bin/env bash
 printf '\033]2;Run checks\033\\'
 printf '\033[?25l'
 printf '\033[33m~/code/api\033[0m \033[35mmain\033[0m ❯ bun test --watch\n\n'
+printf '\033[2msrc/filters.test.ts:\033[0m\n'
+printf '  \033[32m✓\033[0m skips archived rows by default\n'
+printf '  \033[32m✓\033[0m trims blank query strings\n'
+printf '  \033[32m✓\033[0m preserves sort order on tie\n'
+printf '\033[2msrc/imports.test.ts:\033[0m\n'
+printf '  \033[32m✓\033[0m backs off on 429 responses\n'
+printf '  \033[32m✓\033[0m resumes partial batch cleanly\n\n'
 n=38
 while true; do
   n=$((n + 1))
-  printf '\r\033[32m✓ %d checks passed\033[0m   \033[2m(watching src/)\033[0m\033[K' "$n"
-  sleep 0.35
+  printf '\r\033[1;32m✓ %d checks passed\033[0m   \033[2m0 fail · watching src/\033[0m\033[K' "$n"
+  sleep 0.30
 done
 SH
     chmod +x "$T/counter.sh"
@@ -295,110 +331,49 @@ SH
 os_window_class kmx-clip
 new_tab
 cd $WORK/orchard
-launch $T/agent claude working 'Snapshots' 'Checking empty state' '\033[1m❯ Update the empty state\033[0m\n\n● Checking src/Search.tsx…\n'
+launch $T/agent claude working 'Snapshots' 'Checking empty state' '\033[2m❯ Update the empty state\033[0m\n\n\033[1m● Update\033[0m(src/Search.tsx)\n  \033[31m31 − No results\033[0m\n  \033[32m31 + Try another search\033[0m\n\n● Checking two snapshot files…\n'
 new_tab
 cd $WORK/api
 launch $T/counter.sh
 new_tab
 cd $WORK/api
-launch $T/agent git idle 'git status' '' '\033[33m~/code/api\033[0m \033[35mmain\033[0m ❯ git status\n\nOn branch main\nChanges not staged for commit:\n  \033[31mmodified:   src/filters.ts\033[0m\n'
+launch $T/agent git idle 'git status' '' '\033[33m~/code/api\033[0m \033[35mmain\033[0m ❯ git status\n\nOn branch main\nYour branch is ahead of origin/main by 2 commits.\n\nChanges not staged for commit:\n  \033[31mmodified:   src/filters.ts\033[0m\n  \033[31mmodified:   src/filters.test.ts\033[0m\n  \033[31mmodified:   src/imports.ts\033[0m\n'
 focus_tab 1
 S
     start_kitty "$T/session"
     sleep 1.4
     start_rec "$T/raw.mp4"
-    sleep 1.1
-    # Close active tab ("Run checks") by mistake
+    sleep 1.3
     X key --clearmodifiers ctrl+shift+q
-    sleep 2.1
-    # Press Undo (ctrl+alt+shift+BackSpace) — program comes back still counting!
+    sleep 2.0
     X key --clearmodifiers ctrl+alt+shift+BackSpace
     sleep 2.4
     stop_rec
     cp "$T/raw.mp4" "$RAW_OUT"
-    echo "$SLUG 5.8" > "$META_OUT"
-    ;;
-
-  3|waiting)
-    SLUG="03-waiting"
-    TRIG="$T/ask-now.sh"
-    cat > "$T/ask-script.sh" <<'SH'
-#!/usr/bin/env bash
-b() { printf %s "$1" | base64 -w0 | tr -d =; }
-printf '\n\033[33mBash command\033[0m\n  bun test -u\n  \033[2mUpdate snapshots\033[0m\n\nDo you want to proceed?\n\033[35m❯ 1. Yes\033[0m\n  2. No\n'
-printf '\033]7501;state=blocked:app=claude:kind=permission:msg=%s\033\\' "$(b 'Run bun test -u?')"
-SH
-    chmod +x "$T/ask-script.sh"
-    cat > "$T/session" <<S
-os_window_class kmx-clip
-new_tab
-cd $WORK/orchard
-launch $T/agent codex working 'Fix empty search' 'Checking blank queries' '\033[2m› Fix blank searches\033[0m\n\n\033[1m• Edited\033[0m src/search.ts \033[32m+2\033[0m \033[31m−1\033[0m\n  18  const q = input.value\n  \033[31m19 − if (!q) return []\033[0m\n  \033[32m19 + const term = q.trim()\033[0m\n  \033[32m20 + if (!term) return []\033[0m\n\n• Working \033[2m(12s · esc to interrupt)\033[0m\n'
-new_tab
-cd $WORK/orchard
-launch $T/agent claude working 'Snapshots' 'Checking snapshots' '\033[2m❯ Update the empty state\033[0m\n\n\033[1m● Update\033[0m(src/Search.tsx)\n  \033[31m31 − No results\033[0m\n  \033[32m31 + Try another search\033[0m\n' "$TRIG"
-new_tab
-cd $WORK/api
-launch $T/agent cursor working 'Add query filters' 'Running filter tests' '\033[1m• Edited\033[0m src/filters.ts\n  Running filter tests…\n'
-new_tab
-cd $WORK/api
-launch $T/agent gemini working 'Check contrast' 'Checking light theme' '● Checking text contrast pairs…\n'
-focus_tab 0
-S
-    start_kitty "$T/session"
-    sleep 1.8
-    start_rec "$T/raw.mp4"
-    sleep 1.2
-    # Claude asks a question -> blue mark lights up in the sidebar
-    cp "$T/ask-script.sh" "$TRIG"
-    sleep 1.9
-    # One key (Ctrl+Alt+Y) jumps straight to Claude's question
-    X key --clearmodifiers ctrl+alt+y
-    sleep 2.4
-    stop_rec
-    cp "$T/raw.mp4" "$RAW_OUT"
-    echo "$SLUG 5.8" > "$META_OUT"
-    ;;
-
-  6|palette)
-    SLUG="06-palette"
-    cat > "$T/session" <<S
-os_window_class kmx-clip
-new_tab
-cd $WORK/orchard
-launch $T/agent codex working 'Fix empty search' 'Checking blank queries' '\033[2m› Fix blank searches\033[0m\n\n\033[1m• Edited\033[0m src/search.ts \033[32m+2\033[0m \033[31m−1\033[0m\n  18  const q = input.value\n  \033[31m19 − if (!q) return []\033[0m\n  \033[32m19 + const term = q.trim()\033[0m\n'
-new_tab
-cd $WORK/orchard
-launch $T/agent claude working 'Snapshots' 'Running tests' '● Running snapshot tests…\n'
-new_tab
-cd $WORK/api
-launch $T/agent opencode done 'Schema review' 'Index looks good' '\033[32m✓\033[0m Reviewed migrations/queries.sql\n\033[32m✓\033[0m Index on query_id covers lookup\n\033[32m✓\033[0m No blocking locks detected\n'
-new_tab
-cd $WORK/api
-launch $T/agent cursor working 'Retry imports' 'Testing retry delay' '● Testing retry backoff…\n'
-focus_tab 0
-S
-    start_kitty "$T/session"
-    sleep 1.8
-    start_rec "$T/raw.mp4"
-    sleep 0.9
-    # One key opens the palette
-    X key --clearmodifiers ctrl+alt+shift+space
-    for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.05; done
-    sleep 0.85
-    # Three letters: "sch"
-    X type --delay 150 "sch"
-    sleep 0.9
-    # Enter -> lands right on Schema review
-    X key Return
-    sleep 2.1
-    stop_rec
-    cp "$T/raw.mp4" "$RAW_OUT"
-    echo "$SLUG 5.5" > "$META_OUT"
+    cat > "$META_OUT" <<'JSON'
+{
+  "slug": "01-undo",
+  "hook": "Closed the wrong tab.",
+  "max_dur": 5.7,
+  "camera": [
+    [0.0, 1.0, 0.50, 0.50],
+    [0.40, 1.0, 0.50, 0.50],
+    [0.95, 2.05, 0.44, 0.48],
+    [1.55, 2.05, 0.44, 0.48],
+    [2.10, 2.35, 0.14, 0.88],
+    [3.35, 2.35, 0.14, 0.88],
+    [3.90, 2.05, 0.44, 0.48],
+    [5.70, 2.05, 0.44, 0.48]
+  ],
+  "keys": [
+    {"start": 1.15, "end": 1.75, "keys": ["Ctrl", "Shift", "Q"]},
+    {"start": 3.15, "end": 3.85, "keys": ["Ctrl", "Alt", "Shift", "Backspace"]}
+  ]
+}
+JSON
     ;;
 
   2|survive)
-    SLUG="02-survive"
     command -v rex >/dev/null || fail "rex missing"
     REX_SOCK="unix://$T/rex.sock"
     env -i PATH="$PATH" HOME="$T/home" USER=dev LANG=C.UTF-8 REX_AUTOSTART=0 DO_NOT_TRACK=1 \
@@ -411,11 +386,17 @@ S
 #!/usr/bin/env bash
 printf '\033[?25l'
 printf '\033[33m~/code/api\033[0m \033[35mmain\033[0m ❯ bun test --watch\n\n'
-n=10
+printf '\033[2msrc/search.test.ts:\033[0m\n'
+printf '  \033[32m✓\033[0m ignores empty queries\n'
+printf '  \033[32m✓\033[0m trims leading whitespace\n'
+printf '  \033[32m✓\033[0m ranks exact title hits first\n'
+printf '\033[2msrc/sync.test.ts:\033[0m\n'
+printf '  \033[32m✓\033[0m preserves session state on reload\n\n'
+n=16
 while true; do
   n=$((n + 1))
-  printf '\r\033[32m✓ %d checks passed\033[0m   \033[2m(rex workspace · surviving quit)\033[0m\033[K' "$n"
-  sleep 0.35
+  printf '\r\033[1;32m✓ %d checks passed\033[0m   \033[2m0 fail · rex workspace\033[0m\033[K' "$n"
+  sleep 0.30
 done
 SH
     chmod +x "$T/rex-counter.sh"
@@ -429,101 +410,229 @@ launch --title "Run checks" $REPO/bin/kirx rex attach -S "$REX_SOCK" work
 new_tab Snapshots
 cd $WORK/orchard
 launch $T/agent claude working 'Snapshots' 'Checking empty state' '\033[1m❯ Update the empty state\033[0m\n'
+new_tab search.ts
+cd $WORK/orchard
+launch $T/agent neovim idle 'search.ts' '' '\033[35mfunction\033[0m \033[33msearch\033[0m(q) { return index.find(q.trim()) }\n'
 focus_tab 0
 S
     start_kitty "$T/session" "$REX_SOCK"
     sleep 1.4
-    start_rec "$T/raw.mp4"
-    sleep 1.2
-    # Kill the terminal (hard SIGKILL!) — Xvfb goes dark for ~0.8s while the Rex server keeps counting
+    start_rec "$T/raw_a.mp4"
+    sleep 1.85
+    # Kill kitty with SIGKILL — window genuinely disappears from X11
     kill -9 "$KPID" 2>/dev/null || true
     wait "$KPID" 2>/dev/null || true
     KPID=""
-    sleep 1.0
-    # Reopen kitty attached to the exact same Rex workspace — counter kept running!
+    sleep 0.35
+    stop_rec
+    # Reopen kitty on the exact same live rex workspace (counter kept climbing in the background)
     start_kitty "$T/session" "$REX_SOCK"
-    sleep 2.2
+    sleep 0.3
+    start_rec "$T/raw_b.mp4"
+    sleep 2.5
+    stop_rec
+    # Stitch real pre-kill + 0.53s black gap (which render_clip turns into empty Sidelong field) + real reopened kitty
+    python3 - "$T/raw_a.mp4" "$T/raw_b.mp4" "$RAW_OUT" <<'PY'
+import subprocess, sys
+raw_a, raw_b, out = sys.argv[1:]
+# Detect where kill -9 turned raw_a black, trim right at the drop, insert 16 black frames, then append raw_b
+W, H = 1920, 1080
+def read_raw(p):
+    pr = subprocess.Popen(["ffmpeg", "-loglevel", "error", "-i", p, "-vf", "fps=30", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
+    fb = W * H * 3
+    out_f = []
+    while True:
+        b = pr.stdout.read(fb)
+        if len(b) < fb: break
+        out_f.append(b)
+    pr.wait()
+    return out_f
+fa = read_raw(raw_a)
+fb = read_raw(raw_b)
+# Find first black frame in fa
+cut = len(fa)
+for i, buf in enumerate(fa):
+    # sample every 4096th byte
+    if (sum(buf[::4096]) / (len(buf) // 4096)) < 4.5:
+        cut = i
+        break
+black = bytes(W * H * 3)
+frames = fa[:cut] + [black] * 16 + fb
+enc = subprocess.Popen(
+    ["ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", "30", "-i", "-",
+     "-c:v", "libx264", "-preset", "ultrafast", "-crf", "11", "-pix_fmt", "yuv420p", out],
+    stdin=subprocess.PIPE,
+)
+for b in frames:
+    enc.stdin.write(b)
+enc.stdin.close()
+enc.wait()
+assert enc.returncode == 0
+PY
+    cat > "$META_OUT" <<'JSON'
+{
+  "slug": "02-survive",
+  "hook": "kill -9 kitty.",
+  "max_dur": 5.0,
+  "vanish_black": true,
+  "camera": [
+    [0.0, 1.0, 0.50, 0.50],
+    [0.40, 1.0, 0.50, 0.50],
+    [0.95, 2.05, 0.45, 0.42],
+    [5.00, 2.05, 0.45, 0.42]
+  ],
+  "keys": [
+    {"start": 1.50, "end": 2.35, "keys": ["kill -9 kitty"]}
+  ]
+}
+JSON
+    ;;
+
+  3|waiting)
+    TRIG="$T/ask-now.sh"
+    cat > "$T/ask-script.sh" <<'SH'
+#!/usr/bin/env bash
+b() { printf %s "$1" | base64 -w0 | tr -d =; }
+printf '\n\033[33mBash command\033[0m\n  bun test -u\n  \033[2mUpdate two snapshots in Search.test.tsx\033[0m\n\nDo you want to proceed?\n\033[1;35m❯ 1. Yes\033[0m\n  2. No\n'
+printf '\033]7501;state=blocked:app=claude:kind=permission:msg=%s\033\\' "$(b 'Run bun test -u?')"
+SH
+    chmod +x "$T/ask-script.sh"
+    cat > "$T/session" <<S
+os_window_class kmx-clip
+new_tab
+cd $WORK/orchard
+launch $T/agent codex working 'Fix empty search' 'Checking blank queries' '\033[2m› Fix blank searches\033[0m\n\n\033[1m• Explored\033[0m\n  \033[2m└ Read src/search.ts, src/search.test.ts\033[0m\n\n• Spaces slip past the empty check.\n  I will trim the query before lookup.\n\n\033[1m• Edited\033[0m src/search.ts \033[32m+2\033[0m \033[31m−1\033[0m\n  18  \033[35mconst\033[0m q = input.value\n  \033[31m19 − if (!q) return []\033[0m\n  \033[32m19 + const term = q.trim()\033[0m\n  \033[32m20 + if (!term) return []\033[0m\n\n• Working \033[2m(12s · esc to interrupt)\033[0m\n'
+new_tab
+cd $WORK/orchard
+launch $T/agent claude working 'Snapshots' 'Checking snapshots' '\033[2m❯ Update the empty state\033[0m\n\n\033[1m● Update\033[0m(src/Search.tsx)\n  \033[31m31 − No results\033[0m\n  \033[32m31 + Try another search\033[0m\n\n● Two snapshots changed.\n' "$TRIG"
+new_tab
+cd $WORK/api
+launch $T/agent cursor working 'Add query filters' 'Running filter tests' '\033[1m• Edited\033[0m src/filters.ts\n  Running filter tests…\n'
+new_tab
+cd $WORK/api
+launch $T/agent gemini working 'Check contrast' 'Checking light theme' '● Checking text contrast pairs…\n'
+focus_tab 0
+S
+    start_kitty "$T/session"
+    sleep 1.8
+    start_rec "$T/raw.mp4"
+    sleep 1.3
+    cp "$T/ask-script.sh" "$TRIG"
+    sleep 1.7
+    X key --clearmodifiers ctrl+alt+y
+    sleep 2.6
     stop_rec
     cp "$T/raw.mp4" "$RAW_OUT"
-    echo "$SLUG 6.8" > "$META_OUT"
+    cat > "$META_OUT" <<'JSON'
+{
+  "slug": "03-waiting",
+  "hook": "Four agents. One question.",
+  "max_dur": 5.6,
+  "camera": [
+    [0.0, 1.0, 0.50, 0.50],
+    [0.40, 1.0, 0.50, 0.50],
+    [0.95, 2.30, 0.16, 0.28],
+    [2.95, 2.30, 0.16, 0.28],
+    [3.50, 2.05, 0.48, 0.44],
+    [5.60, 2.05, 0.48, 0.44]
+  ],
+  "keys": [
+    {"start": 2.90, "end": 3.55, "keys": ["Ctrl", "Alt", "Y"]}
+  ]
+}
+JSON
     ;;
 
   4|drag)
-    SLUG="04-drag"
     echo "mouse_hide_wait 0" >> "$CFG/kitty.conf"
-    echo "window_padding_width 0" >> "$CFG/kitty.conf"
-    # Use the 48 px compact rail where drop_spans maps directly to pixel tab rows on main
-    PYTHONPATH="$REPO/python" python3 - "$STATE" <<'PY'
-import sys
-import kittymux_layout as L
-L.save(sys.argv[1], 0, L.Layout("left", "compact", 22))
-PY
     cat > "$T/session" <<S
 os_window_class kmx-clip
 new_tab
 layout splits
 cd $WORK/orchard
-launch $T/agent codex working 'Fix empty search' 'Checking blank queries' '\033[2m› Fix blank searches\033[0m\n\n\033[1m• Edited\033[0m src/search.ts \033[32m+2\033[0m \033[31m−1\033[0m\n'
-launch --location=vsplit $T/agent neovim idle 'search.ts' '' '\033[35mfunction\033[0m \033[33msearch\033[0m(input) {\n  const q = input.value.trim()\n  return q ? index.find(q) : []\n}\n'
+launch $T/agent codex working 'Fix empty search' 'Checking blank queries' '\033[2m› Fix blank searches\033[0m\n\n\033[1m• Edited\033[0m src/search.ts \033[32m+2\033[0m \033[31m−1\033[0m\n  18  \033[35mconst\033[0m q = input.value\n  \033[31m19 − if (!q) return []\033[0m\n  \033[32m19 + const term = q.trim()\033[0m\n  \033[32m20 + if (!term) return []\033[0m\n\n• Working \033[2m(12s · esc to interrupt)\033[0m\n'
+launch --location=vsplit $T/agent neovim idle 'search.ts' '' '\033[2m17\033[0m \033[35mfunction\033[0m \033[33msearch\033[0m(input) {\n\033[2m18\033[0m   \033[35mconst\033[0m q = input.value\n\033[2m19\033[0m   \033[35mconst\033[0m term = q.\033[33mtrim\033[0m()\n\033[2m20\033[0m   \033[35mif\033[0m (!term) \033[35mreturn\033[0m []\n\033[2m21\033[0m   \033[35mreturn\033[0m index.\033[33mfind\033[0m(term)\n\033[2m22\033[0m }\n\n\033[7m NORMAL  search.ts        19:12 \033[0m\n'
 new_tab
 cd $WORK/api
-launch $T/agent claude working 'Retry imports' 'Testing retry delay' '● Testing retry backoff…\n'
+launch $T/agent claude working 'Retry imports' 'Testing retry delay' '\033[2m❯ Add exponential backoff\033[0m\n\n\033[1m● Read\033[0m(src/imports.ts)\n\033[1m● Edited\033[0m src/imports.ts \033[32m+9\033[0m \033[31m−2\033[0m\n\n● Running retry.test.ts…\n  \033[32m✓\033[0m retries twice on 429\n  \033[32m✓\033[0m caps delay at 4 seconds\n'
 focus_tab 0
 S
     start_kitty "$T/session"
-    PYTHONPATH="$REPO/python" python3 - "$STATE" "$KPID" <<'PY'
-import sys
-import kittymux_layout as L
-L.save(sys.argv[1], int(sys.argv[2]), L.Layout("left", "compact", 22))
-PY
-    K load-config; sleep 0.35; K load-config; sleep 0.9
-    # Probe exact compact-rail tab row AND right-pane title bar geometry directly from kitty
+    sleep 1.4
+    # Probe the real card header of pane 2 AND the drop target y of Tab 2 in the FULL sidebar!
     cat > "$T/probe_drag.py" <<'PY'
-import json
+import json, sys
 from kittens.tui.handler import result_handler
 def main(args): return ""
 @result_handler(no_ui=True)
 def handle_result(args, answer, wid, boss):
-    import sys
-    from kitty.fast_data_types import cell_size_for_window
     tm = boss.active_tab_manager
     osw = tm.os_window_id
     rt = sys.modules.get("_kittymux_pxbar_rt")
     st = (rt.windows.get(osw, {}) if rt else {}) or {}
+    cards = st.get("cards", {})
     hits = [h for h in st.get("hits", []) if getattr(h, "kind", None) == "tab"]
-    tab2 = hits[-1]
-    bx = st.get("right", 48) // 2
-    by = (tab2.y0 + tab2.y1) // 2
+    tab2_hit = hits[-1]
+    bx = st.get("right", 480) // 2
+    # Check both kitty's _drop_spans for tab 2 AND the visual drawn row of tab 2
+    tab2_id = tab2_hit.tab_id
+    visual_y = (tab2_hit.y0 + tab2_hit.y1) // 2
+    drop_y = visual_y
+    if hasattr(tm.tab_bar, "_drop_spans"):
+        _, spans = tm.tab_bar._drop_spans(bx, visual_y)
+        for tid, s0, s1 in spans:
+            if tid == tab2_id:
+                drop_y = int((s0 + s1) // 2)
+                break
     rw = list(tm.active_tab.windows)[-1]
-    g = rw.geometry
-    _, ch = cell_size_for_window(osw)
-    return json.dumps([bx, by, (g.left + g.right) // 2, g.top + ch // 2])
+    card = cards.get(rw.id) or cards.get(str(rw.id))
+    assert card is not None, f"cards not active for {rw.id}: {list(cards.keys())}"
+    l, t, r, b = card[1]
+    return json.dumps([bx, drop_y, visual_y, (l + r) // 2, (t + b) // 2])
 PY
-    read -r BAR_X TAB2_Y RIGHT_X HDR_Y < <(K kitten "$T/probe_drag.py" | python3 -c 'import json,sys; a=json.load(sys.stdin); print(a[0], a[1], a[2], a[3])')
+    read -r BAR_X DROP_Y VIS_Y RIGHT_X HDR_Y < <(K kitten "$T/probe_drag.py" | python3 -c 'import json,sys; a=json.load(sys.stdin); print(*a)')
+    echo "clip4 probe: bar_x=$BAR_X drop_y=$DROP_Y vis_y=$VIS_Y right_x=$RIGHT_X hdr_y=$HDR_Y" >&2
     start_rec "$T/raw.mp4"
-    sleep 0.9
-    # Drag right pane's title bar smoothly onto "Retry imports" on the compact rail
+    sleep 1.0
+    # Smoothly drag pane 2's real rounded card header onto Tab 2 in the full sidebar
     X mousemove "$RIGHT_X" "$HDR_Y" mousedown 1
-    sleep 0.4
-    for step in $(seq 1 10); do
-      nx=$(( RIGHT_X + (BAR_X - RIGHT_X) * step / 10 ))
-      ny=$(( HDR_Y + (TAB2_Y - HDR_Y) * step / 10 ))
+    sleep 0.35
+    for step in $(seq 1 12); do
+      nx=$(( RIGHT_X + (BAR_X - RIGHT_X) * step / 12 ))
+      ny=$(( HDR_Y + (VIS_Y - HDR_Y) * step / 12 ))
       X mousemove "$nx" "$ny"
-      sleep 0.1
+      sleep 0.08
     done
-    sleep 0.45
+    sleep 0.35
     X mouseup 1
-    sleep 0.7
-    K ls | python3 -c 'import json,sys; ts=[(t["title"], len(t["windows"])) for t in json.load(sys.stdin)[0]["tabs"]]; print("clip4 tabs:", ts); assert len(ts) == 2 and ts[1][1] == 2, ts' >&2
-    X mousemove "$BAR_X" "$TAB2_Y" click 1
-    sleep 2.0
+    sleep 0.65
+    K ls | python3 -c 'import json,sys; ts=[(t["title"], len(t["windows"])) for t in json.load(sys.stdin)[0]["tabs"]]; print("clip4 full-bar tabs:", ts); assert len(ts) == 2 and ts[1][1] == 2, ts' >&2
+    # Move cursor neatly onto Tab 2's visual row if needed and hold on the split result
+    X mousemove "$((W - 2))" "$((H - 2))"
+    sleep 2.2
     stop_rec
     cp "$T/raw.mp4" "$RAW_OUT"
-    echo "$SLUG 6.4" > "$META_OUT"
+    cat > "$META_OUT" <<'JSON'
+{
+  "slug": "04-drag",
+  "hook": "Drag a split to another tab.",
+  "max_dur": 5.8,
+  "camera": [
+    [0.0, 1.0, 0.50, 0.50],
+    [0.40, 1.0, 0.50, 0.50],
+    [0.95, 2.00, 0.58, 0.28],
+    [1.35, 2.00, 0.58, 0.28],
+    [2.60, 2.00, 0.34, 0.28],
+    [3.15, 2.00, 0.34, 0.28],
+    [3.75, 1.65, 0.50, 0.36],
+    [5.80, 1.65, 0.50, 0.36]
+  ],
+  "keys": []
+}
+JSON
     ;;
 
   5|reconnect)
-    SLUG="05-reconnect"
     command -v rex >/dev/null || fail "rex missing"
     unshare -Urn true || fail "unshare -Urn unavailable"
     env -i PATH="$PATH" HOME="$T/home" USER=dev T="$T" REPO="$REPO" DISP="$DISP" W="$W" H="$H" \
@@ -615,11 +724,16 @@ for _ in $(seq 80); do F ls >/dev/null 2>&1 && break; sleep .1; done
 F new --shell none buildbox -- bash -c '
   printf "\033[?25l"
   printf "\033[33mbuildbox\033[0m ~/code/api ❯ bun test --watch\n\n"
-  n=20
+  printf "\033[2msrc/filters.test.ts:\033[0m\n"
+  printf "  \033[32m✓\033[0m skips archived rows by default\n"
+  printf "  \033[32m✓\033[0m trims blank query strings\n"
+  printf "\033[2msrc/imports.test.ts:\033[0m\n"
+  printf "  \033[32m✓\033[0m retries twice on 429\n\n"
+  n=24
   while true; do
     n=$((n + 1))
-    printf "\r\033[32m✓ %d checks passed\033[0m  \033[2m(remote · buildbox)\033[0m\033[K" "$n"
-    sleep 0.35
+    printf "\r\033[1;32m✓ %d checks passed\033[0m  \033[2m(remote · buildbox)\033[0m\033[K" "$n"
+    sleep 0.30
   done
 ' >/dev/null
 cat > "$T/rec-session" <<S
@@ -636,35 +750,99 @@ kitty -o linux_display_server=x11 --class kmx-clip --session "$T/rec-session" >"
 kp=$!; pids+=("$kp")
 SOCK=unix:$RUN/mykitty-$kp
 for _ in $(seq 120); do [ -S "${SOCK#unix:}" ] && break; sleep .1; done
+for _ in $(seq 80); do [ "$(kitty @ --to "$SOCK" kitten "$REPO/tests/settled.py" 2>/dev/null || true)" = yes ] && break; sleep .15; done
 for _ in $(seq 80); do kitty @ --to "$SOCK" get-text 2>/dev/null | grep -q "checks passed" && break; sleep .1; done
 wid=$(xdotool search --onlyvisible --class kmx-clip 2>/dev/null | head -1)
-xdotool windowmove "$wid" 0 0 windowsize "$wid" $((W - 8)) $((H - 8))
+xdotool windowmove "$wid" 0 0 windowsize "$wid" $((W - 10)) $((H - 10))
 sleep 0.25
-xdotool windowsize "$wid" "$W" "$H" mousemove $((W - 40)) $((H - 40))
+xdotool windowsize "$wid" "$W" "$H" mousemove $((W - 2)) $((H - 2))
 PYTHONPATH="$REPO/python" python3 - "$STATE" "$kp" <<'PY'
 import sys
 import kittymux_layout as L
-L.save(sys.argv[1], int(sys.argv[2]), L.Layout("left", "full", 22))
+L.save(sys.argv[1], int(sys.argv[2]), L.Layout("left", "full", 21))
 PY
 kitty @ --to "$SOCK" load-config; sleep 0.35; kitty @ --to "$SOCK" load-config; sleep 0.8
 ffmpeg -loglevel error -y -f x11grab -framerate 30 -video_size "${W}x${H}" -i "$DISP" \
-  -c:v libx264 -preset ultrafast -crf 12 -pix_fmt yuv420p "$T/raw.mp4" &
+  -c:v libx264 -preset ultrafast -crf 11 -pix_fmt yuv420p "$T/raw.mp4" &
 fp=$!; pids+=("$fp")
-sleep 1.1
-# Cut the link to buildbox cleanly -> pane immediately keeps screen and says "Connection lost."
+sleep 1.2
 touch "$T/cut"
 ip link set here down
 for _ in $(seq 50); do kitty @ --to "$SOCK" get-text 2>/dev/null | grep -Eq "Connection lost|not running|Trying" && break; sleep .1; done
-sleep 2.2
-# Bring the link back -> kirX reconnects automatically without losing its screen
+sleep 2.1
 ip link set here up
 rm -f "$T/cut"
 for _ in $(seq 100); do kitty @ --to "$SOCK" get-text 2>/dev/null | grep -Eq "Connection lost|not running|Trying" || break; sleep .1; done
-sleep 2.0
+sleep 2.1
 kill -INT "$fp" 2>/dev/null || true; wait "$fp" 2>/dev/null || true
 NS
     cp "$T/raw.mp4" "$RAW_OUT"
-    echo "$SLUG 7.4" > "$META_OUT"
+    cat > "$META_OUT" <<'JSON'
+{
+  "slug": "05-reconnect",
+  "hook": "Wi-Fi gone. Work isn't.",
+  "max_dur": 6.2,
+  "camera": [
+    [0.0, 1.0, 0.50, 0.50],
+    [0.40, 1.0, 0.50, 0.50],
+    [0.95, 2.00, 0.56, 0.54],
+    [6.20, 2.00, 0.56, 0.54]
+  ],
+  "keys": []
+}
+JSON
+    ;;
+
+  6|palette)
+    cat > "$T/session" <<S
+os_window_class kmx-clip
+new_tab
+cd $WORK/orchard
+launch $T/agent codex working 'Fix empty search' 'Checking blank queries' '\033[2m› Fix blank searches\033[0m\n\n\033[1m• Edited\033[0m src/search.ts \033[32m+2\033[0m \033[31m−1\033[0m\n  18  \033[35mconst\033[0m q = input.value\n  \033[31m19 − if (!q) return []\033[0m\n  \033[32m19 + const term = q.trim()\033[0m\n  \033[32m20 + if (!term) return []\033[0m\n\n• Working \033[2m(12s · esc to interrupt)\033[0m\n'
+new_tab
+cd $WORK/orchard
+launch $T/agent claude working 'Snapshots' 'Running tests' '● Running snapshot tests…\n'
+new_tab
+cd $WORK/api
+launch $T/agent opencode done 'Schema review' 'Index looks good' '\033[2m› Review migrations/queries.sql\033[0m\n\n\033[1;32m✓\033[0m Index on query_id covers lookup\n\033[1;32m✓\033[0m Foreign keys match cascade rules\n\033[1;32m✓\033[0m No blocking locks on deploy\n\n\033[2mReady to merge.\033[0m\n'
+new_tab
+cd $WORK/api
+launch $T/agent cursor working 'Retry imports' 'Testing retry delay' '● Testing retry backoff…\n'
+focus_tab 0
+S
+    start_kitty "$T/session"
+    sleep 1.6
+    start_rec "$T/raw.mp4"
+    sleep 0.75
+    X key --clearmodifiers ctrl+alt+shift+space
+    for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.05; done
+    sleep 0.85
+    X type --delay 170 "sch"
+    sleep 0.85
+    X key Return
+    sleep 2.2
+    stop_rec
+    cp "$T/raw.mp4" "$RAW_OUT"
+    cat > "$META_OUT" <<'JSON'
+{
+  "slug": "06-palette",
+  "hook": "Three letters. You're there.",
+  "max_dur": 5.5,
+  "camera": [
+    [0.0, 1.0, 0.50, 0.50],
+    [0.35, 1.0, 0.50, 0.50],
+    [0.95, 2.10, 0.50, 0.44],
+    [2.90, 2.10, 0.50, 0.44],
+    [3.45, 2.05, 0.44, 0.36],
+    [5.50, 2.05, 0.44, 0.36]
+  ],
+  "keys": [
+    {"start": 0.65, "end": 1.30, "keys": ["Ctrl", "Alt", "Shift", "Space"]},
+    {"start": 1.60, "end": 2.35, "keys": ["s", "c", "h"]},
+    {"start": 2.85, "end": 3.40, "keys": ["Enter"]}
+  ]
+}
+JSON
     ;;
 
   *)

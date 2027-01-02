@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ClipFrame } from './clip';
 import { Keys, Pane, Preview, SearchPane, SidebarIcon, TaskRow, tasks, usePlayback } from './workspace';
 
 function Answer() {
@@ -73,12 +74,11 @@ function Undo() {
   const play = usePlayback(ref);
   const [closed, setClosed] = useState(true);
   const [count, setCount] = useState(38);
-  const [paused, pause] = useState(false);
   useEffect(() => {
-    if (!play || paused) return;
+    if (!play) return;
     const timer = setInterval(() => setCount(c => c + 1), 480);
     return () => clearInterval(timer);
-  }, [play, paused]);
+  }, [play]);
   function restore() {
     setCount(c => c + 1);
     setClosed(false);
@@ -107,17 +107,49 @@ function Undo() {
                 </button>
               </div>
               <div className="panes"><Pane title={closed ? 'git status' : 'Add query filters'} folder="api">
-                {closed ? <>❯ git status<p>On branch main</p><p>Changes not staged<br/>　src/filters.ts</p></> :
-                  <>❯ bun test --watch<p className="good">✓ {count} checks passed</p><p>Still running…</p></>}
+                {closed ? <>❯ git status<p>On branch main</p><p>Changes not staged<br/>　src/filters.ts</p><p className="dim undo-live" role="status">Hidden tab still running: {count} checks</p></> :
+                  <>❯ bun test --watch<p className="good">✓ {count} checks passed</p><p role="status">Still running…</p></>}
               </Pane></div>
             </div>
           </div>
           <button type="button" id="undo-key" aria-label={closed ? 'Undo close' : 'Close tab again'} onClick={() => closed ? restore() : setClosed(true)}>
             <img width="680" height="680" loading="lazy" src="/brand/undo.webp" alt=""/>
           </button>
-          <div className="count"><span role="status">{closed ? 'Tab closed' : 'Still running'}</span> · {count} checks
-            {play && <button type="button" onClick={() => pause(!paused)}>{paused ? 'Resume' : 'Pause'}</button>}
-          </div>
+        </div>
+      </div>
+      <div className="bounds undo-proof">
+        <p>Close a running test watcher, press Undo, and the counter returns higher than when it left.</p>
+        <ClipFrame slug="01-undo" label="Close a tab by mistake, press Undo, and the same program returns still counting" />
+      </div>
+    </section>
+  );
+}
+
+function Survive() {
+  return (
+    <section id="survive" className="bounds feature-center" aria-labelledby="survive-title">
+      <div className="copy">
+        <h2 id="survive-title">Kill the terminal. Keep the work.</h2>
+        <p>In a local Rex workspace, you can kill kitty and open it again with your running programs still alive. Ordinary kitty tabs stop on quit.</p>
+      </div>
+      <div className="center-stage">
+        <ClipFrame slug="02-survive" label="Kill kitty with a Rex workspace open, reopen it, and the running program comes back still counting" />
+      </div>
+    </section>
+  );
+}
+
+function Drag() {
+  return (
+    <section id="drag" aria-labelledby="drag-title">
+      <div className="bounds pair">
+        <div className="copy">
+          <h2 id="drag-title">Drag a split to another tab.</h2>
+          <p>Grab a pane card header and drop it onto any tab in the sidebar. The split moves straight across without a command.</p>
+          <div className="how"><Keys chord="Ctrl Alt Shift J"/> Or join from the keyboard</div>
+        </div>
+        <div className="drag-stage">
+          <ClipFrame slug="04-drag" label="Drag a pane header onto another tab in the sidebar to move the split across" />
         </div>
       </div>
     </section>
@@ -150,7 +182,10 @@ function Remote() {
             <Pane title="search.ts" icon="neovim"><span className="purple">const</span> q = input.value<br/><span className="purple">const</span> term = q.trim()<br/>if (!term) return []<p>return index.find(term)</p></Pane>}
         </div>
       </div>
-      <small>Try “Run tests”. Uses your own SSH config; if the link drops, the pane keeps its screen and reconnects.</small>
+      <small>Try “Run tests”. If the link drops, the pane keeps its screen, says so, and reconnects on its own.</small>
+      <div className="remote-proof">
+        <ClipFrame slug="05-reconnect" label="Network link to a remote machine drops, the pane says so while keeping its screen, then reconnects automatically" />
+      </div>
     </section>
   );
 }
@@ -182,5 +217,5 @@ function Usage() {
 }
 
 export function Demos() {
-  return <><Answer/><Narrow/><Undo/><div className="bounds duet"><Remote/><Usage/></div></>;
+  return <><Answer/><Narrow/><Undo/><Survive/><Drag/><div className="bounds duet"><Remote/><Usage/></div></>;
 }

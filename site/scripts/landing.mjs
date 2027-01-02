@@ -25,7 +25,14 @@ try {
       const left = await page.$$eval('#workspace .task-title', els => els.map(e => e.getBoundingClientRect().x))
       assert.equal(left.length,8)
       assert.equal(new Set(left).size,1)
+    } else {
+      const centers = await page.$$eval('#workspace .tile', els => els.map(e => { const r = e.getBoundingClientRect(); return Math.round(r.x + r.width / 2) }))
+      assert.equal(centers.length, 8)
+      assert.ok(Math.max(...centers) - Math.min(...centers) <= 1, `phone rail tiles misaligned: ${centers}`)
     }
+    const narrowCenters = await page.$$eval('#narrow .tile', els => els.map(e => { const r = e.getBoundingClientRect(); return Math.round(r.x + r.width / 2) }))
+    assert.equal(narrowCenters.length, 6)
+    assert.ok(Math.max(...narrowCenters) - Math.min(...narrowCenters) <= 1, `narrow rail tiles misaligned: ${narrowCenters}`)
     const jump = '#jump'
     await page.focus(jump)
     await page.keyboard.down('Control')
