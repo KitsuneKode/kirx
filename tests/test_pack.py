@@ -1,11 +1,13 @@
 """Packing a project for another computer: nothing of it is lost, no secret is in the file, and the repository is the same to the
 last byte afterwards, also when the packing is killed. Real git, real repositories, the real script of the other side. Every
 secret here is filler made at run time."""
+import errno
 import hashlib
 import os
 import re
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -241,6 +243,45 @@ class Work(Case):
         there = self.unpack("orphan")
         self.assertEqual(self.status(there), self.status(self.repo))
 
+    def test_with_no_commit_yet_it_arrives_on_its_branch(self):
+        for branch in ("fresh", "heads/login", "deep/er/x"):
+            with self.subTest(branch):
+                self.git("checkout", "-q", "--orphan", branch)
+                self.write("x", branch)
+                packed = self.pack()
+                there = self.unpack()
+                self.assertEqual((packed.branch, self.git("symbolic-ref", "HEAD", cwd=there)), (branch, f"refs/heads/{branch}\n"))
+                self.assertEqual(self.git("for-each-ref", cwd=there), "")
+                self.assertEqual(self.status(there), self.status(self.repo))
+
+    def test_a_name_git_refuses_is_named(self):
+        for name in ("sub/.GIT/x", "git~1", "sub/fine.txt"):
+            self.write(name, "x")
+        there = self.send()
+        self.assertEqual(self.why(self.packed.stays), dict.fromkeys(("sub/.GIT/x", "git~1"), "git refuses its name"))
+        self.assertTrue((there / "sub/fine.txt").exists())
+        self.assertEqual(self.packed.new, ["sub/fine.txt"])
+
+    def test_every_new_file_that_goes_is_named(self):
+        self.write("staged.py", "s")
+        self.git("add", "staged.py")
+        for name in ("loose.py", "a/b.txt", ".env", "node_modules/x"):
+            self.write(name, name)
+        self.write("src/app.py", "two\n")
+        self.send()
+        self.assertEqual(self.packed.new, ["a/b.txt", "loose.py", "staged.py"])
+
+    def test_new_files_whose_line_ends_change_are_named(self):
+        self.git("config", "core.autocrlf", "input")
+        self.write(".gitattributes", "kept.txt -text\nback.txt text eol=crlf\n")
+        self.commit()
+        for name in ("dos.txt", "kept.txt", "back.txt"):
+            self.write(name, "a\r\nb\r\n")
+        self.write("unix.txt", "a\nb\n")
+        there = self.send()
+        self.assertEqual(self.packed.goes, [("dos.txt", "other line ends")])
+        self.assertEqual({x: (there / x).read_bytes() for x in ("dos.txt", "kept.txt", "back.txt")}, {"dos.txt": b"a\nb\n", "kept.txt": b"a\r\nb\r\n", "back.txt": b"a\r\nb\r\n"})
+
     def test_a_promised_file_is_new_and_not_staged(self):
         self.write("later.py", "later\n")
         self.git("add", "-N", "later.py")
@@ -400,7 +441,125 @@ class Kinds(Case):
         self.assertFalse(self.out.exists())
 
 
+class Programs(Case):
+    """Packing runs nothing that the person or the repository has set up."""
+
+    def setUp(self):
+        super().setUp()
+        self.ran = self.t / "ran"
+        self.script = self.write("script", f"#!/bin/sh\necho x >>'{self.ran}'\ncat\n", self.t)
+        self.script.chmod(0o755)
+
+    def hooks(self, *where):
+        for name in ("fmt", "a b.c=d"):
+            for event in ("post-index-change", "reference-transaction"):
+                self.git("config", *where, "--add", f"hook.{name}.event", event)
+            self.git("config", *where, f"hook.{name}.command", str(self.script))
+
+    def test_hooks_that_are_settings_do_not_run(self):
+        self.write("new.py", "x")
+        for where in (("--local",), ("--global",)):
+            with self.subTest(where), mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(self.t / "global")}):
+                self.hooks(*where)
+                self.pack()
+                self.assertFalse(self.ran.exists())
+                self.write("README.md", where[0])
+                self.git("add", "README.md")                # the control: git itself does run them, where it knows such hooks
+                if self.ran.exists():
+                    self.ran.unlink()
+                elif tuple(map(int, re.findall(r"\d+", self.git("version"))[:2])) >= (2, 98):
+                    self.fail("the control saw nothing")
+                for name in ("fmt", "a b.c=d"):
+                    self.git("config", *where, "--remove-section", f"hook.{name}")
+
+    def test_a_hook_or_lfs_that_is_set_up_while_it_packs_does_not_run(self):
+        real, hits = P._Git.__call__, []
+
+        def git(this, *args, **kw):
+            if args[0] == "ls-files" and not hits:
+                hits.append(1)
+                self.hooks("--local")
+                self.write(".gitattributes", "*.bin filter=lfs\n*.nb filter=nbstripout\n")
+                for name in P.RAW_FILTERS:
+                    self.git("config", f"filter.{name}.clean", str(self.script))
+            return real(this, *args, **kw)
+        self.write("new.bin", "x")
+        self.write("new.nb", "y")
+        with mock.patch.object(P._Git, "__call__", git):
+            P.pack(str(self.repo), str(self.out), str(self.state))
+        self.assertTrue(hits)
+        self.assertFalse(self.ran.exists())
+
+    def test_a_signed_commit_is_not_checked_with_the_program_for_it(self):
+        signed = self.git("cat-file", "commit", "HEAD").replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n filler\n -----END PGP SIGNATURE-----\n\n", 1)
+        oid = self.git("hash-object", "-t", "commit", "-w", str(self.write("signed", signed, self.t))).strip()
+        self.git("update-ref", "refs/heads/login", oid)
+        self.git("config", "log.showSignature", "true")
+        self.git("config", "gpg.program", str(self.script))
+        self.pack()
+        self.assertFalse(self.ran.exists())
+        self.git("log", "-1")
+        self.assertTrue(self.ran.exists(), "the control saw nothing")
+
+
 class Secrets(Case):
+    def test_a_copy_or_a_link_of_a_secret_in_a_project_inside_stays(self):
+        sub = self.t / "sub"
+        for folder in (sub, self.repo / "inner", self.repo / "node_modules/dep"):
+            self.git("init", "-q", str(folder), cwd=self.t)
+            self.write("deep/.env", f"{folder.name} {WORD}", folder)
+            self.write("plain.txt", folder.name, folder)
+            self.git("add", ".", cwd=folder)
+            self.git("commit", "-qm", "s", cwd=folder)
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "libs/sub")
+        self.git("commit", "-qm", "sub")
+        for name in ("inner", "node_modules/dep", "libs/sub"):
+            last = name.split("/")[-1]
+            shutil.copy(self.repo / name / "deep/.env", self.repo / f"{last}-copy.txt")
+            os.link(self.repo / name / "deep/.env", self.repo / f"{last}-link.txt")
+            shutil.copy(self.repo / name / "plain.txt", self.repo / f"{last}-plain.txt")
+        self.git("add", "inner-copy.txt", "sub-link.txt")
+        there = self.send()
+        self.assertNotIn(WORD.encode(), self.reach())
+        self.assertEqual({x for x, why in self.packed.stays if why == "the same as a secret"}, {f"{x}-{kind}.txt" for x in ("inner", "dep", "sub") for kind in ("copy", "link")})
+        self.assertTrue(all((there / f"{x}-plain.txt").exists() for x in ("inner", "dep", "sub")))
+
+    def test_projects_inside_with_too_many_files_to_look_at_keep_all_that_is_not_committed(self):
+        self.git("init", "-q", str(self.repo / "inner"))
+        for i in range(9):
+            self.write(f"inner/{i}", "x")
+        self.write("inner/z/.env", WORD)
+        self.write("notes.txt", WORD)
+        self.write("src/app.py", "two " + WORD)
+        with mock.patch.object(P, "INSIDE_MAX", 5):
+            there = self.send()
+        self.assertNotIn(WORD.encode(), self.reach())
+        self.assertEqual(self.why(self.packed.stays), {"inner/": "another project", "notes.txt": "not compared", "src/app.py": "not compared"})
+        self.assertEqual((there / "src/app.py").read_text(), "one\n")
+        self.assertEqual(self.pack().changes, 1)
+
+    def test_names_that_hold_secrets(self):
+        secrets = (".env/prod.txt", "a/.env.d/x", "credentials.yml", "credentials.yaml", "secret.yml", "secrets.yaml", "prod.env.local", "my.env.example", "server.pem.bak",
+                   "id_rsa.old", "credentials.json.orig", ".npmrc~", "a.key.bak~", "terraform.tfvars.json", ".aws/config", "home/.docker/config.json", ".env.example.bak")
+        for name in secrets:
+            self.assertTrue(P.secret_name(name), name)
+        for name in (".env.example", "a/.env.sample", ".env.template/readme", "env/prod.txt", "vite-env.d.ts", "config", "docker/config.json", "notes.bak", "aws/config", ".venv/x", "a~"):
+            self.assertFalse(P.secret_name(name), name)
+        self.write(".env/prod.txt", WORD)
+        self.write("server.pem.bak", WORD + "2")
+        self.send()
+        self.assertEqual(self.why(self.packed.stays), {".env/prod.txt": "secret", "server.pem.bak": "secret"})
+
+    def test_more_shapes_of_keys(self):
+        for i, words in enumerate(("redis://:" + "z" * 12 + "@db.invalid/0", "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----", "sk_" + "live_" + "x" * 24, "rk_" + "live_" + "x" * 24)):
+            self.write(f"k{i}.txt", f"a\n{words}\n")
+        for how in ("utf-16", "utf-16-le", "utf-16-be"):
+            self.write(f"{how}.txt", f"a\nkey={KEY}\n".encode(how))
+        self.write("fine.txt", "a\nredis://db.invalid/0\n".encode("utf-16"))
+        there = self.send()
+        self.assertEqual(self.why(self.packed.stays), dict.fromkeys(("k0.txt", "k1.txt", "k2.txt", "k3.txt", "utf-16.txt", "utf-16-le.txt", "utf-16-be.txt"), "looks like a key"))
+        self.assertTrue((there / "fine.txt").exists())
+
     def test_an_uncommitted_secret_stays_however_far_it_got(self):
         """New, staged, promised and changed after it was committed: four ways a file can hold something nobody has sent anywhere."""
         self.write(".env", "MODE=dev\n")
@@ -665,6 +824,36 @@ class Secrets(Case):
 class There(Case):
     """The other computer has git settings, hooks and folders of its own."""
 
+    def test_a_full_disk_is_called_that_at_every_step(self):
+        self.pack()
+        whole, real = self.out.read_bytes(), shutil.which("git")
+        for step, words in (("init", "fatal: cannot mkdir x: No space left on device"), ("fetch", "fatal: sha1 file write error. Out of diskspace"),
+                            ("read-tree", "error: could not write: Disk quota exceeded")):
+            with self.subTest(step):
+                self.out.write_bytes(whole)
+                self.write("git", f'#!/bin/sh\ncase " $* " in *" {step} "*) echo "{words}" >&2; exit 128;; esac\nexec "{real}" "$@"\n', self.t / "bin").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": f"{self.t}/bin:{os.environ['PATH']}"}):
+                    self.assertEqual(self.unpack(ok=4), "this computer has no room for the project\n")
+                self.assertEqual(os.listdir(self.far), [])
+        self.out.write_bytes(whole)
+        self.write("mktemp", "#!/bin/sh\necho 'mktemp: No space left on device' >&2; exit 1\n", self.t / "bin").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.t}/bin:{os.environ['PATH']}"}):
+            self.assertEqual(self.unpack(ok=4), "this computer has no room for the project\n")
+
+    def test_both_sides_take_the_same_names(self):
+        for name, fine in ((".dotfiles", True), ("..x", True), (".github", True), (".", False), ("..", False), (".git", False), (".GiT", False), (".ssh", False),
+                           (".SSH", False), ("-n", False), ("a\nb", False), ("", False)):
+            with self.subTest(name):
+                self.assertEqual(P.can_arrive(name), fine)
+                self.pack()
+                there = self.unpack(name, ok=0 if fine else 2)
+                self.assertEqual(there.name if fine else os.listdir(self.far), name if fine else [])
+                if fine:
+                    shutil.rmtree(there)
+        self.repo = self.repo.rename(self.t / "-web")
+        with self.assertRaisesRegex(P.CannotPack, "folder's name"):
+            self.pack()
+
     def test_none_of_its_git_settings_hooks_or_filters_runs(self):
         self.write("words.txt", "as they are\n")
         self.commit()
@@ -700,7 +889,7 @@ class There(Case):
         body = text.replace(text[text.index("g() {"):text.index('"$@"; }')], "")
         calls = [x for x in body.splitlines() if re.search(r"(?<![\w./-])git ", x.split("#")[0]) and "command -v git" not in x and "git is too old" not in x]
         self.assertEqual(calls, [], "git without its protection")
-        self.assertEqual(len(re.findall(r"\bg [a-z]", body)), 11)
+        self.assertEqual(len(re.findall(r"\b(?:g|try) [a-z]", body)), 13)
 
     def race(self, folder):
         """Unpack while somebody makes ~/web at the last moment: between the look and the rename."""
@@ -754,7 +943,9 @@ class Command(Case):
     def run_it(self, *args, cwd=None):
         env = {**os.environ, "KITTYMUX_STATE": str(self.state)}
         before = everything(self.repo)
-        r = subprocess.run([str(ROOT / "bin/kirx"), "continue", *args], cwd=cwd or self.repo, env=env, capture_output=True, text=True, timeout=60)
+        # a test run in the background hands down "ignore Ctrl+C"
+        r = subprocess.run([str(ROOT / "bin/kirx"), "continue", *args], cwd=cwd or self.repo, env=env, capture_output=True, text=True, timeout=60,
+                           preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler))
         self.assertEqual(everything(self.repo), before)
         self.assertFalse(list(self.state.glob("pack-tmp/*")), "the copy was left behind")
         return r
@@ -774,6 +965,48 @@ class Command(Case):
             self.assertRegex(r.stdout, line)
         self.assertNotIn(WORD, r.stdout)
         self.assertNotIn("\033", r.stdout)
+
+    def test_a_long_list_of_new_files_is_cut_and_shown_whole_when_asked(self):
+        for i in range(45):
+            self.write(f"new{i:02}.py", "x")
+        self.write("long/" + "n" * 90 + "/end.py", "x")
+        r = self.run_it("--dry-run")
+        named = re.findall(r"^  (?:new\d\d\.py|long/n{90}/end\.py)$", r.stdout, re.M)
+        self.assertEqual(len(named), 40)
+        self.assertIn("  and 6 more. To see all: kirx continue --dry-run --all\n", r.stdout)
+        r = self.run_it("--dry-run", "--all")
+        self.assertEqual(len(re.findall(r"^  (?:new\d\d\.py|long/n{90}/end\.py)$", r.stdout, re.M)), 46)
+        self.assertNotIn(" more", r.stdout)
+
+    def test_ctrl_c_ends_it_with_one_sentence(self):
+        real = shutil.which("git")
+        self.write("git", f'#!/bin/sh\n[ "$1" != check-attr ] || {{ kill -INT $PPID; sleep 1; }}\nexec "{real}" "$@"\n', self.t / "bin").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.t}/bin:{os.environ['PATH']}"}):
+            r = self.run_it("--dry-run")
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (130, "", "kirx continue: Stopped. Nothing was sent.\n"))
+
+    def test_a_full_disk_is_one_sentence(self):
+        """Whoever meets it first: git, in either of its wordings, or Python at any of its own writes."""
+        room, full = "This computer has no room for the copy.", OSError(errno.ENOSPC, "No space left on device")
+        for words in ("error: No space left on device", "fatal: sha1 file write error. Out of diskspace", "fatal: Disk quota exceeded"):
+            real = P._Git.__call__
+
+            def git(this, *args, words=words, **kw):
+                if args[0] == "update-index":
+                    raise P._Failed("update-index", 128, words)
+                return real(this, *args, **kw)
+            self.write("new.txt", "x")
+            with self.subTest(words), mock.patch.object(P._Git, "__call__", git), self.assertRaisesRegex(P.CannotPack, room):
+                self.pack()
+        self.write("git", f"#!/bin/sh\n[ \"$1\" = update-index ] || exec '{shutil.which('git')}' \"$@\"\necho 'fatal: unable to write new index file' >&2; exit 128\n", self.t / "bin").chmod(0o755)
+        with mock.patch.dict(os.environ, {"PATH": f"{self.t}/bin:{os.environ['PATH']}"}):
+            with mock.patch.object(P.shutil, "disk_usage", return_value=mock.Mock(free=0)), self.assertRaisesRegex(P.CannotPack, room):
+                self.pack()
+        for where, what in ((P.os, "makedirs"), (P.tempfile, "mkdtemp"), (P.os, "mkdir"), (P.shutil, "copy2"), (P.shutil, "copyfileobj")):
+            with self.subTest(what), mock.patch.object(where, what, side_effect=full), self.assertRaisesRegex(P.CannotPack, room):
+                P.pack(str(self.repo), str(self.out), str(self.state))
+        with mock.patch.object(P.tempfile, "mkdtemp", side_effect=PermissionError(13, "no")), self.assertRaisesRegex(P.CannotPack, "could not be written"):
+            P.pack(str(self.repo), str(self.out), str(self.state))
 
     def test_every_reason_has_words(self):
         source = (ROOT / "python/kittymux_pack.py").read_text()

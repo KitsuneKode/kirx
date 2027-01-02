@@ -223,7 +223,7 @@ class Killed(Case):
             self.assertEqual(os.listdir(self.far), [])
 
     def test_bad_names_are_refused_there(self):
-        for name in ("", "../x", "a/b", ".ssh", "-n"):
+        for name in ("", "../x", "a/b", ".ssh", ".git", "-n"):
             self.pack()
             self.unpack(name, ok=2)
             self.assertEqual(os.listdir(self.far), [])
