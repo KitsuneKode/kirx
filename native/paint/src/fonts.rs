@@ -1,6 +1,6 @@
 //! Which font draws which character: fontconfig's answer, the one Pango goes by, so a name looks the same with either painter.
 //! The library is the one kitty itself has already loaded; nothing is linked or bundled.
-use crate::{Error, Result};
+use crate::{glyph::Glyph, Error, Result};
 use harfrust::Script;
 use skrifa::{Font, HintOptions, RasterTarget, ScalerFont, Tag};
 use std::{
@@ -8,7 +8,7 @@ use std::{
     ffi::{c_char, c_double, c_int, c_void, CStr, CString},
     fs::File,
     ptr::null_mut,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 const LISTS_MAX: usize = 64;
@@ -82,6 +82,13 @@ pub struct Sized {
     pub per_em: f32,
     pub ascent: f32,
     pub descent: f32,
+    pub digits: OnceLock<Digits>,
+}
+
+/// The sixteen digits for the boxes of missing letters, and how wide and high the largest is. Kept: a title can be nothing but boxes.
+pub struct Digits {
+    pub most: (i32, i32),
+    pub each: Vec<Option<Glyph>>,
 }
 
 /// The fonts for one family list, weight and language, best first. The rest are only sorted when the first lacks a character.
@@ -98,6 +105,7 @@ struct Wanted {
     families: String,
     weight: i32,
     lang: &'static str,
+    tiny: bool,
 }
 
 pub struct Fonts {
@@ -145,6 +153,23 @@ impl Fonts {
 
     /// The list for `families` (names with commas between) at a CSS weight.
     pub fn list(&mut self, families: &str, weight: u16, script: Script) -> Result<usize> {
+        self.asked(families, weight, language(script), false)
+    }
+
+    /// The font for the digits in the box of a missing letter. Fontconfig is asked at one size for all titles, but its rules for letters under
+    /// 8 pixels are about these digits: DejaVu's turns hinting off, and the box is a pixel higher.
+    pub fn digits(&mut self, weight: u16, size: f32) -> Result<u32> {
+        let list = self.asked("monospace", weight, "", size < 8.0)?;
+        Ok(self.first(list))
+    }
+
+    fn asked(
+        &mut self,
+        families: &str,
+        weight: u16,
+        lang: &'static str,
+        tiny: bool,
+    ) -> Result<usize> {
         let weight = match weight {
             ..=450 => 80, // fontconfig's own scale: regular, medium, demibold, bold
             451..=550 => 100,
@@ -154,7 +179,8 @@ impl Fonts {
         let key = Wanted {
             families: families.into(),
             weight,
-            lang: language(script),
+            lang,
+            tiny,
         };
         if let Some(&at) = self.wanted.get(&key) {
             return Ok(at);
@@ -180,7 +206,7 @@ impl Fonts {
             }
             (fc.add_int)(query, c"weight".as_ptr(), weight);
             (fc.add_int)(query, c"slant".as_ptr(), 0);
-            (fc.add_double)(query, c"pixelsize".as_ptr(), 13.0);
+            (fc.add_double)(query, c"pixelsize".as_ptr(), if tiny { 6.0 } else { 13.0 });
             (fc.add_bool)(query, c"variable".as_ptr(), 2); // either kind will do
             (fc.substitute)(null_mut(), query, 0);
             (fc.defaults)(query);
@@ -430,6 +456,7 @@ impl Fonts {
             per_em,
             ascent: whole(ascent),
             descent: whole(descent),
+            digits: OnceLock::new(),
         });
         self.sized.insert(key, s.clone());
         s

@@ -67,7 +67,16 @@ jobs:
             fonts-noto-core fonts-noto-color-emoji fonts-vlgothic fonts-nanum
           # The picture and status tests skip without these helpers. The cache can hold older builds.
           cargo build --locked --release --manifest-path native/Cargo.toml -p kirx-paint -p kirx-hooks
-          /usr/bin/python3 tools/ci.py unit ${{ matrix.check }}
+          KITTYMUX_PICTURES="$RUNNER_TEMP/pictures" /usr/bin/python3 tools/ci.py unit ${{ matrix.check }}
+      # The scenes the two painters drew differently, side by side. Every one is made-up.
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: painters-${{ matrix.check }}
+          path: ${{ runner.temp }}/pictures/*.png
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: ignore
 
   plan:
     runs-on: ubuntu-24.04
