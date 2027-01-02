@@ -1,8 +1,9 @@
-"""The way to a Rex server over ssh: one link per machine, for every pane, list, command and forward.
+"""The way to a Rex server on another machine: one link per machine, for every pane, list, command and forward.
 
 The system's ssh carries it: it asks its questions itself, in the person's own terminal. kirX never sees an answer,
 never turns the host key check off and writes nothing in ~/.ssh. Rex has the list of machines. Rex's own way, `rex -S ssh://...`,
-signs in again for every command, which takes seconds on a far machine.
+signs in again for every command, which takes seconds on a far machine. A machine that is paired with this computer needs no ssh:
+kittymux_rexpair carries its link, and ssh is what remains when that fails and the machine has such an address too.
 
 For other code: `open_link` (the local socket), `state` (how the link is, and when it was last heard), `let_go`. The process that keeps
 a link is kittymux_rexkeep.py."""
@@ -19,7 +20,9 @@ import subprocess
 import sys
 import termios
 import time
+import unicodedata
 from typing import NamedTuple
+from urllib.parse import quote, unquote
 
 import kittymux_rexlink as link
 
@@ -28,6 +31,8 @@ TERMINAL = "com.superlogical.terminal"
 PATIENCE = 30                   # for a try that cannot ask anybody anything
 PERSIST = 60                    # ssh ends by itself this long after the last thing that used it: nobody else may be left to end it
 _ADDRESS = re.compile(r"ssh://(?:[\w.+~-]+@)?([a-z0-9][\w.-]*)(?::\d{1,5})?/?", re.ASCII | re.IGNORECASE)
+# Ours, for a machine that Rex is paired with: its id in the person's `rex hosts` and the name it had. Rex's own address for it stays in Rex.
+_PAIRED = re.compile(r"paired://([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/([\w.~%-]{1,800})", re.ASCII)
 
 
 class Link(NamedTuple):
@@ -49,11 +54,36 @@ class Unlinked(OSError):
 
 
 def is_address(server):
-    return isinstance(server, str) and bool(_ADDRESS.fullmatch(server))
+    """A machine that a link leads to."""
+    return isinstance(server, str) and bool(_ADDRESS.fullmatch(server) or _PAIRED.fullmatch(server))
+
+
+def paired(host):
+    """The id of the machine in `rex hosts`, when Rex is paired with it."""
+    found = _PAIRED.fullmatch(host)
+    return "host:" + found[1] if found else ""
+
+
+def paired_address(host_id, label):
+    return f"paired://{host_id.removeprefix('host:')}/{quote(label, safe='')}"
 
 
 def name(host):
+    """What a sentence calls it. Plain ASCII, like the sentence."""
+    if found := _PAIRED.fullmatch(host):
+        label = unicodedata.normalize("NFKD", unquote(found[2])).encode("ascii", "ignore").decode()
+        return "".join(c for c in label if c.isprintable()).strip()[:24] or "That machine"
     return _ADDRESS.fullmatch(host)[1][:24]
+
+
+def destination(host):
+    """Where ssh goes for this machine: nowhere ("") for a paired one without such an address."""
+    if not (host_id := paired(host)):
+        return host.rstrip("/")
+    import kittymux_rex as rex
+    client = rex.Client.discover()
+    saved = next((found for hid, _, found in client.hosts() if hid == host_id), ()) if client else ()
+    return next((a.rstrip("/") for a in saved if _ADDRESS.fullmatch(a)), "")
 
 
 def socket_path(host):
@@ -70,7 +100,8 @@ def _file(host, kind):
     if not is_address(host):
         raise ValueError("not an ssh:// address")
     base = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-    return os.path.join(base, "kirx-rex", hashlib.sha256(host.rstrip("/").encode()).hexdigest()[:24] + "." + kind)
+    key = paired(host) or host.rstrip("/")               # a paired machine keeps its link when it gets another name
+    return os.path.join(base, "kirx-rex", hashlib.sha256(key.encode()).hexdigest()[:24] + "." + kind)
 
 
 def _private_folder(host):
@@ -329,7 +360,7 @@ def master(host, ask=False, slot="ssh"):
     return ["ssh", *quiet, f"-oStrictHostKeyChecking={check}", "-oUpdateHostKeys=no", "-fN",
             "-oControlMaster=yes", "-oControlPath=" + _file(host, slot), f"-oControlPersist={PERSIST}",
             "-oClearAllForwardings=yes", "-oRemoteCommand=none", "-oStreamLocalBindMask=0177", "-oStreamLocalBindUnlink=yes",
-            "--", host.rstrip("/")]
+            "--", destination(host)]
 
 
 def sign_on(host, ask=False, **kw):
@@ -340,7 +371,7 @@ def inside(host, *words, command=(), slot="ssh"):
     """An ssh command that travels in it. It never makes a connection of its own, and does not read the person's settings: those are for
     the connection, and `-O forward` would open every forward they have for this machine, on both sides."""
     return ["ssh", "-F", "none", "-oControlPath=" + _file(host, slot), "-oControlMaster=no", "-oProxyCommand=false", "-oBatchMode=yes", "-oRemoteCommand=none",
-            *words, "--", host.rstrip("/"), *command]
+            *words, "--", "kirx" if paired(host) else host.rstrip("/"), *command]
 
 
 def hang_up(host):

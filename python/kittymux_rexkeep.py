@@ -1,6 +1,6 @@
-"""The process that keeps one link to a machine behind ssh. kittymux_rexssh starts it, one per machine.
+"""The process that keeps one link to another machine. kittymux_rexssh starts it, one per machine.
 
-It owns the SSH connections and a single control connection to the Rex server there. Commands share that one (rexssh.Line).
+It owns the SSH connections, or Rex's own connection to a paired machine (kittymux_rexpair), and a single control connection to the Rex server there. Commands share that one (rexssh.Line).
 From its events it writes down what is running there, for the sidebar and the palette, and tells the inbox about agents that wait
 for you, also when no pane shows them. It notices silence, and lets the machine go when nobody uses it."""
 import collections
@@ -22,6 +22,7 @@ import kittymux_rex as rex
 import kittymux_rexattach as RA
 import kittymux_rexclient as RC
 import kittymux_rexlink as link
+import kittymux_rexpair as pair
 import kittymux_rexssh as ssh
 import kittymux_rexstdio as stdio
 import kittymux_sockets as sockets
@@ -49,6 +50,23 @@ def _stop(*_):
 
 
 def connect(host):
+    """The fastest way that works: a machine Rex is paired with needs no sign-in. ssh is for the others, and for when that fails."""
+    if not ssh.paired(host):
+        return behind_ssh(host)
+    try:
+        return pair.connect(host)
+    except (ssh.Unlinked, RA.ProtocolError) as err:
+        if not ssh.destination(host):
+            raise
+        direct = err
+    try:
+        return behind_ssh(host)
+    except ssh.Unlinked as err:
+        # Neither works. What only the person can do about ssh is the way out. Without that, say what is wrong with the better road.
+        raise (err if err.found.act else direct) from None
+
+
+def behind_ssh(host):
     """Sign in unless the person just did, put the far server's socket here, and say hello to it."""
     if not ssh._accepts(ssh._file(host, "ssh")):
         with tempfile.TemporaryFile() as errors:
@@ -425,6 +443,8 @@ def tell(answer, turn):
 
 def saved_machine(host):
     """Bind the list once, before dialing. An address shared by two saved machines identifies neither."""
+    if ssh.paired(host):
+        return ssh.paired(host)
     client = rex.Client.discover()
     hosts = client.hosts() if client else ()
     owners = {hid for hid, _, addresses in hosts if host.rstrip("/") in (a.rstrip("/") for a in addresses)}
