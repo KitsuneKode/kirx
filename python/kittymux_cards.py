@@ -310,13 +310,24 @@ def install():
 
         return apply
 
-    return (
+    hooked = (
         _hook(TabManager, "handle_window_title_bar_mouse", title_mouse)
         and _hook(Window, "update_effective_padding", padding)
         and _hook(WindowGroup, "set_content_geometry", geometry)
         and _hook(Tab, "relayout", layout)
         and _hook(type(load_shader_programs), "compile_custom_shaders", compile_shader)
     )
+    if hooked:
+        built_before(load_shader_programs)
+    return hooked
+
+
+def built_before(loader):
+    """A warm start (kittymux_start.ready) has kitty build the shaders before this module exists, so our compile hook never saw it.
+    Only while nothing was recorded: a failure the hook did see must stay one."""
+    from kitty.shaders.slang import CUSTOM_END_PROGRAM
+    if not hasattr(loader, "_kirx_cards_ok") and PIPE in loader.custom_shaders:
+        loader._kirx_cards_ok = not loader.custom_shader_errors and CUSTOM_END_PROGRAM in loader.last_built_custom_shaders
 
 
 def reset(tm):

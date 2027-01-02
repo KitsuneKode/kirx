@@ -244,6 +244,14 @@ class ViewportFollowTest(unittest.TestCase):
         PX.publish(3, self.groups(35), None)
         self.assertEqual(PX._S.view[3]["start"], 27)          # rows 28..37: the active 35th with two more under it
 
+    def test_an_agents_next_step_draws_no_new_picture_in_the_project_order(self):
+        def rows(step):
+            return self.G.group([self.G.Row(1, "t", "p", active=True), self.G.Row(2, "u", "p", state="working", meta=step)])
+        self.assertTrue(PX.publish(3, rows("Reading a"), None))
+        self.assertFalse(PX.publish(3, rows("Reading b"), None))
+        self.assertTrue(PX.publish(3, rows("Reading b"), None, True))           # the activity order says it
+        self.assertTrue(PX.publish(3, rows("Reading c"), None, True))
+
     def test_a_page_click_scrolls_and_stays_until_you_change_tab(self):
         PX.publish(3, self.groups(5), None)
         self.assertEqual(PX._S.view[3]["start"], 0)
@@ -314,6 +322,44 @@ class UiScaleTest(unittest.TestCase):
         self.assertAlmostEqual(seen["scale"], k)
         self.assertAlmostEqual(seen["width"], 320 / k)
         self.assertAlmostEqual(seen["height"], 900 / k)
+
+
+class ResizeTest(unittest.TestCase):
+    """While a window changes size kitty knows its new height before it has laid the panes out for it. A bar drawn in between used to
+    take the pane cards away, so kitty's own title lines showed until the next layout."""
+
+    def publish(self, laid_out, owner=True):
+        from unittest.mock import Mock, patch
+        scene = Mock(return_value=None)
+        tm = types.SimpleNamespace(_kirx_owner=object() if owner else None)
+        fdt = types.SimpleNamespace(get_boss=lambda: types.SimpleNamespace(os_window_map={9: tm}, set_background_image=lambda *a, **k: None),
+                                    get_options=lambda: types.SimpleNamespace(custom_shaders=("/x/kittymux-pxbar-cards.pipeline",)),
+                                    viewport_for_window=lambda osw: (None, None, 1596, laid_out, 8, 19),
+                                    mark_os_window_dirty=lambda *_: None, wakeup_main_loop=lambda: None)
+        pic = types.SimpleNamespace(png=b"", hits=(), start=0, shown=0, total=0)
+        saved = (dict(PX._S.windows), dict(PX._S.view))
+        before = {"sig": "the picture on screen", "right": 240, "hits": (), "cards": {1: "card"}}
+        try:
+            PX._S.windows[9] = before
+            with patch.object(PX, "metrics", return_value=(240, 1100, 1.0)), patch.object(PX, "_resources", return_value=None), \
+                    patch.object(PX, "hook_exit"), patch.object(PX, "material_alpha", return_value=1.0), \
+                    patch.dict(sys.modules, {"kitty.fast_data_types": fdt, "kittymux_cards": types.SimpleNamespace(scene=scene),
+                                             "kittymux_barpx": types.SimpleNamespace(render=lambda *a, **k: pic)}):
+                swapped = PX.publish(9, (), None)
+            return swapped, PX._S.windows[9] is before, scene.called
+        finally:
+            for table, old in zip((PX._S.windows, PX._S.view), saved):
+                table.clear()
+                table.update(old)
+
+    def test_the_cards_stay_until_kitty_has_laid_out_the_new_height(self):
+        self.assertEqual(self.publish(laid_out=1152), (False, True, False))
+
+    def test_control_the_next_picture_comes_with_the_layout(self):
+        self.assertEqual(self.publish(laid_out=1100), (True, False, True))
+
+    def test_a_bar_without_cards_does_not_wait(self):
+        self.assertEqual(self.publish(laid_out=1152, owner=False), (True, False, True))
 
 
 class ReloadFeedTest(unittest.TestCase):

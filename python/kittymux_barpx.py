@@ -54,7 +54,7 @@ MEDIUM, SEMIBOLD, REGULAR = dp.MEDIUM, dp.SEMIBOLD, dp.REGULAR
 
 RAIL_MAX = 130      # logical px: narrower than this the bar is the rail
 NEEDS = ("waiting", "limited")
-SPOKEN = NEEDS + ("error",)      # states whose words show in the project order too
+SPOKEN = G.SPOKEN
 
 
 @dataclass(frozen=True)
@@ -319,7 +319,7 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
     if tail:
         w = pt.text_w(tail, T_META, family=UI, tnum=True)
         pt.text(end - w, cy, tail, T_META, p.faint, family=UI, tnum=True)
-        end -= w + STEP
+        end -= pt.text_w("100%", T_META, family=UI, tnum=True) + STEP       # a long title's end stays put from 9% to 100%
     room = max(10, end - text_x)
     tw = _faded(pt, text_x, cy, row.title or "Untitled", T_TITLE, ink, room, weight=MEDIUM if row.state in NEEDS and not row.muted else REGULAR, family=UI)
     beside = row.project if activity and not _agent_row(row, activity) else shown_path(row.path, branch)

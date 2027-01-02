@@ -359,10 +359,6 @@ def mark_cover(handle: _Mark, x, y, w, h, side: int) -> bytes:
     return out.raw
 
 
-def release() -> None:
-    pass                                                    # every object goes back on its own, and kitty resets nothing of ours
-
-
 try:
     line(None, "A", 13.0, 400, "sans-serif", None, False, 0.0, False)        # the fonts it will need anyway: better now than half-way
 except PaintError as e:

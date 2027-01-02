@@ -53,8 +53,8 @@ class Seam(unittest.TestCase):
             text = (PY / name).read_text(encoding="utf-8")
             return {n: re.sub(r":[^,)]*|\s", "", args) for n, args in re.findall(r"^def ([a-z]\w*)\((.*?)\)", text, re.M)}
         rust, cairo = public("kittymux_paintrust.py"), public("kittymux_paintcairo.py")
-        self.assertEqual(set(rust) | {"canvas"}, set(cairo) | {"canvas"})
-        for name in ("line", "size", "show", "mark", "draw_mark", "mark_cover", "release", "surface", "coverage"):
+        self.assertEqual(set(rust) | {"canvas", "release"}, set(cairo) | {"canvas"})        # only Cairo holds fonts that kitty minds
+        for name in ("line", "size", "show", "mark", "draw_mark", "mark_cover", "surface", "coverage"):
             self.assertEqual(rust[name].count(","), cairo[name].count(","), name)
 
 
