@@ -100,9 +100,8 @@ def settle(state):
 
 
 def install():
-    """Dismiss before a normal key dispatch or a structural change. The
+    """Dismiss before a structural change (a key: kittymux_rest.keyboard). The
     original method always gets its arguments and decides what to do."""
-    from kitty.boss import Boss
     from kitty.tabs import Tab, TabManager
     from kitty.window import Window
     from kittymux_barsize import _hook
@@ -118,7 +117,6 @@ def install():
             return original(*args, **kwargs)
         return wrapped
 
-    _hook(Boss, "dispatch_possible_special_key", before)
     _hook(Window, "__init__", before)
     _hook(TabManager, "remove", before)
     _hook(TabManager, "set_active_tab", before)
