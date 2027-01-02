@@ -27,6 +27,10 @@ if not hasattr(_S, "folds"):
     _S.folds = {}                         # preferences survive picture resets on config reload
 if not hasattr(_S, "view"):
     _S.view = {}                          # os window id → {"start", "user", "active"}: where the picture is scrolled to; dropped by clear()
+if not hasattr(_S, "step_at"):
+    _S.step_at = None                     # monotonic time of the last sidebar draw showing working steps (all agents together)
+if not hasattr(_S, "step_timer"):
+    _S.step_timer = None                  # one-shot timer id while a visible working step waits for STEP_S
 
 
 _no_painter = ""                          # why nothing here can draw, once that is known; a reload, which may bring a library, asks again
@@ -163,6 +167,7 @@ def prune(live) -> None:
     for table in (_S.windows, _S.view, _S.folds):
         for osw in [k for k in table if k not in live]:
             table.pop(osw, None)
+    _cancel_step_timer_if_idle()
 
 
 ORDER_FLAG = "bar-activity"       # $KITTYMUX_STATE/bar-activity present: the sidebar orders its rows by activity, not by project
@@ -279,6 +284,63 @@ def _upload(boss, os_window_id: int, png: bytes) -> None:
 
 
 REST_S = 0.45
+STEP_S = 2.0                              # at most one working-step redraw every 2 s for all agents together
+
+
+def _window_hidden(os_window_id: int) -> bool:
+    """True when kitty reports this OS window is hidden or minimized."""
+    try:
+        from kitty.fast_data_types import os_window_is_invisible
+        return bool(os_window_is_invisible(os_window_id))
+    except Exception:
+        return False
+
+
+def _without_steps(groups) -> tuple:
+    """Groups with working-row step text cleared so step-only updates stay distinct from state, title or layout changes."""
+    from dataclasses import replace
+    return tuple(
+        replace(g, rows=tuple(
+            replace(r, meta="", meta_tone="") if r.state == "working" and r.meta_tone != "waiting" else r
+            for r in g.rows
+        ))
+        for g in groups
+    )
+
+
+def _cancel_step_timer_if_idle() -> None:
+    if any(v.get("step_dirty") for v in _S.view.values()):
+        return
+    timer, _S.step_timer = getattr(_S, "step_timer", None), None
+    if timer is not None:
+        try:
+            from kitty.fast_data_types import remove_timer
+            remove_timer(timer)
+        except Exception:
+            pass
+
+
+def _step_flush(timer_id) -> None:
+    if timer_id != getattr(_S, "step_timer", None):
+        return
+    _S.step_timer = None
+    try:
+        from kitty.fast_data_types import get_boss
+        import kittymux_scan
+        boss = get_boss()
+    except Exception:
+        return
+    for osw, view in tuple(_S.view.items()):
+        if view.pop("step_dirty", False):
+            tm = boss.os_window_map.get(osw)
+            if tm is not None:
+                kittymux_scan.refresh_bar(tm)
+
+
+def _settle_peek(os_window_id: int) -> None:
+    peek = sys.modules.get("kittymux_peek")
+    if peek and os_window_id in peek._RT.windows:
+        peek.settle(peek._RT.windows[os_window_id])
 
 
 def toggle_section(osw, project):
@@ -387,11 +449,40 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene, closed)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
+        view.pop("step_dirty", None)
+        _cancel_step_timer_if_idle()
         w["rows"] = raw_rows
-        peek = sys.modules.get("kittymux_peek")
-        if peek and os_window_id in peek._RT.windows:
-            peek.settle(peek._RT.windows[os_window_id])
+        _settle_peek(os_window_id)
         return False
+    step_only = (w is not None and prior is not None and len(prior) == len(sig)
+                 and prior[1:] == sig[1:] and _without_steps(prior[0]) == _without_steps(groups))
+    if step_only:
+        if _window_hidden(os_window_id):
+            view.pop("step_dirty", None)
+            _cancel_step_timer_if_idle()
+            w["rows"] = raw_rows
+            _settle_peek(os_window_id)
+            return False
+        start, shown = view["start"], int(w.get("shown") or 0)
+        prior_rows = [r for g in prior[0] for r in (g.rows or ((None,) if rail else ()))]
+        if not any(a != b for a, b in zip(prior_rows[start:start + shown], rows[start:start + shown])):
+            view.pop("step_dirty", None)
+            _cancel_step_timer_if_idle()
+            w["rows"] = raw_rows
+            _settle_peek(os_window_id)
+            return False
+        now = time.monotonic()
+        last = getattr(_S, "step_at", None)
+        wait = 0.0 if last is None else (last + STEP_S - now)
+        if wait > 0.01:
+            if getattr(_S, "step_timer", None) is None:
+                import kittymux_timers
+                _S.step_timer = kittymux_timers.add(__name__, "_step_flush", wait, False)
+            if getattr(_S, "step_timer", None) is not None:
+                view["step_dirty"] = True
+                w["rows"] = raw_rows
+                _settle_peek(os_window_id)
+                return False
     try:
         import kittymux_paint  # noqa: F401
     except (ImportError, ValueError) as e:       # not an error: the sidebar is text, and `kirx doctor` says why
@@ -424,6 +515,10 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     inset = scene[1].margin if scene else 0
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
                               "right": right, "shown": pic.shown, "total": pic.total, "rows": raw_rows}
+    view.pop("step_dirty", None)
+    _cancel_step_timer_if_idle()
+    if step_only or (not rail and any(r and r.state == "working" and not r.muted for r in rows[view["start"]:view["start"] + pic.shown])):
+        _S.step_at = time.monotonic()
     try:
         import kittymux_peek
         kittymux_peek.observe(os_window_id, rail)
@@ -518,6 +613,7 @@ def clear(os_window_id: int) -> None:
     if peek and os_window_id in peek._RT.windows:
         peek.observe(os_window_id, False)
     _S.view.pop(os_window_id, None)
+    _cancel_step_timer_if_idle()
     if _S.windows.pop(os_window_id, None) is None:
         return
     restore_background(os_window_id)
