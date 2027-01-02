@@ -95,7 +95,7 @@ class FakeWindow:
 class ScanBase(unittest.TestCase):
     def setUp(self):
         self.state = tempfile.mkdtemp()
-        self._env = mock.patch.dict(os.environ, {"KITTYMUX_STATE": self.state, "KITTYMUX_NOTIFY": "0"})
+        self._env = mock.patch.dict(os.environ, {"KITTYMUX_STATE": self.state, "KITTYMUX_NOTIFY": "0", "KITTYMUX_REX": "0"})    # not this computer's own Rex
         self._env.start()
         self.k = FakeKitty()
         self.k.install()
@@ -558,7 +558,7 @@ class TimerTests(ScanBase):
 
     def test_scan_cadence_follows_agent_presence(self):
         KS.scan_all()
-        self.assertEqual(KS._RT.interval, KS.SCAN_IDLE)
+        self.assertIsNone(KS._RT.scan_timer)
         self.add(FakeWindow(1, "claude", DEVIN_THINKING))
         KS.scan_all()
         self.assertEqual(KS._RT.interval, KS.SCAN_FAST)

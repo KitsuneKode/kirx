@@ -1,23 +1,10 @@
-# kittymux scan — the in-kitty side of agent status: scanner, spinner clock, notifier.
+# kittymux scan — the in-kitty side of agent status: scanner and notifier.
 #
-# Runs inside the kitty process. Twice a second (2 s when no pane runs an agent) it looks at
-# every window whose foreground process is a known agent CLI, reads the bottom of its visible
-# screen, combines that with hook status from panes-<pid>.json, and stores the verdict from
-# kittymux_state.resolve() in scan-<pid>.json. The sidebar, the card and the jump queue all read
-# that verdict (kittymux_agents.merge_scan), so they can never disagree. The same pass publishes
-# agents.json (kittymux_agentsnap): one file for every running kitty, rewritten only when a visible
-# field changed.
+# Resolve each foreground agent's live screen, reports and hooks into scan-<pid>.json.
+# The bar, card and jump queue all use that verdict. agents.json merges running kitties.
 #
-# Lifecycle — the part that is easy to get wrong in a long-lived process:
-#   * All runtime state lives in `_RT`, parked in sys.modules, so re-executing / reloading this
-#     file (every config reload does) NEVER forgets a timer id. ensure_started() is idempotent:
-#     it re-uses a live timer instead of stacking another.
-#   * Timers are removed the moment their job is gone (spinner: nothing working; scanner: kitty
-#     has no windows). Nothing here grows without bound: verdicts for closed windows are dropped
-#     each scan, the notify map is pruned, and files are rewritten only when something changed
-#     (plus a 3 s heartbeat so consumers can tell the scanner is alive).
-#   * Everything is wrapped: an exception here must never reach kitty's event loop.
-#
+# Runtime state survives reload in sys.modules. The scanner owns a single stable timer.
+# Hooks and focus resolve immediately. Output, command and title bursts share a trailing pass.
 # Privacy: only a matched marker and one short line (the prompt's question / the limit notice,
 # control characters stripped, <= 100 chars) are stored, in a 0600 file inside the 0700 state dir.
 
@@ -32,6 +19,8 @@ import time
 import types
 
 import kittymux_panecwd
+import kittymux_rest
+import kittymux_timers
 
 _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
     scan_timer=None, interval=0.0,
@@ -45,7 +34,7 @@ _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
 SCAN_FAST, SCAN_REST, SCAN_IDLE = 0.5, 1.0, 2.0      # an agent at work, agents that all stand still, no agent
 HEARTBEAT = 3.0
 ACCOUNT_KEEP = 60.0           # an agent's account does not change while it runs; a reused process group must not keep a label for long
-AGE_REFRESH = 20.0            # tabs that show "waiting 5m" / "done 2m" are redrawn this often, so the minutes tick (a working tab already redraws with its spinner)
+AGE_REFRESH = 20.0            # tabs that show "waiting 5m" / "done 2m" are redrawn this often, so the minutes tick
 NOTIFY_EVERY = 10.0
 PROMPT_SETTLE = 1.0           # a password/yes-no prompt is announced once it has STAYED this long: a prompt answered at once is not news
 NOTIFY_DONE_MIN = 15.0        # a completion the AGENT announced (hook / its own notification) pops up after this much work: a quick reply is not news
@@ -397,6 +386,7 @@ def scan_window(window, now: float) -> bool:
     if getattr(window, "is_focused", False) or (prev.get("agent") and agent != prev["agent"]):
         clear_notice(wid)
     if agent is None:
+        window._kirx_seen_shell = True
         try:
             import kittymux_psp
             kittymux_psp.mark_stale(window)            # what kitty still holds here is left over from an agent that is gone
@@ -442,6 +432,8 @@ def scan_window(window, now: float) -> bool:
             view["status"], view["ts_status"] = "done", adt    # the agent's own "finished" notification counts like its Stop hook
     _notices().guard_request(book, view, marker, now)
     new = st.resolve(view, agent, marker, now, focused)
+    if new == "done":
+        book["done_status_ts"] = float(view.get("ts_status") or 0)
     wall = _wall()
     reset_at = book.get("limit_reset")
     if marker == "limited":
@@ -469,10 +461,10 @@ def scan_window(window, now: float) -> bool:
     why = view.get("why", "")
     _RT.verdicts[wid] = {"state": new, "reason": reason, "agent": agent, "why": why,
                          "ts_state": now if changed else prev.get("ts_state", now), "ts_scan": now}
-    if new == "working" and not _private():
-        # what it is doing (plan 016 §2); not a change of state: the clock keeps running. Read only from a screen that shows
-        # its busy line; a screen that does not (a repaint gap, or a quiet screen under an OSC 7501 `working` report) keeps
-        # the last one instead of flickering back to "Working"
+    show_work = new == "working" and not _private()
+    window._kirx_busy = (window.title, hash(text)) if show_work and screen_marker == "working" else None
+    if show_work:
+        # Keep the last busy line across a repaint gap without restarting the state clock.
         if screen_marker == "working" and text:
             doing = st.activity(text)
         else:
@@ -497,7 +489,8 @@ def scan_window(window, now: float) -> bool:
             _checkpoint(window, "finish", now)
     if new == "working" and old_state != "working":
         book["work_ts"] = now                      # when this run of work began (completion threshold)
-    if changed and old_state and new in agents.NEEDS_YOU and old_state not in agents.NEEDS_YOU:
+    known = old_state or vars(window).pop("_kirx_seen_shell", False)
+    if changed and known and new in agents.NEEDS_YOU and old_state not in agents.NEEDS_YOU:
         text = entry.get("msg") or reason
         if new == "limited":
             kind = "limit"
@@ -519,13 +512,13 @@ def scan_window(window, now: float) -> bool:
                 book["limit_announced"] = {"reset": reset, "t": wall}
         _record("notify", wid, agent, state=new, source=source, outcome=outcome)
         _record("attention", wid, agent, outcome=_alert(window))
-    elif changed and not old_state and new in agents.NEEDS_YOU:
+    elif changed and not known and new in agents.NEEDS_YOU:
         _record("notify", wid, agent, state=new, outcome="suppressed: first sight of this window (a scanner restart must not replay old events)")
     if new == "error":
         # One announcement per report. A second, different message is a new report. Blinking away
         # (waiting, limited) and back to the same message is not.
         announced = book.get("error_report")
-        if not old_state:
+        if not known:
             book["error_report"] = reason
             _record("notify", wid, agent, state="error", outcome="suppressed: first sight of this window (a scanner restart must not replay old events)")
         elif reason != announced:
@@ -534,8 +527,6 @@ def scan_window(window, now: float) -> bool:
             _record("notify", wid, agent, state="error", source="agent", outcome=outcome)
     if new == "done":
         if old_state and old_state != "done":
-            # first sight of a window (no previous verdict) never notifies: after a scanner restart every
-            # old unseen completion would fire at once
             book["done_since"] = now
             book["done_worked"] = (now - book["work_ts"]) if book.get("work_ts") else None
             book["done_conf"] = "high" if view.get("done_source") == "agent" else "low"
@@ -756,10 +747,12 @@ def layout_changed(boss=None) -> None:
     """Publish once what is changing now. One split or sidebar toggle resizes every pane, and pane-state calls this for each:
     the files are written after the frame that shows the change, not between you and it."""
     if vars(_RT).get("publish_timer") is None:
-        vars(_RT)["publish_timer"] = _timers().add(__name__, "_publish_settled", 0.05, False)
+        vars(_RT)["publish_timer"] = kittymux_timers.add(__name__, "_publish_settled", 0.05, False)
 
 
 def _publish_settled(timer_id) -> None:
+    if timer_id != getattr(_RT, "publish_timer", None):
+        return
     vars(_RT)["publish_timer"] = None
     from kitty.fast_data_types import get_boss
     _publish_agents(get_boss())
@@ -873,23 +866,28 @@ def scan_all(timer_id=None) -> None:
         return                                               # a tick of a timer that was removed in the same batch (see kittymux_timers): not ours any more
     try:
         from kitty.fast_data_types import get_boss
+        import kittymux_undo
         boss = get_boss()
+        if timer_id is not None and kittymux_rest.steady(boss, time.monotonic()):
+            return
         reap_children()
         _drain_inbox()
         _socket_link()                                       # a flag check once it has run; retries until kitty is listening
         _maybe_autoreattach_rex()                            # a flag check once restored; retries if rex starts after kitty
         now = time.monotonic()
-        live, bars, n_agents, busy, dirty = set(), {}, 0, False, False
+        hidden = kittymux_undo.windows()
+        live, bars, n_agents, busy, dirty = hidden.copy(), {}, 0, False, False
         age_due = now - vars(_RT).get("age_refresh", 0.0) >= AGE_REFRESH
         for w in list(boss.all_windows):
             live.add(str(w.id))
             try:
                 changed = scan_window(w, now)
+                title_dirty = kittymux_rest.track(w)
                 state = (_RT.verdicts.get(str(w.id)) or {}).get("state")
                 if not state:
                     scan_prompt(w, now)
                 dirty = dirty or changed
-                if changed:
+                if changed or title_dirty:
                     try:
                         tab = w.tabref()
                         update = getattr(w, "update_title_bar", None)
@@ -900,7 +898,7 @@ def scan_all(timer_id=None) -> None:
                 if state:
                     n_agents += 1
                     busy = busy or state == "working"
-                if changed or (age_due and state in ("waiting", "limited", "done")):
+                if changed or title_dirty or (age_due and state in ("waiting", "limited", "done", "working", "error")):
                     if (tm := _tab_manager(w)) is not None:
                         bars[id(tm)] = tm
             except Exception:
@@ -911,8 +909,7 @@ def scan_all(timer_id=None) -> None:
         if seen := vars(_RT).get("prompt_seen"):
             seen &= live
         for key in ("unread", "unread_here"):
-            unread = vars(_RT).get(key)
-            if unread:
+            if unread := vars(_RT).get(key):
                 unread &= live              # the id must not outlive the window
         for wid in [k for k in _RT.verdicts if k not in live]:      # closed windows
             _RT.verdicts.pop(wid, None)
@@ -923,7 +920,7 @@ def scan_all(timer_id=None) -> None:
         if age_due:
             vars(_RT)["age_refresh"] = now
             _prune_mutes(live, muted=muted)
-        _maybe_autosave(now, live)
+        _maybe_autosave(now, live - hidden)
         _journal_tick(boss, live, time.time())
         for wid, state, agent, outcome in _notices().poll(_RT, live):
             _record("notify", wid, agent, state=state, outcome=outcome)
@@ -931,6 +928,8 @@ def scan_all(timer_id=None) -> None:
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
         import kittymux_pxbar
+        if kittymux_rest.changed_mutes(muted):
+            bars.update((id(tm), tm) for tm in getattr(boss, "os_window_map", {}).values())
         for osw in kittymux_pxbar.changed_rex_windows():
             tm = boss.os_window_map.get(osw)
             if tm is not None:
@@ -942,8 +941,13 @@ def scan_all(timer_id=None) -> None:
             except Exception:
                 pass
         _publish_agents(boss, muted=muted)
+        kittymux_rest._RT.active = kittymux_rest.looking(boss)
         _retire_gone(now)
-        _retime(SCAN_FAST if busy else SCAN_REST if n_agents else SCAN_IDLE)
+        if live:
+            urgent = busy or getattr(_RT, "pending_inbox", None) or getattr(_RT, "prompt", None)
+            _retime(SCAN_FAST if urgent else SCAN_REST if n_agents else SCAN_IDLE)
+        else:
+            stop()
     except Exception:
         _debug()
 
@@ -967,7 +971,9 @@ def poke(window) -> None:
     """Resolve focus and hook changes immediately, before the next scan tick."""
     try:
         now = time.monotonic()
-        if scan_window(window, now):
+        if not getattr(window, "_kirx_closed", False) and scan_window(window, now):
+            if _RT.scan_timer and _RT.interval > SCAN_FAST:
+                _retime(SCAN_FAST)
             _flush(now, force=True)                            # first: the bar reads its verdicts from this file (merge_scan)
             if (tm := _tab_manager(window)) is not None:
                 refresh_bar(tm)
@@ -992,8 +998,10 @@ def _flush(now: float, force: bool = False, dirty: bool = True) -> None:
             return
         except OSError:
             pass                       # file was removed: fall through and recreate it
-    sig = json.dumps({w: {k: v for k, v in e.items() if k != "ts_scan"} for w, e in _RT.verdicts.items()},
-                     sort_keys=True)
+    import kittymux_undo
+    hidden = kittymux_undo.windows()
+    visible = {k: v for k, v in _RT.verdicts.items() if k not in hidden} if hidden else _RT.verdicts
+    sig = json.dumps({w: {k: v for k, v in e.items() if k != "ts_scan"} for w, e in visible.items()}, sort_keys=True)
     if not force and sig == _RT.last_sig and now - _RT.last_write < HEARTBEAT:
         return
     path = scan_path()
@@ -1003,18 +1011,11 @@ def _flush(now: float, force: bool = False, dirty: bool = True) -> None:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         os.fchmod(fd, 0o600)                       # the verdicts hold screen words (reason, activity); a leftover .tmp keeps its old mode
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(_RT.verdicts, f)
+            json.dump(visible, f)
         os.replace(tmp, path)
         _RT.last_sig, _RT.last_write = sig, now
     except Exception:
         pass
-
-
-# ── spinner clock ────────────────────────────────────────────────────────────
-def _timers():
-    _ensure_path()
-    import kittymux_timers
-    return kittymux_timers
 
 
 # ── autosave: the last state of things ───────────────────────────────────────
@@ -1302,7 +1303,7 @@ def _journal_tick(boss, live, wall: float) -> None:
                     rt["dirty"] = True              # `last seen` moves on every beat: write it (once a minute at most), or a crash would lose how recent it was
         running = {v for v in rt["keys"].values() if v}
         if J.close_missing(rt["recs"], os.getpid(), running, wall) or gone:
-            rt["dirty"] = True
+            rt["dirty"], rt["flushed"] = True, 0.0          # at once: `kirx reopen` may be the next thing typed
         _journal_prune_memory(wall)
         if rt["dirty"] and wall - rt["flushed"] >= JOURNAL_FLUSH_GAP:
             rt["flushed"] = wall
@@ -1405,6 +1406,8 @@ def _announce(window, kind: str, agent: str, source: str, detail: str, *, confid
 
 def _announce_saved(window, ev, result, prior, detail, worked, origin, focused, private):
     try:
+        if getattr(window, "_kirx_closed", False):
+            return "closed pending undo"
         wid, agent, kind, confidence, tag = ev["w"], ev["agent"], ev["kind"], ev["confidence"], ev.get("tag")
         is_new, canonical = result
         if is_new:
@@ -1457,7 +1460,10 @@ def _on_agent_notification(cmd) -> bool:
     Returns True when kittymux took the event over (recorded it, and notified in its own name if it notifies at all), so kitty must not show the
     agent's raw copy as well: that copy has kitty's icon, no pane to jump to, and — for an unnamed question like "Do you want to proceed?" —
     nothing the filter_notification rule could match. Notifications from windows that are not agent windows, and kitty's own, are left alone."""
+    import kittymux_undo
     wid = str(getattr(cmd, "channel_id", 0))
+    if wid in kittymux_undo.windows():
+        return True
     agent = (_RT.verdicts.get(wid) or {}).get("agent") or ""
     if not agent or _kitty_own_notice(cmd):
         return False
@@ -1500,6 +1506,7 @@ def _install_focus_history() -> None:
     try:
         import kittymux_focushist
         kittymux_focushist.install()
+        kittymux_rest.install()
     except Exception:
         _debug()
 
@@ -1672,7 +1679,7 @@ def _retime(interval: float) -> None:
         from kitty.fast_data_types import remove_timer
         if _RT.scan_timer is not None:
             remove_timer(_RT.scan_timer)
-        _RT.scan_timer = _timers().add(__name__, "scan_all", interval, True)       # a STABLE callable: see kittymux_timers (a freed one crashed kitty)
+        _RT.scan_timer = kittymux_timers.add(__name__, "scan_all", interval, True)       # a STABLE callable: see kittymux_timers (a freed one crashed kitty)
         _RT.interval = interval
     except Exception:
         _RT.scan_timer = None
@@ -1794,8 +1801,7 @@ def ensure_started() -> bool:
 
 
 def restart() -> None:
-    """Drop the timers and start fresh — used after this file was reloaded so the timer runs the
-    NEW code rather than the function objects of the previous version."""
+    """Reset the fallback clock and any pending event scan on config reload."""
     stop()
     vars(_RT).pop("socklink_done", None)                     # a reload re-checks the link (cheap): the user may have removed it, or a kitty may have exited
     vars(_RT).pop("agents_had_rows", None)
@@ -1810,7 +1816,8 @@ def restart() -> None:
 
 
 def stop() -> None:
-    """Remove the scan timer (tests, shutdown)."""
+    """Remove both scan timers (tests, shutdown)."""
+    kittymux_rest.cancel()
     try:
         from kitty.fast_data_types import remove_timer
         if _RT.scan_timer is not None:

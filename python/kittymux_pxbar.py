@@ -23,6 +23,8 @@ PLACEHOLDER = "/kittymux/pxbar"          # any non-empty path: kitty takes the P
 _S = sys.modules.setdefault("_kittymux_pxbar_rt", types.SimpleNamespace(windows={}, resources=None, last_ms=0.0, expanded=set()))
 if not hasattr(_S, "expanded"):
     _S.expanded = set()
+if not hasattr(_S, "folds"):
+    _S.folds = {}                         # preferences survive picture resets on config reload
 if not hasattr(_S, "view"):
     _S.view = {}                          # os window id → {"start", "user", "active"}: where the picture is scrolled to; dropped by clear()
 
@@ -141,9 +143,24 @@ def picture_height(fb_h) -> int:
         return 1
 
 
+def folds(osw, order="activity"):
+    return _S.folds.setdefault(osw, {}).setdefault(order, set())
+
+
+def fold_project(osw, project, fold):
+    hidden = folds(osw, "project")
+    folds(osw, "opened").discard(project)
+    if fold:
+        hidden.add(project)
+        _S.expanded.discard(project)
+    else:
+        hidden.discard(project)
+        _S.expanded.add(project)
+
+
 def prune(live) -> None:
-    """Forget OS windows that are gone (their picture and scroll): the state is keyed by something that keeps arriving."""
-    for table in (_S.windows, _S.view):
+    """Drop pictures, scroll positions and fold preferences when their OS window goes away."""
+    for table in (_S.windows, _S.view, _S.folds):
         for osw in [k for k in table if k not in live]:
             table.pop(osw, None)
 
@@ -271,14 +288,22 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         if scene:
             def encode(surface, opaque):
                 return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
+    import kittymux_undo
+    closed = kittymux_undo.row(os_window_id)
     rail = right < RAIL_MAX * scale
+    if not activity:
+        hidden = folds(os_window_id, "project")
+        if hidden:
+            hidden.intersection_update(g.project for g in groups)
+            groups = [g.fold()
+                      if g.project in hidden and g.rows and not g.heading else g for g in groups]
     groups = kittymux_groups.drawn(groups, activity=activity, rail=rail)
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
     active = next((r.tab_id for r in rows if r and r.active), 0)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
-    sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
+    sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene, closed)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
         return False
@@ -294,7 +319,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     pic = None
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
         pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale,
-                        scale=scale, **({"encode": encode} if encode else {}),
+                        scale=scale, **{name: v for name, v in (("encode", encode), ("closed", closed)) if v},
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
         i = next((k for k, r in enumerate(rows) if r and r.tab_id == active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
@@ -303,7 +328,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         margin = min(MARGIN, max(0, shown - 1) // 2)          # a little context around the active tab, never past the ends
         view["start"] = max(0, i - margin) if i < pic.start else max(0, i - shown + 1 + min(margin, len(rows) - 1 - i))
     view["start"] = pic.start
-    sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
+    sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene, closed)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
     hook_exit(get_boss())
     get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
@@ -473,8 +498,10 @@ def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
     return band.tab_id
 
 
-def toggle_group(project: str) -> None:
+def toggle_group(project: str, osw=None) -> None:
     """Open a folded group, or fold it again (a click on its label). The next pass redraws."""
+    if osw is not None:
+        folds(osw, "project").discard(project)
     if project in _S.expanded:
         _S.expanded.discard(project)
     else:
@@ -484,16 +511,22 @@ def toggle_group(project: str) -> None:
 def toggle_folds(os_window_id: int) -> bool:
     """The keyboard's way to the folds (leader f): open every group this window's bar shows folded, or, when none is, fold
     back the ones opened. True when something changed (the next pass redraws)."""
-    groups = drawn_groups(os_window_id) or ()
+    groups = drawn_groups(os_window_id)
+    if not groups:
+        return False
+    shown = {g.project for g in groups}                       # only what THIS window's bar shows: another window keeps its own
     folded = {g.project for g in groups if g.hidden}
+    by_hand, opened = folds(os_window_id, "project"), folds(os_window_id, "opened")        # opened: were folded by hand
     if folded:
+        opened |= folded & by_hand
+        by_hand -= folded
         _S.expanded |= folded
         return True
-    mine = _S.expanded & {g.project for g in groups}          # only what THIS window's bar shows: another window keeps its own
-    if mine:
-        _S.expanded -= mine
-        return True
-    return False
+    by_hand |= opened & shown
+    opened.clear()
+    mine = _S.expanded & shown
+    _S.expanded -= mine
+    return bool(mine)
 
 
 def expanded() -> frozenset:
@@ -505,30 +538,20 @@ def prune_expanded(live_projects) -> None:
     _S.expanded &= set(live_projects)
 
 
+def row_box(os_window_id: int, tab_id: int):
+    """A tab's row in window pixels, or None when it is not on screen."""
+    w = _S.windows.get(os_window_id)
+    row = next((h for h in w["hits"] if h.kind == "tab" and h.tab_id == tab_id), None) if w else None
+    return row and (row.x0, row.y0, row.x1 or w["right"], row.y1)
+
+
+def rail(os_window_id: int) -> bool:
+    """Is the compact bar drawn here?"""
+    w = _S.windows.get(os_window_id)
+    return bool(w and w["right"] / (w["sig"][4] if w.get("sig") else 1.0) < RAIL_MAX)
+
+
 def close_tab(boss, tab_id: int, again: str = "click ×") -> None:
-    """The close cross: closes the tab, except that a tab with a busy agent asks on its row first and a second click inside
-    the guard's window closes it (kittymux_closeguard, the same rule as the close keys; no dialog)."""
-    tab = boss.tab_for_id(tab_id)
-    if tab is None:
-        return
-    try:
-        import kittymux_agents
-        import kittymux_closeguard as guard
-        import kittymux_switches
-        if not kittymux_switches.enabled("closeguard"):
-            boss.close_tab(tab)
-            return
-        wins = list(tab)
-        states = guard.window_states(wins, closing=True)
-        busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
-        if guard.decide("tab", tab.id, busy) == "close":
-            (boss.close_tab_no_confirm if busy else boss.close_tab)(tab)
-            return
-        state, agent = states[str(busy[0])]
-        guard.set_text(guard.question(kittymux_agents.product_label(agent) if agent else "", state, again, "tab", len(busy) - 1),
-                       guard.short("click ×"))
-        guard.refresh(boss, busy)
-        import kittymux_timers
-        kittymux_timers.add("kittymux_closeguard", "lapse", guard.CONFIRM_S + 0.05, False)
-    except Exception:
-        boss.close_tab(tab)                      # never trap a close behind a bug
+    """The close cross, and the menu's Close: kittymux_ask.ask_close at the tab's row."""
+    import kittymux_ask
+    kittymux_ask.ask_close(boss, [tab_id], again=again)

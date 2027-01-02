@@ -160,6 +160,13 @@ class ViewportTest(unittest.TestCase):
             for start in (0, 1, 2):
                 out = B.render(self.many(3), pal(), width=90, height=height, start=start)
                 self.assertTrue([h for h in out.hits if h.kind == "tab"], (height, start))
+                if height < 200:
+                    continue                                  # too low for one more button whatever is left out
+                out = B.render(self.many(3), pal(), width=90, height=height, start=start, closed="tab")
+                hits = sorted((h for h in out.hits if h.kind != "header"), key=lambda h: h.y0)
+                self.assertTrue([h for h in hits if h.kind == "tab"], (height, start, "closed"))
+                self.assertEqual(len([h for h in hits if h.project == "undo"]), 1)
+                self.assertTrue(all(a.y1 <= b.y0 for a, b in zip(hits, hits[1:])), (height, start, hits))
 
     def test_column_zero_ends_in_a_scale_run_of_eight_device_px_per_unit(self):
         for scale in (1, 2):

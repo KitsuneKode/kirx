@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # others.sh, sourced by a rig: the tripwire. A rig must never touch a kitty that is not its own, and the person running it may be
 # typing in one. Call `others_before` before starting anything and `others_same` at the very end, whether it passed or not.
 _others() {
@@ -19,4 +20,16 @@ others_same() {      # a kitty its person opened or closed meanwhile is not ours
       echo "FAIL: another kitty changed while this rig ran: $line, now $(grep -F "$s=" <<<"$now")"; return 1
     fi
   done <<<"$OTHERS_BEFORE"
+}
+
+# Stop one kitty started by this shell. Wait before taking down X so a crash
+# in kitty's quit handlers fails the rig even after its last assertion passed.
+stop_test_kitty() {
+  local status=0
+  kill "$1" 2>/dev/null || :
+  wait "$1" || status=$?
+  if ((status != 0)); then
+    echo "FAIL: test kitty exited with status $status" >&2
+    return 1
+  fi
 }

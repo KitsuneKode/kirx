@@ -1,0 +1,3 @@
+### Added
+
+- **Right-click where you work.** Tabs, projects, empty sidebar space and pane card headers have their own menus. Type a letter to jump to an action. Menus fit their labels. Every Close follows the keyboard’s close rule. When you close other tabs or a whole project, one question covers the batch and lists agents who need you before those still working. If an agent changes while you decide, even an idle one, the tab stays open. The notice names the agent when it just finished. Folded projects keep their counts and header dots across config reloads. Drawn close questions start on Cancel.

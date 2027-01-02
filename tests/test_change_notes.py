@@ -199,6 +199,17 @@ class Convert(Repo):
         self.assertEqual(self.log.read_text(), LOG.replace("only the newest row", "the newest row, \\1").replace("- **Loose.** An entry above every group.\n", ""))
         self.assertEqual(self.notes(), {"brand-new-thing.md": "### Added\n\n- Brand new thing.\n"})
 
+    def test_a_rewritten_released_entry_stays_in_its_release(self):
+        released = "\n## [0.2.0] - 2026-11-01\n\n### Added\n\n- **Search.** Look for a tab.\n"
+        self.log.write_text(LOG + released)
+        self.commit()
+        self.branch("one", "- **First.** New.")
+        corrected = released.replace("- **Search.** Look for a tab.", "- **Find anything.** Commands, folders and sessions are in one list.")
+        self.log.write_text(self.log.read_text().replace(released, corrected))
+        self.run_tool("convert", "--base", "main")
+        self.assertEqual(self.log.read_text(), LOG + corrected)
+        self.assertEqual(sorted(self.notes()), ["first.md"])
+
     def test_an_edit_leaves_an_entry_that_begins_the_same(self):
         short, long = "- **Menus.** Draw only the newest row.", "- **Menus.** Draw only the newest row. Escape also works."
         text = f"## [Unreleased]\n\n{short}\n{long}\n"

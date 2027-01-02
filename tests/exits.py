@@ -1,5 +1,6 @@
 """The ways out for smoke_exit.sh: start a process that draws, end it, read how it ended."""
 import collections
+import contextlib
 import fcntl
 import json
 import os
@@ -82,7 +83,7 @@ def ended(status: int) -> str:
 
 def terminal(way: str) -> str:
     sock = os.path.join(TMP, "sock")
-    if os.path.exists(sock):
+    with contextlib.suppress(FileNotFoundError):        # the kitty before this one may still be taking it away
         os.unlink(sock)
     with open(os.path.join(TMP, "log"), "w", encoding="utf-8") as log:
         p = subprocess.Popen(["kitty", "-o", "linux_display_server=x11", "--class", "kmx-exit", "--listen-on", f"unix:{sock}",
