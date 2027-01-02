@@ -146,7 +146,7 @@ kirX never presses Enter for you. What is on screen can change between reading i
 | OpenCode | Its [server](https://opencode.ai/docs/server) takes replies, but does not say which pane a session is in | | Open the pane | Open the pane |
 | Grok, Droid, Gemini CLI, Amp | No hook kirX can use | | Open the pane | Open the pane |
 
-A request too long or too unusual to show whole always stays in its pane. No agent offers a way to send a message into a running terminal session that also tells kirX it arrived, so a reply is never reported as sent. Codex has `codex queue`, which [exits successfully even when the session cannot continue](https://developers.openai.com/codex/cli/reference).
+Use Page Down and Page Up to read a long command. Allow appears on the last page. If the request changes, review starts again. A command with line breaks or control characters appears as a JSON string, with newlines shown as `\n`. Requests over 2,000 characters after escaping stay in the pane. No agent offers a way to send a message into a running terminal session that also tells kirX it arrived, so a reply is never reported as sent. Codex has `codex queue`, which [exits successfully even when the session cannot continue](https://developers.openai.com/codex/cli/reference).
 
 The hooks are tested against the documented formats with stand-in agents, not against live providers.
 

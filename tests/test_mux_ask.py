@@ -154,6 +154,13 @@ class MuxAskTests(unittest.TestCase):
             self.assertEqual(left, [])
             self.assertLess(time.monotonic() - start, 3)
 
+    def test_long_multiline_command_is_one_exact_printable_request(self):
+        command = "cd a\nnpm test\t" + "a" * 500 + "\x1b[2J"
+        _, what = Q._describe({"tool_name": "Bash", "tool_input": {"command": command}}, "claude")
+        self.assertTrue(what.isprintable())
+        self.assertEqual(json.loads(what.removeprefix("Run (JSON): ")), command)
+        self.assertIn(r"\u001b", what)
+
     def test_control_characters_or_odd_ids_are_not_offered(self):
         for payload in ({"tool_name": "Bash", "tool_input": {"command": "echo a\recho b"}},
                         {"tool_name": "Bash", "tool_input": {"command": "echo \x1b[2Jhidden"}},

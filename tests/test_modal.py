@@ -902,6 +902,23 @@ class AboveTests(unittest.TestCase):
         self.assertEqual(ui.shown[3]["title"], "Allow")
         return ui, show, mouse, picked
 
+    def test_a_long_request_must_be_read_to_its_end_and_a_change_resets_review(self):
+        ui, show, _, _ = self.asking()
+        ui._request_room = lambda: (30, 8)
+        show(what="Run: " + "a" * 400)
+        titles = lambda: [row["title"] for row in ui.shown]
+        self.assertNotIn("Allow", titles())
+        self.assertTrue(any(t.startswith("Next") for t in titles()))
+        for _ in range(10):
+            if "Allow" in titles():
+                break
+            ui.on_key_event(types.SimpleNamespace(type="press", key="PAGE_DOWN", mods=0, text=""))
+        self.assertIn("Allow", titles())
+        self.assertEqual(ui.shown[ui.cur.index]["title"], "Go to its pane")
+        show(what="Run: " + "b" * 400)
+        self.assertNotIn("Allow", titles())
+        self.assertTrue(titles()[0].startswith("Run:"))
+
     def test_a_press_holds_its_request_and_never_lands_on_another(self):
         for viewport in (True, False):
             for row in (2, 3, 4):                                 # its pane, Allow, Deny

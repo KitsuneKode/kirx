@@ -116,7 +116,7 @@ def _row(title, action, help_="") -> dict:
     return dict(P._item("Answer", title, "", action=action), help=help_)
 
 
-def request(ev: dict, width: int = 56, room: int = 99, offer: dict | None = None, plan: dict | None = None) -> list:
+def request(ev: dict, width: int = 56, room: int = 99, offer: dict | None = None, plan: dict | None = None, *, page=0) -> list:
     """One agent and what you can do about it from here (`offer`: kittymux_requests.offer, `plan`: kirx hooks --for). Opening its pane is first: an
     answer is never one key away. Allow and Deny stand under the whole request that a hook holds. Under words read off a screen only Deny does, and only while the
     screen still shows that very request."""
@@ -125,11 +125,26 @@ def request(ev: dict, width: int = 56, room: int = 99, offer: dict | None = None
     out = _lines(held["what"] + "\nin " + held["cwd"] if held else str(ev.get("body") or ev.get("title") or ""), width)
     out = [it for it in out if it["title"].strip() or len(out) > 1]
     first = _row("Go to its pane", {k: v for k, v in kittymux_inbox.action(ev).items() if v}, kittymux_answer.jump_only_reason(ev))
+    previous = None
+    if held and (room < 5 or width < 16):
+        first["help"] = "Need 16 columns and 5 rows to review. Enlarge the window or answer in the pane."
+        return [first]
+    if held and len(out) + 3 > room:
+        # Keep every command row and every control on the current page visible together.
+        step = room - 4
+        pages = (len(out) + step - 1) // step
+        page = min(max(0, page), pages - 1)
+        out = out[page * step:(page + 1) * step]
+        if page:
+            previous = _row("Previous page", {"op": "review", "page": page - 1})
+        if page + 1 < pages:
+            more = _row(f"Next page ({page + 1} of {pages})", {"op": "review", "page": page + 1}, "PgDn to read more")
+            return out + [first, more] + ([previous] if previous else [])
     out.append(first)
     if held and len(out) + 2 <= room:
         out += [_row(how.capitalize(), {"op": "answer", "how": how, "request": held}, f"Goes to {who}'s permission hook") for how in ("allow", "deny")]
-    elif held:
-        first["help"] = "This request is too long for the card: open its pane to answer"
+        if previous:
+            out.append(previous)
     if offer.get("menu") and offer.get("menu_fp") == ev.get("prompt_fp") and kittymux_answer.event_expect(ev) and ev.get("body") and len(out) < room:
         out.append(_row("Deny", {"op": "answer", "how": "deny", "id": offer["menu"]}, f"Presses Escape in {who}'s menu. That cancels, and never allows"))
     if plan and plan.get("state") == "off" and not plan.get("declined"):

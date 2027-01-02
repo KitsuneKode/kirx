@@ -283,9 +283,10 @@ def _describe(payload, agent):
         command = args["command"]
         if isinstance(command, list) and command and all(isinstance(a, str) for a in command):
             command = shlex.join(command)
-        if not isinstance(command, str) or not command.strip() or len(command) > 240:
+        if not isinstance(command, str) or not command.strip():
             raise Stale
-        what = "Run: " + command
+        # An escaped command is labelled, so a literal backslash-n is distinct from a newline.
+        what = "Run: " + command if command.isprintable() else "Run (JSON): " + json.dumps(command)
         rest = {k: v for k, v in args.items() if k not in ("command", "description")}
     elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"):
         field = next(k for k in ("file_path", "notebook_path", "path") if args.get(k))
@@ -295,7 +296,9 @@ def _describe(payload, agent):
         raise Stale
     if rest:
         what += " " + json.dumps(rest, ensure_ascii=False)
-    if not what.isprintable() or len(what) > 250:
+    if len(what) > 2000:
+        raise Stale(f"Request has {len(what)} characters after escaping. The card allows 2000. Answer in the pane.")
+    if not what.isprintable():
         raise Stale
     return tool, what
 
@@ -328,7 +331,12 @@ def run(agent, wait=45):
     if len(raw) > 2_000_000:
         return
     payload = json.loads(raw)
-    tool, what = _describe(payload, agent)
+    try:
+        tool, what = _describe(payload, agent)
+    except Stale as why:
+        if str(why):
+            _status("--msg", str(why), "waiting")
+        return
     cwd = payload.get("cwd", os.getcwd())
     if not isinstance(cwd, str) or not cwd.isprintable() or not cwd.startswith("/") or len(cwd) > 2000:
         return

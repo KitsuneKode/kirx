@@ -67,6 +67,9 @@ def read(card, state_dir) -> None:
         new = {"offer": offer, "plan": old.get("plan") if matters else None, "since": old.get("since", 0.0), "asked": matters}
         if _asks(offer) != _asks(old.get("offer")):
             new["since"] = time.monotonic() if old else 0.0
+        for field in ("review_binding", "page"):
+            if field in old:
+                new[field] = old[field]
         if new != old:
             card.data["request"] = new
             card._rebuild()
@@ -100,7 +103,10 @@ def items(card) -> list:
         return PG.answers(plan, card.room[0]) if plan else []
     if card.page == "reply":
         return PG.reply(card.cur.query, card.room[0])
-    return PG.request(card.arg, *card.room, offer, plan)
+    binding = ((offer or {}).get("request"), card.room)
+    if binding != got.get("review_binding"):
+        got.update(review_binding=binding, page=0)
+    return PG.request(card.arg, *card.room, offer, plan, page=got.get("page", 0))
 
 
 def title(card) -> str:

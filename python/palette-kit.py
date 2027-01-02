@@ -671,6 +671,12 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if self.ready_timer is not None or not (0 <= i < len(self.shown) and self.shown[i].get("action")):
             return                                             # a list nobody has seen yet cannot be picked from
         self.cur.index, action = i, self.shown[i]["action"]
+        if self.page == "request" and action.get("op") == "review":
+            self.data["request"]["page"] = action["page"]
+            self.hot = self.pressed = None
+            self.scroll, self.moved = 0, False
+            self._rebuild()
+            return
         if AC.choose(self, action, _STATE_DIR):
             return
         if action.get("op") == "toggle":
@@ -783,7 +789,12 @@ class Palette(kittymux_redraw.Redraws, Handler):
         elif k == "UP" or (ctrl and k in ("P", "K")):
             self._move(-1)
         elif k in ("PAGE_DOWN", "PAGE_UP"):
-            self._move(8 if k == "PAGE_DOWN" else -8)
+            page = (self.data.get("request") or {}).get("page", 0) + (1 if k == "PAGE_DOWN" else -1)
+            turn = next((i for i, item in enumerate(self.shown) if item["action"] == {"op": "review", "page": page}), None)
+            if self.page == "request" and turn is not None:
+                self._choose(turn)
+            else:
+                self._move(8 if k == "PAGE_DOWN" else -8)
         elif ctrl and k == "U":
             self.cur.clear()
             self._typed()

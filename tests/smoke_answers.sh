@@ -210,6 +210,20 @@ typed "'$HOME_DIR/bin/kirx' answer $KEY allow"; until_ 40 in_notes "Allow this? 
 typed y; until_ 40 in_notes "Sent to the permission hook" || fail "CONTROL: a typed yes was not taken: $(notes | tail -5)"
 until_ 20 one_more && [ "$(grep '"decision"' "$T/fake/log" | tail -1)" = '["decision", "allow"]' ] || fail "the typed yes did not reach the agent"
 echo "  ok   a bare file, a script and an agent cannot allow; control: a typed yes in a pane can"
+if [ -z "$SHOT" ]; then
+  had=$(decisions)
+  printf 'ask echo %01900d end-of-command\n' 0 >> "$T/fake/do"
+  until_ 60 offers request || fail "long command was not held"
+  about; see "Next page"; card | grep -qE "^[ ]*Allow[ ]*$" && fail "Allow before the last page"
+  for _ in {1..12}; do
+    in_card "Next page" || break
+    X key Page_Down; sleep .3
+  done
+  see "end-of-command"; see "Allow"; settled; X key Down; pick "allow the reviewed command"
+  until_ 40 one_more || fail "the reviewed command did not reach the hook"
+  see "Sent to Claude"; X key Escape; until_ 40 closed
+  echo "  ok   the full command precedes Allow"
+fi
 echo "ask make release" >> "$T/fake/do"; until_ 60 offers request || fail "the third request was not held"
 K focus-window --match "id:$WID"; until_ 20 logged '["menu", "make release"]' || fail "looking at the pane did not hand the question back"
 offers request && fail "a request is still offered from outside after the agent took it back"
