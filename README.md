@@ -33,7 +33,7 @@ curl --proto '=https' --proto-redir '=https' -fsSL https://raw.githubusercontent
 
 The installer checks SHA256SUMS for download errors. With a signed-in GitHub CLI that supports attestations, it also verifies the release workflow. A verification failure stops setup. Otherwise, if verification is unavailable, setup warns that it checked the checksum only. It asks before installing system packages and puts kirX in `~/.local/share/kirx`. Rerun the installer to finish an interrupted setup or repair a damaged download. It backs up edited generated configs and prints the backup paths. Open a new kitty and run `kirx doctor`. Use `kirx doctor --full` for live checks. If your shell cannot find kirX, add `~/.local/bin` to PATH.
 
-You need kitty 0.48+ (tested range 0.49.1–0.51.1) and Python 3. Git adds worktrees and change tracking. Install fzf for the terminal pickers. The left sidebar uses text when kitty's Python lacks Cairo, Pango or librsvg. New installs request pane cards on kitty 0.51.1+ with the drawn sidebar, native encoder and working shaders. Releases include shaders for 0.51.1. Other versions need `slangc`. Use `kirx settings off cards` to keep regular headers.
+You need kitty 0.48+ (tested range 0.49.1–0.51.1) and Python 3. Git adds worktrees and change tracking. Install fzf for the terminal pickers. The sidebar and card use Cairo first, then kirX’s Rust painter, then text. New installs request pane cards on kitty 0.51.1+ with the drawn sidebar, native encoder and working shaders. Releases include shaders for 0.51.1. Other versions need `slangc`. Use `kirx settings off cards` to keep regular headers.
 
 Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](https://kittymux.kitsunekode.in/docs/users/coming-from-tmux-zellij-or-rex)**. All docs: **[kittymux.kitsunekode.in](https://kittymux.kitsunekode.in)**.
 
@@ -247,7 +247,7 @@ says what runs there and wears the same mark. Jumping to a tab that needs you la
 The sidebar groups local tabs by project. The drawn sidebar lists Rex windows under their session name. A window open here appears once. Only remote sessions show a machine name. `ctrl+alt+shift+b` orders the same rows by
 activity instead: what needs you, then working, finished and the rest.
 
-Drawn as plain text (no cairo, a bar at the top or bottom, or `kirx settings off pxbar`) a row has a second line that says where it is:
+Drawn as plain text (neither painter available, a bar at the top or bottom, or `kirx settings off pxbar`) a row has a second line that says where it is:
 `project[:worktree]/inner  branch`. In a narrow bar the branch goes first, then the path; a long name is cut in the middle, never dropped.
 **Pane headers** carry the same line after the name (`nvim src/main.rs  alpha/src/ui  ⑂ main`). They show when a tab is split;
 `kirx headers always|splits|never` changes that, `ctrl+alt+shift+c` shows them for now, and `kirx settings off panetitle` hands them back to

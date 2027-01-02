@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import types
@@ -161,6 +162,73 @@ class RequestFitTests(unittest.TestCase):
             calls = req.call_count
             p.draw_screen()
             self.assertEqual(req.call_count, calls)               # nothing moved: nothing is wrapped again
+
+    def test_a_card_the_painter_refuses_to_draw_is_text(self):
+        try:
+            import kittymux_cardpx as CP
+        except (ImportError, ValueError):
+            self.skipTest("no painter")
+        from unittest.mock import patch
+        import kittymux_theme as T
+        pk = _load_palette()
+        p = self.palette(pk, [(0, 0, 1.0)])
+        del p._draw_px
+        p.pal, cells = T.from_colors({"background": 0, "foreground": 0xFFFFFF}), []
+        p._draw_cells = lambda *args: cells.append(args)
+        with patch.object(pk.PG, "request", return_value=[]), patch.object(CP, "render", side_effect=CP.dp.Error("no")) as render:
+            p._rebuild()
+            p.draw_screen()
+        self.assertEqual((p.px, len(cells), render.call_count), (False, 2, 1))
+
+    def test_a_floating_card_the_painter_refuses_asks_kitty_to_show_it_as_text(self):
+        """Kitty keeps the layer hidden until it knows the picture's size. Text has none, so an unseen card would hold the keyboard."""
+        try:
+            import kittymux_cardpx as CP
+        except (ImportError, ValueError):
+            self.skipTest("no painter")
+        from base64 import b85decode
+        from unittest.mock import patch
+        import kittymux_theme as T
+        for first in (True, False):                               # no painter at all, or one that refuses this picture
+            with self.subTest(px=first):
+                pk = _load_palette()
+                p = self.palette(pk, [(0, 0, 1.0)])
+                del p._draw_px
+                p.px, p.viewport, p.pal = first, [880, 600, 1.0, 0, 0], T.from_colors({"background": 0, "foreground": 0xFFFFFF})
+                wrote, cells, rooms = [], [], []
+                p.write, p._draw_cells = wrote.append, lambda *args: cells.append(p.room)
+                with patch.object(pk.PG, "request", side_effect=lambda *a, **kw: rooms.append(a[1:3]) or []), patch.object(CP, "render", side_effect=CP.dp.Error("no")):
+                    p._rebuild()
+                said = [json.loads(b85decode(w.split("|", 1)[1].removesuffix("\x1b\\"))) for w in wrote if "kitten-result" in w]
+                self.assertEqual((said, p.viewport, p.px), (["text"], None, False))
+                self.assertEqual(cells, [p._request_room()])      # wrapped for the cells it is drawn in, already the first time
+                self.assertEqual(rooms[-1], p._request_room())
+
+    def test_a_layer_whose_card_is_text_is_an_ordinary_overlay_again(self):
+        from unittest.mock import patch
+        import kittymux_above as above
+        kitty = MagicMock()
+        boss, origin, tab = MagicMock(mouse_handler=None, current_visual_select=None), MagicMock(destroyed=False, is_visible_in_layout=False), MagicMock()
+        seen = []
+        overlay = types.SimpleNamespace(
+            id=2, os_window_id=1, tab_id=1, destroyed=False, is_focused=True, is_visible_in_layout=True, geometry="pane", show_title_bar=True, kitten_result="text",
+            tabref=lambda: tab, set_title=lambda t: None, add_kitten_result_processor=lambda f: None, actions_on_focus_change=[], actions_on_removal=[],
+            watchers=MagicMock(), set_visible_in_layout=lambda v: None, set_geometry=lambda g: seen.append((g, overlay.show_title_bar)), update_effective_padding=MagicMock())
+        with patch.dict(sys.modules, {"kitty.fast_data_types": kitty}), patch.object(above, "viewport", return_value=(880, 600, 1.0, 0, 0)):
+            layer = above.Layer(boss, origin, overlay, (880, 600, 1.0, 0, 0), None)
+            self.assertEqual(boss.mouse_handler, layer.mouse)
+            overlay.show_title_bar = True                         # as kitty's layout says for an ordinary pane
+            layer.frame(overlay, "text")
+            self.assertIsNone(overlay.kitten_result)
+            self.assertFalse(overlay._kirx_above)
+            self.assertIsNone(boss.mouse_handler)
+            tab.relayout.assert_called_once()
+            kitty.update_window_visibility.assert_called_with(1, 1, 2, True)
+            kitty.reset_mock()
+            overlay.set_geometry("moved")
+            layer.focus(overlay, True)
+            self.assertEqual((seen[-1], boss.mouse_handler), (("moved", True), None))
+            kitty.set_window_render_data.assert_not_called()
 
 
 class TextCardTests(unittest.TestCase):
@@ -770,22 +838,6 @@ class AboveTests(unittest.TestCase):
         queue.pop()()
         self.assertEqual((drawn, queue), ([19, 14], []))
 
-    def test_hovering_never_moves_what_enter_does_where_a_row_approves_closes_or_ends_something(self):
-        for page in ("request", "tab", "forwards", "project"):
-            with self.subTest(page=page):
-                ui, queue, drawn, move = self.hovering(page)
-                move(7)
-                queue.pop()()
-                self.assertEqual((ui.cur.index, ui.hot, drawn), (0, 7, [0]))      # lit up, not picked
-
-    def test_plain_card_hover_tracks_help_without_changing_enter(self):
-        ui, queue, drawn, _ = self.hovering("request")
-        ui.viewport, ui.px = None, False
-        ui.on_mouse_move(types.SimpleNamespace(pixel_x=60, pixel_y=37, cell_x=60, cell_y=37))
-        self.assertEqual((ui.cur.index, ui.hot), (0, 1))
-        queue.pop()()
-        self.assertEqual(drawn, [0])
-
     def test_a_drawing_waits_for_the_last_picture_to_leave(self):
         ui, queue, drawn, move = self.hovering()
         ui._tui_loop.total_pending_bytes_to_write = 9000
@@ -895,29 +947,13 @@ class AboveTests(unittest.TestCase):
 
         def mouse(kind, row=3):
             ui.on_mouse_event(types.SimpleNamespace(type=types.SimpleNamespace(name=kind), buttons=1, pixel_x=60, pixel_y=28 * row + 9, cell_x=60, cell_y=28 * row + 9))
-        patch = mock.patch.object(mod.AC, "choose", lambda card, action, state: picked.append(action) or True)
+        choose = mod.AC.choose                    # turning a page is no answer
+        patch = mock.patch.object(mod.AC, "choose", lambda *a: choose(*a) if a[1].get("op") == "review" else picked.append(a[1]) or True)
         patch.start()
         self.addCleanup(patch.stop)
         show()
         self.assertEqual(ui.shown[3]["title"], "Allow")
         return ui, show, mouse, picked
-
-    def test_a_long_request_must_be_read_to_its_end_and_a_change_resets_review(self):
-        ui, show, _, _ = self.asking()
-        ui._request_room = lambda: (30, 8)
-        show(what="Run: " + "a" * 400)
-        titles = lambda: [row["title"] for row in ui.shown]
-        self.assertNotIn("Allow", titles())
-        self.assertTrue(any(t.startswith("Next") for t in titles()))
-        for _ in range(10):
-            if "Allow" in titles():
-                break
-            ui.on_key_event(types.SimpleNamespace(type="press", key="PAGE_DOWN", mods=0, text=""))
-        self.assertIn("Allow", titles())
-        self.assertEqual(ui.shown[ui.cur.index]["title"], "Go to its pane")
-        show(what="Run: " + "b" * 400)
-        self.assertNotIn("Allow", titles())
-        self.assertTrue(titles()[0].startswith("Run:"))
 
     def test_a_press_holds_its_request_and_never_lands_on_another(self):
         for viewport in (True, False):

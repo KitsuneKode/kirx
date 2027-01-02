@@ -1,7 +1,8 @@
 """One private question from a script or an approval, on the card: a command to approve, a line to type, or a choice.
 
 The command that asks waits at the other end of a socket (kittymux_channel). When it leaves, the card closes; when the card closes without
-an answer, it hears that at once. Every kind is drawn as a picture (kittymux_askpx, and the palette's list for a choice) or in text cells."""
+an answer, it hears that at once. Every kind is drawn as a picture (kittymux_askpx, and the palette's list for a choice), or in text cells when
+there is no painter or it refuses the picture."""
 import sys
 import time
 
@@ -10,7 +11,6 @@ from kittens.tui.loop import Loop, MouseButton
 from kittens.tui.operations import set_cursor_position, set_cursor_visible
 from kitty.key_encoding import EventType
 
-import kittymux_askpx as AP
 import kittymux_channel
 import kittymux_modal as M
 import kittymux_pages as PG
@@ -138,8 +138,13 @@ def _pick(base, request):
         def draw_screen(self):
             self._measure()
             self.heading = request["title"]
-            page = PG.Page("" if self.px else request["title"], "Search")
-            (self._draw_px if self.px else self._draw_cells)(page, "Enter Choose    Esc Cancel", "No matches")
+            keys = "Enter Choose    Esc Cancel", "No matches"
+            if self.px and self._draw_px(PG.Page("", "Search"), *keys) is False:
+                self.px = False
+            if not self.px:
+                if self.viewport:
+                    self._stop_floating()
+                self._draw_cells(PG.Page(request["title"], "Search"), *keys)
             self.drawn()
 
     return Pick
@@ -172,9 +177,15 @@ def _small(base):
                 import kittymux_cardpx as CP
                 self.res = self.res or CP.dp.Resources()
                 scale = self._scale()
-                card = self.picture(self._pixel_room(scale), scale)
-                self._place(card, scale)
-            else:
+                try:
+                    card = self.picture(self._pixel_room(scale), scale)
+                except CP.dp.Error:
+                    self.px = False                  # the same question in text, from here on
+                else:
+                    self._place(card, scale)
+            if not self.px:
+                if self.viewport:
+                    self._stop_floating()
                 self._cells()
             self.drawn()
 
@@ -192,6 +203,7 @@ def _small(base):
 
         def _cells(self):
             """The same card in text: `text(width, room)` gives its lines, each a list of spans, and its parts."""
+            self._text_kit()
             cols, rows, kit, bar = self.screen_size.cols, self.screen_size.rows, self.kit, self.pal.bar
             width = cols if cols < M.CARD_FULL_BELOW else min(M.PALETTE_MAX_COLS, cols - 4)
             lines, self.parts = self.text(width, rows - 2)
@@ -219,6 +231,7 @@ def _ask(base, request):
             self.line = Line()
 
         def picture(self, room, scale):
+            import kittymux_askpx as AP
             return AP.field(request["title"], self.line.text, self.line.at, self.pal, room, scale, self.res)
 
         def text(self, width, room):
@@ -226,7 +239,7 @@ def _ask(base, request):
             wide = max(8, width - 5)
             if len(before) > wide * 3 // 4:
                 before = before[len(before) - wide * 3 // 4:]
-            return [[self.span(t.rstrip(), bold=True)] for t in AP.fold(request["title"], width - 4)] + [[], [self.span(before + "▏" + after)]], ()
+            return [[self.span(t.rstrip(), bold=True)] for t in P.fold(request["title"], width - 4)] + [[], [self.span(before + "▏" + after)]], ()
 
         def on_text(self, text, in_bracketed_paste=False):
             if self.ready():
@@ -263,24 +276,26 @@ def _approve(base, request):
         chosen, top, last, page_lines, seen = "no", 0, 0, 1, False
 
         def picture(self, room, scale):
+            import kittymux_askpx as AP
             card = AP.review(request["title"], request["line"], request["command"], request["facts"], request["yes"], "Cancel", self.pal, room, scale,
                              chosen=self.chosen, hot=self.hot, pressed=self.pressed if self.pressed == self.hot else None, scroll=self.top, resources=self.res)
             self._shown(card.scroll, card.last, card.page)
             return card
 
         def text(self, width, room):
+            from kittymux_requests import visible
             inner, p = width - 4, self.pal
-            head = [[self.span(t.rstrip(), bold=True)] for t in AP.fold(request["title"], inner)]
-            head += [[self.span(t.rstrip(), p.muted)] for t in AP.fold(request["line"], inner)] + [[]]
-            code = [[self.span(t)] for t in AP.fold(request["command"], inner)]
-            facts = [[self.span(t.rstrip(), p.muted)] for fact in request["facts"] for t in AP.fold(fact, inner)]
+            head = [[self.span(t.rstrip(), bold=True)] for t in P.fold(request["title"], inner)]
+            head += [[self.span(t.rstrip(), p.muted)] for t in P.fold(request["line"], inner)] + [[]]
+            code = [[self.span(t)] for t in P.fold(visible(request["command"]), inner)]
+            facts = [[self.span(t.rstrip(), p.muted)] for fact in request["facts"] for t in P.fold(fact, inner)]
             shown = min(len(code), room - len(head) - len(facts) - 4)
             if shown < min(len(code), 3):
                 code, facts = code + [[]] + facts, []
                 shown = max(1, min(len(code), room - len(head) - 4))
             self._shown(min(self.top, len(code) - shown), len(code) - shown, shown)
             lines = head + code[self.top:self.top + shown]
-            lines.append([self.span(AP.span(self.top, shown, len(code)), p.faint, low=3.0)] if self.last else [])
+            lines.append([self.span(P.span(self.top, shown, len(code)), p.faint, low=3.0)] if self.last else [])
             if facts:
                 lines += facts + [[]]
             buttons, parts, x = [], [], 0

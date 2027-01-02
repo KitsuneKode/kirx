@@ -161,6 +161,16 @@ class MuxAskTests(unittest.TestCase):
         self.assertEqual(json.loads(what.removeprefix("Run (JSON): ")), command)
         self.assertIn(r"\u001b", what)
 
+    def test_characters_that_do_not_show_are_written_out(self):
+        for code in (0x202E, 0x200B, 0x3164, 0x115F, 0x2800, 0xFE0F, 0xA0, 0xE0100):
+            _, what = Q._describe({"tool_name": "Bash", "tool_input": {"command": f"rm {chr(code)}x"}}, "claude")
+            self.assertTrue(what.startswith("Run (JSON): ") and what.isascii(), what)
+        _, what = Q._describe({"tool_name": "Write", "tool_input": {"file_path": "/srv/a\u3164b", "content": "x"}}, "claude")
+        self.assertTrue(what.startswith("Write: /srv/a⟨U+3164⟩b "), what)
+        for same in ("echo 日本語 ñ → ok", "rm -rf שלום/x"):
+            self.assertEqual(Q.visible(same), same)
+            self.assertEqual(Q.in_order(same).replace("\u200e", ""), same)
+
     def test_control_characters_or_odd_ids_are_not_offered(self):
         for payload in ({"tool_name": "Bash", "tool_input": {"command": "echo a\recho b"}},
                         {"tool_name": "Bash", "tool_input": {"command": "echo \x1b[2Jhidden"}},

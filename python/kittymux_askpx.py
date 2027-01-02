@@ -5,12 +5,10 @@ from __future__ import annotations
 
 import math
 from typing import NamedTuple
-import unicodedata
-
-import cairo
 
 import kittymux_barpx as B
 import kittymux_cardpx as CP
+import kittymux_palette as P
 import kittymux_paint as dp
 import kittymux_theme as th
 
@@ -71,8 +69,8 @@ def render(title: str, line: str, yes: str, no: str, pal, room_w: float, scale: 
         each, step = room, BUTTON_H + BUTTON_GAP
         extra += step
     w, h = max(1, round(width * s)), max(1, round((HEIGHT + extra) * s))
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-    pt = dp.Painter(cairo.Context(surf), s, pal, resources)
+    surf = dp.Surface(w, h)
+    pt = dp.Painter(dp.Canvas(surf), s, pal, resources)
     base = CP.surface(pt, width, HEIGHT + extra)
     B._faded(pt, PAD, TITLE_Y, title, T_TITLE, pal.text, room, family=B.UI, weight=B.MEDIUM)
     for i, text in enumerate(lines):
@@ -114,34 +112,25 @@ def _buttons(pt, width, y, no, yes, chosen, hot, pressed, base, stacked=False) -
     return tuple(hits)
 
 
-def cells(char: str) -> int:
-    return 2 if unicodedata.east_asian_width(char) in "WF" else 0 if unicodedata.combining(char) else 1
-
-
-def fold(text: str, columns: int) -> list[str]:
-    """`text` in lines of at most `columns` cells, broken after a space where there is one. Every character stays, spaces too."""
-    out, line, used = [], "", 0
-    for char in text:
-        if char != " " and used + cells(char) > max(2, columns):       # a space may hang over the edge, where it does not show
-            cut = line.rfind(" ") + 1 or len(line)
-            out.append(line[:cut])
-            line = line[cut:]
-            used = sum(map(cells, line))
-        line += char
-        used += cells(char)
-    return out + [line]
-
-
 def _wrap(pt, text, room, lines, size=B.T_META, **kw) -> list[str]:
-    """B.wrap, with a word that is wider than the card, such as a long path, broken rather than cut."""
-    words = []
-    for word in text.split():
-        while len(word) > 1 and pt.text_w(word, size, family=B.UI, **kw) > room:
-            fits = next((n for n in range(len(word) - 1, 1, -1) if pt.text_w(word[:n], size, family=B.UI, **kw) <= room), 1)
-            words.append(word[:fits])
-            word = word[fits:]
-        words.append(word)
-    return B.wrap(pt, " ".join(words), room, lines, size, **kw)
+    """`text` in at most `lines` lines, broken between words, and inside a word that is wider than the card, such as a long path."""
+    fits = lambda part: pt.text_w(part, size, family=B.UI, **kw) <= room             # noqa: E731
+    out, words = [""], text.split()
+    while words:
+        word = words.pop(0)
+        longer = f"{out[-1]} {word}".strip()
+        if fits(longer) or not out[-1] and len(word) == 1:
+            out[-1] = longer
+        elif not out[-1]:
+            cut = next((n for n in range(len(word) - 1, 1, -1) if fits(word[:n])), 1)
+            words[:0] = [word[:cut], word[cut:]]
+        elif len(out) == lines:
+            out[-1] = " ".join([longer, *words])             # the last one keeps the rest, and fades
+            break
+        else:
+            out.append("")
+            words.insert(0, word)
+    return out
 
 
 class Review(NamedTuple):
@@ -157,8 +146,8 @@ class Review(NamedTuple):
 def _start(width, height, s, pal, resources):
     """(surface, painter, body colour) of an empty card in whole pixels, so that no edge is cut."""
     w, h = max(1, math.floor(width * s)), max(1, math.ceil(height * s))
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-    pt = dp.Painter(cairo.Context(surf), s, pal, resources)
+    surf = dp.Surface(w, h)
+    pt = dp.Painter(dp.Canvas(surf), s, pal, resources)
     return surf, pt, CP.surface(pt, w / s, h / s)
 
 
@@ -167,20 +156,21 @@ def _width(room_w, s, want):
 
 
 def _measure(s, pal, resources):
-    return dp.Painter(cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)), s, pal, resources)
+    return dp.Painter(dp.Canvas(dp.Surface(1, 1)), s, pal, resources)
 
 
 def review(title: str, line: str, command: str, facts, yes: str, no: str, pal, room, scale: float, *, chosen: str = "no", hot=None,
            pressed=None, scroll: int = 0, resources=None) -> Review:
     """The card for a command: what it will do, all of the command, what it is given, and the two answers. In a low window the facts
     scroll together with the command. `room`: (width, height) in device px."""
+    from kittymux_requests import visible
     s, width = scale, _width(room[0], scale, REVIEW_WIDTH)
     pt, inner = _measure(s, pal, resources), max(1, width - 2 * PAD)
     titles = _wrap(pt, title, inner, TITLE_LINES, T_TITLE, weight=B.MEDIUM)
     lines = _wrap(pt, line, inner, 3)
     char = pt.text_w("0" * 20, B.T_META, family=dp.MONO_FONT) / 20
     columns = int((inner - 2 * CODE_PAD_X) / char)
-    code = [(text, True) for text in fold(command, columns)]
+    code = [(text, True) for text in P.fold(visible(command), columns)]
     notes = [_wrap(pt, fact, inner, 9) for fact in facts]
     code_y = TITLE_Y + (len(titles) - 1) * TITLE_STEP + LINE_Y - TITLE_Y + (len(lines) - 1) * LINE_STEP + LINE_STEP / 2 + CODE_GAP
     notes_h = sum(len(n) * LINE_STEP + FACT_GAP for n in notes)
@@ -209,13 +199,16 @@ def review(title: str, line: str, command: str, facts, yes: str, no: str, pal, r
     pt.fill_rrect(PAD, code_y, inner, box_h, CODE_R, *pt.veil(CODE_SURFACE))
     for n, (text, mono) in enumerate(code[scroll:scroll + shown]):
         cy = code_y + CODE_PAD_Y + (n + 0.5) * CODE_STEP
-        pt.text(PAD + CODE_PAD_X, cy, text, B.T_META, pal.text if mono else quiet, family=dp.MONO_FONT if mono else B.UI, plain=mono)
+        if mono:
+            pt.whole(PAD + CODE_PAD_X, cy, text, B.T_META, pal.text, inner - 2 * CODE_PAD_X, family=dp.MONO_FONT)
+        else:
+            pt.text(PAD + CODE_PAD_X, cy, text, B.T_META, quiet, family=B.UI)
     hits = []
     if last:
         thumb = max(CP.SCROLLBAR_MIN_H, box_h * shown / len(code))
         top = code_y + (box_h - thumb) * scroll / last
         pt.fill_rrect(PAD + inner - CP.SCROLLBAR_INSET - CP.SCROLLBAR_W, top, CP.SCROLLBAR_W, thumb, CP.SCROLLBAR_W / 2, *pt.veil(CP.SCROLLBAR_ALPHA))
-        pt.text(PAD, code_y + box_h + LINE_STEP - 2, span(scroll, shown, len(code)), B.T_META, quiet, family=B.UI, tnum=True)
+        pt.text(PAD, code_y + box_h + LINE_STEP - 2, P.span(scroll, shown, len(code)), B.T_META, quiet, family=B.UI, tnum=True)
         hits.append((round(PAD * s), round(code_y * s), round((PAD + inner) * s), round((code_y + box_h + MORE_H) * s), "more"))
     y = code_y + box_h + after
     for note in notes:
@@ -227,15 +220,11 @@ def review(title: str, line: str, command: str, facts, yes: str, no: str, pal, r
     return Review(B._png(surf), surf.get_width(), surf.get_height(), tuple(hits), scroll, last, shown)
 
 
-def span(scroll: int, shown: int, count: int) -> str:
-    return f"Lines {scroll + 1} to {scroll + shown} of {count}"
-
-
 def field(title: str, text: str, caret: int, pal, room, scale: float, resources=None) -> Ask:
     """A question and the one line you answer it on. The text slides so that the caret is always in it."""
     s, width = scale, _width(room[0], scale, REVIEW_WIDTH)
     pt, inner = _measure(s, pal, resources), max(1, width - 2 * PAD)
-    titles = B.wrap(pt, title, inner, TITLE_LINES, T_TITLE, weight=B.MEDIUM)
+    titles = _wrap(pt, title, inner, TITLE_LINES, T_TITLE, weight=B.MEDIUM)
     top = TITLE_Y + (len(titles) - 1) * TITLE_STEP + TITLE_STEP / 2 + FIELD_GAP
     surf, pt, _base = _start(width, top + FIELD_H + FIELD_FOOT, s, pal, resources)
     for n, line in enumerate(titles):
@@ -245,20 +234,16 @@ def field(title: str, text: str, caret: int, pal, room, scale: float, resources=
     whole = pt.text_w(text, T_TITLE, family=B.UI) if text else 0
     at = pt.text_w(text[:caret], T_TITLE, family=B.UI) if caret else 0
     slide = min(max(0, whole + CP.CARET_W + CP.CARET_AFTER - wide), max(0, at - wide * 0.7))
-    cr = pt.cr
-    cr.push_group()
     if text:
-        pt.text(left - slide, cy, text, T_TITLE, pal.text, family=B.UI)
-    cr.pop_group_to_source()
-    ends = cairo.LinearGradient(left * s, 0, (left + wide) * s, 0)
-    ends.add_color_stop_rgba(0, 0, 0, 0, 0 if slide > 0 else 1)
-    ends.add_color_stop_rgba(min(.5, FIELD_PAD / wide), 0, 0, 0, 1)
-    ends.add_color_stop_rgba(max(.5, 1 - FIELD_PAD / wide), 0, 0, 0, 1)
-    ends.add_color_stop_rgba(1, 0, 0, 0, 0 if whole - slide > wide else 1)
-    cr.save()
-    cr.rectangle(math.floor(left * s), top * s, math.ceil(wide * s), FIELD_H * s)
-    cr.clip()
-    cr.mask(ends)
-    cr.restore()
+        # Each half fades towards its own end, where there is more of the text past it.
+        cr, lo, edge, half = pt.cr, pt.layout(text, T_TITLE, family=B.UI), min(FIELD_PAD, wide / 2), math.floor((left + wide / 2) * s)
+        x, y = (left - slide) * s, cy * s - pt.size(lo)[1] / 2
+        for start, end, more, fade in ((math.floor(left * s), half, slide > 0, (left + edge, left)),
+                                       (half, math.ceil((left + wide) * s), whole - slide > wide, (left + wide - edge, left + wide))):
+            cr.save()
+            cr.rectangle(start, top * s, end - start, FIELD_H * s)
+            cr.clip()
+            pt.show(lo, x, y, pal.text, fade=tuple(v * s for v in fade) if more else None)
+            cr.restore()
     pt.fill_rrect(left + at - slide + (CP.CARET_AFTER if caret else 0), cy - CP.CARET_H_PALETTE / 2, CP.CARET_W, CP.CARET_H_PALETTE, CP.CARET_R, pal.text)
     return Ask(B._png(surf), surf.get_width(), surf.get_height(), ())

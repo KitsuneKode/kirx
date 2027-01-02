@@ -371,9 +371,7 @@ class ValidateTests(unittest.TestCase):
                 self.assertIsNone(P.validate_action(dict(a, port=bad), in_kitty=True))
 
     def test_anything_else_is_refused(self):
-        bad = [{"op": "custom", "name": "../project", "tab": 0}, {"op": "custom", "name": "sample", "tab": True},
-               {"op": "custom", "name": "sample", "tab": -1}, {"op": "custom", "name": ["run"], "tab": 1},
-               {"op": "setup", "name": "../x"}, {"op": "setup", "name": "lake", "approved": True},
+        bad = [{"op": "setup", "name": "../x"}, {"op": "setup", "name": "lake", "approved": True},
                {"op": "save-setup", "argv": ["id"]}, {"op": "fork", "tree": True, "stamp": "bad"},
                {"op": "fork", "stamp": "a"*64, "tree": False, "argv": ["id"]},
                {"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},

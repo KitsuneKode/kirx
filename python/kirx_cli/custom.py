@@ -18,6 +18,7 @@ import kittymux_git
 import kittymux_journal
 import kittymux_modal
 import kittymux_palette
+from kittymux_requests import visible
 from . import CLI_PATH, action_files as files, action_keys, action_runner
 from .common import CFG, STATE
 from .questions import CANCEL, NO_KITTY, OPEN_S, ask_card
@@ -173,7 +174,7 @@ def review(a, cwd="", changed=False):
     if elsewhere:
         facts.append("Program: " + ", ".join(map(tilde, elsewhere)))
     title = f'{a["title"]} changed. Run it?' if changed else f'Run {a["title"]}?'
-    return dict(kind="approve", title=title, line=RUNS[a["show"]], command=shlex.join(a["argv"]), facts=facts, yes="Approve and run")
+    return dict(kind="approve", title=visible(title), line=RUNS[a["show"]], command=shlex.join(a["argv"]), facts=[*map(visible, facts)], yes="Approve and run")
 
 
 def launch(sock, a, snapshot, ctx):

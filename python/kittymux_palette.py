@@ -175,6 +175,24 @@ def wide(text: str) -> int:
     return sum(0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
 
 
+def fold(text: str, columns: int) -> list[str]:
+    """`text` in lines of at most `columns` cells, broken after a space where there is one. Every character stays, spaces too."""
+    out, line, used = [], "", 0
+    for char in text:
+        if char != " " and used + wide(char) > max(2, columns):       # a space may hang over the edge, where it does not show
+            cut = line.rfind(" ") + 1 or len(line)
+            out.append(line[:cut])
+            line = line[cut:]
+            used = wide(line)
+        line += char
+        used += wide(char)
+    return out + [line]
+
+
+def span(scroll: int, shown: int, count: int) -> str:
+    return f"Lines {scroll + 1} to {scroll + shown} of {count}"
+
+
 def _text(value, limit: int = TITLE_MAX) -> str:
     return kittymux_place.clean(str(value if value is not None else ""))[:limit]
 

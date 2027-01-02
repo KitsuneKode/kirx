@@ -34,7 +34,7 @@ New installs select the left sidebar and request cards. Kitty keeps regular head
 | Approval and script questions | One question, the command in full, two buttons | The close question’s card, 330 px wide and narrower in a small pane: “Run Deploy preview?”, one line of what it will do, the command in the terminal’s font without ligatures, then plain facts. Cancel is chosen first and there is no colour, since nothing here waits on an agent. A long command scrolls in its own box, with “Lines 1 to 8 of 30” under it, and its end has to be shown before it can be approved. `kirx ask` is its title and one field. `kirx pick` is its title over the palette’s field and rows |
 | Hover on rows that close, approve or end something | Never changes what Enter does | The row under the pointer gets a soft fill and shows its help. The chosen one keeps its own fill. Everywhere else the pointer moves the selection |
 | Port forwards | Open a localhost link in the remote pane | Both Rex viewers open remote web links through a loopback listener. Slow and failed opens use a quiet desktop notice with the port. Reported ports follow the folder in the header and appear in the palette. Port forwards uses the 330 px card with Enter to open and Delete to stop. |
-| Long permission request | Every character before Allow | Page Down and Page Up turn pages. The final page offers Allow. A changed request returns to the first page. |
+| Long permission request | Every character before Allow | Page Down and Page Up turn pages. The final page offers Allow. A changed request returns to the first page. A character that would not show is written out, such as ⟨U+202E⟩. |
 | One agent's page | The whole request, then what you can do, the harmless choice first | On the 520 pt card: the request and its folder in the code font, then **Go to its pane**, and below it **Allow** and **Deny**, **Deny** and **Allow and deny from here**, or **Reply**, only when they work. The line at the foot says what the picked row does, or why there is no Allow. After a pick it says what happened, alone. The reply page shows all you typed, wrapped, with the caret at the end |
 | Named setups and forks | Search the palette | Search by setup name or save a tab from Projects. Identified conversations show separate rows for shared files and a new worktree. |
 | Ideas | A checklist beside the current pane with clickable agent destinations | Palette action and local pane with 28 px rows, live theme colours, agent tiles and a text fallback. The palette and pane header share a list icon. The pane header names Ideas and its project. The board shows nonzero selections and adds a position only for scrolling lists. Each agent button says **Put in Claude's prompt** with the tab title beside it, or under it when the pane is narrow. After a press that row says **In Claude's prompt**, or why nothing was pasted, with **Go there** under it, and no row moves. The footer shows what happened or the keys, on two lines when narrow. Long text fades in the picture and ends in an ellipsis in text. No Rex dependency. |
@@ -65,7 +65,7 @@ A size is a named constant in the module that draws it, never a number in a draw
 
 ## Colour and marks
 
-- Every colour is a token of the live kitty theme with a checked contrast (`kittymux_theme`). Nothing is a fixed palette. Icon tiles are the exception: a tile carries its program's colour (`assets/logos/`, provenance and brand guideline links in `assets/logos/sources.json`). Programs without a logo wear the neutral shell tile; pane headers keep plain monochrome marks.
+- Every colour is a token of the live kitty theme with a checked contrast (`kittymux_theme`). Nothing is a fixed palette. Icon tiles are the exception: a tile carries its program's colour (`assets/logos/`, provenance and brand guideline links in `assets/logos/sources.json`). Missing or damaged logos use the neutral shell tile. The Rust painter uses an empty box when no font has a character. Both painters use the same interface font list for the sidebar and card. Pane headers keep plain monochrome marks.
 - Text has three strengths: text, muted, faint.
 - The accent means one thing: something needs you. Red means a failure, green that something finished. A tile's colour never says anything about state, and a tile never moves on hover, press, or state change.
 - A state can be read without colour, because each has its own shape:
@@ -90,7 +90,7 @@ The compiled cards encoder writes the sidebar as a lossless RGBA PNG. Header cov
 
 **Quiet at rest.** A picture is made again only when what it shows, its colours or its size changed. Motion belongs to a shader, starts from something you did, is short, and ends. Nothing repaints the window while nothing happens.
 
-**Text twins.** The sidebar and the card have a version in text cells for when cairo is missing or the drawing is off. It has to stay complete and correct. It does not have to have tiles, cards or buttons, and it never holds the drawn version back.
+**Text twins.** The sidebar and the card have a version in text cells for when nothing can draw (no cairo, and no library of kirX's own) or the drawing is off. It has to stay complete and correct. It does not have to have tiles, cards or buttons, and it never holds the drawn version back.
 
 ## Limits of stock kitty
 

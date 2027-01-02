@@ -273,6 +273,24 @@ def _available(directory, pid, wid):
         return False
 
 
+# Printable for Python, and still nothing on a screen, or what looks like a space and is none: fillers, joiners, variation selectors, an empty Braille cell.
+_HIDDEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
+_RTL_WORD = re.compile("[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\U00010800-\U00010fff\U0001e800-\U0001efff]+")
+
+
+def visible(text: str) -> str:
+    """`text` with every character that would not show, or would turn the line around, written as ⟨U+202E⟩. Ask this before the text is wrapped."""
+    if text.isascii() and text.isprintable():
+        return text
+    return "".join(c if c.isprintable() and not _HIDDEN.match(c) else f"⟨U+{ord(c):04X}⟩" for c in text)
+
+
+def in_order(text: str) -> str:
+    """One line for a painter, which reads right-to-left words together with what stands between them: each such word keeps to itself, so that the
+    words and signs of a command stand in the order they run."""
+    return "\u200e" + _RTL_WORD.sub("\\g<0>\u200e", text) if _RTL_WORD.search(text) else text
+
+
 def _describe(payload, agent):
     tool, args = payload["tool_name"], payload["tool_input"]
     if not isinstance(args, dict) or payload.get("hook_event_name", "PermissionRequest") != "PermissionRequest":
@@ -286,7 +304,7 @@ def _describe(payload, agent):
         if not isinstance(command, str) or not command.strip() or "\0" in command:
             raise Stale
         # An escaped command is labelled, so a literal backslash-n is distinct from a newline.
-        what = "Run: " + command if command.isprintable() else "Run (JSON): " + json.dumps(command)
+        what = "Run: " + command if visible(command) == command else "Run (JSON): " + json.dumps(command)
         rest = {k: v for k, v in args.items() if k not in ("command", "description")}
     elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch"):
         field = next(k for k in ("file_path", "notebook_path", "path") if args.get(k))
@@ -300,6 +318,9 @@ def _describe(payload, agent):
         raise Stale(f"Request has {len(what)} characters after escaping. The card allows 2000. Answer in the pane.")
     if not what.isprintable():
         raise Stale
+    what = visible(what)
+    if len(what) > 2000:
+        raise Stale("Request is too long with its hidden characters shown. Answer in the pane.")
     return tool, what
 
 

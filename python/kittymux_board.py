@@ -750,17 +750,16 @@ TITLE_ROOM = 90
 
 
 def draw(view, width, height, scale, pal):
-    import cairo
     import kittymux_cardpx as card
     import kittymux_paint as paint
-    from kittymux_barpx import _faded
+    from kittymux_barpx import _faded, _png
 
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
-    pt = paint.Painter(cairo.Context(surface), scale, pal)
+    surface = paint.Surface(width, height)
+    pt = paint.Painter(paint.Canvas(surface), scale, pal)
     hits = []
     w, h = width / scale, height / scale
     head, step, foot = card.HEAD_H, card.PALETTE_ROW_H, card.PALETTE_FOOT_H
-    bold = paint.Pango.Weight.SEMIBOLD
+    bold = paint.SEMIBOLD
     notes = footer(view, w-2*PAD, lambda text: pt.text_w(text, META))
     beside = w - 2*PAD - paint.TILE_SIZE - 5*GAP - max((pt.text_w(PUT.format(AGENTS[b.icon][0]), BODY, weight=bold) for b in view.buttons), default=0)
     second = 0 if beside >= TITLE_ROOM else META + 4    # a title with no room beside the action gets its own line
@@ -852,9 +851,22 @@ def draw(view, width, height, scale, pal):
     rule(h-foot)
     for i, note in enumerate(notes):
         pt.text(PAD, h-foot/2 + (i - (len(notes)-1)/2) * (META+4), note, META, pal.muted)
-    out = io.BytesIO()
-    surface.write_to_png(out)
-    return out.getvalue(), hits
+    return _png(surface), hits
+
+
+def picture(view, size, pal):
+    """The pane as (PNG, hits), or None when it is too small for one or nothing here can draw it: then it is text."""
+    try:
+        import kittymux_cardpx as card
+    except (ImportError, ValueError):
+        return None
+    scale = card.scale_for(size.cell_height)
+    if size.width < 260*scale or size.height < 240*scale:
+        return None
+    try:
+        return draw(view, size.width, size.height, scale, pal)
+    except card.dp.Error:
+        return None
 
 
 def image(png):

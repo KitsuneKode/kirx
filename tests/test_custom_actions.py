@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import signal
 import socket
@@ -11,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -579,7 +581,7 @@ class Cards(unittest.TestCase):
         try:
             import kittymux_askpx  # noqa: F401
         except (ImportError, ValueError):
-            self.skipTest("no cairo")
+            self.skipTest("no painter")
         from tests.test_modal import _load_palette
         self.mod = _load_palette()
         self.Q = _load_palette("kittymux_question")
@@ -658,12 +660,12 @@ class Cards(unittest.TestCase):
         self.assertEqual(ui.answer, "ne tXw")
 
     def test_a_command_folds_without_losing_a_character(self):
-        import kittymux_askpx as AP
+        import kittymux_palette as P
         for text in ("sh -c 'echo one   two; rm -rf x'", "a" * 95 + " end", "日本語 " * 12, ""):
             for width in (2, 7, 20, 200):
-                lines = AP.fold(text, width)
+                lines = P.fold(text, width)
                 self.assertEqual("".join(lines), text)
-                self.assertLessEqual(max(sum(map(AP.cells, line.rstrip())) for line in lines), max(2, width))
+                self.assertLessEqual(max(P.wide(line.rstrip()) for line in lines), max(2, width))
 
     def test_the_approval_card_shows_the_end_and_keeps_its_buttons_in_any_window(self):
         import kittymux_askpx as AP
@@ -678,15 +680,140 @@ class Cards(unittest.TestCase):
                 self.assertEqual(last.scroll, last.last)
                 self.assertEqual([h[4] for h in first.hits], ["more", "no", "yes"])
                 self.assertTrue(all(h[2] <= first.width and h[3] <= first.height for h in first.hits))
-                import cairo
-                import io
-                picture = cairo.ImageSurface.create_from_png(io.BytesIO(first.png))
+                from tests.pictures import read_png
+                picture = read_png(first.png)
                 pixel = lambda y: bytes(picture.get_data()[y * picture.get_stride() + first.width // 2 * 4:][:4])           # noqa: E731,B023
                 self.assertEqual(pixel(0), pixel(first.height - 1))                                  # the lower border is whole
                 approve = first.hits[-1]
                 pt = AP._measure(scale, pal, None)
                 self.assertGreaterEqual((approve[2] - approve[0]) / scale + 1, min(first.width / scale - 2 * AP.PAD,
                                                                                          AP._need(pt, "Approve and run")))      # never "Approve a…"
+
+    def text_card(self, ui, refuse):
+        """What is on screen after the painter refused the picture (`refuse`), or where there never was one."""
+        import types
+        import kittymux_askpx as AP
+        import kittymux_cardpx as CP
+        import kittymux_theme as T
+        del ui.draw_screen
+        out, no = [], CP.dp.Error("no")
+        ui.px, ui.viewport, ui.pal, ui.seen = refuse, [800, 640, 1, 0, 0], T.from_colors({"background": 0, "foreground": 0xFFFFFF}), False
+        ui.screen_size = types.SimpleNamespace(cols=60, rows=18, cell_width=10, cell_height=20, width=600, height=360)
+        ui.write, ui.flush, ui.font_pt = lambda s: out.append(s if isinstance(s, str) else s.decode()), lambda: None, 12
+        with patch.object(CP, "render", side_effect=no), patch.object(AP, "review", side_effect=no), patch.object(AP, "field", side_effect=no):
+            ui._relist()
+            ui.draw_screen()
+        self.assertEqual((ui.px, ui.viewport), (False, None))
+        return re.sub(r"\x1b\[[0-9;:]*m", "", "".join(out))
+
+    def test_a_question_the_painter_refuses_is_asked_in_text(self):
+        for refuse in (True, False):
+            for request, words in ((dict(kind="ask", title="Branch name"), "Branch name"), (dict(kind="pick", title="Which one?", choices=["one", "two"]), "two"),
+                                   (dict(kind="approve", title="Run it?", line="Runs as you.", command="rm \u202e\u3164x", facts=["Folder: ~"], yes="Approve and run"), "rm ⟨U+202E⟩⟨U+3164⟩x")):
+                with self.subTest(kind=request["kind"], refuse=refuse):
+                    ui = self.card(**request)
+                    shown = self.text_card(ui, refuse)
+                    self.assertIn(words, shown)
+                    self.assertNotIn("\u202e", shown)
+                    if request["kind"] == "approve":
+                        self.assertIn("Approve and run", shown)
+                        self.assertEqual((ui.seen, ui.chosen), (True, "no"))
+
+    def test_a_long_command_in_text_is_read_to_its_end_before_it_is_approved(self):
+        ui = self.card(kind="approve", title="Run it?", line="Runs as you.", command="echo part; " * 200 + "the-end", facts=[], yes="Approve and run")
+        self.assertNotIn("the-end", self.text_card(ui, True))
+        self.assertFalse(ui.seen)
+        ui.armed = time.monotonic() - 1
+        self.key(ui, "TAB")
+        self.key(ui, "ENTER")
+        self.assertEqual((ui.seen, ui.answer), (False, None))              # the end is asked for, and not on screen yet
+        ui.draw_screen()
+        self.key(ui, "ENTER")
+        self.assertEqual((ui.seen, ui.answer), (True, 1))
+
+    def above(self):
+        from tests.test_modal import AboveTests
+        card = AboveTests()
+        self.addCleanup(card.doCleanups)
+        return card
+
+    def test_hovering_never_moves_what_enter_does_where_a_row_approves_closes_or_ends_something(self):
+        for page in ("request", "tab", "forwards", "project"):
+            with self.subTest(page=page):
+                ui, queue, drawn, move = self.above().hovering(page)
+                move(7)
+                queue.pop()()
+                self.assertEqual((ui.cur.index, ui.hot, drawn), (0, 7, [0]))      # lit up, not picked
+
+    def test_plain_card_hover_tracks_help_without_changing_enter(self):
+        ui, queue, drawn, _ = self.above().hovering("request")
+        ui.viewport, ui.px = None, False
+        ui.on_mouse_move(SimpleNamespace(pixel_x=60, pixel_y=37, cell_x=60, cell_y=37))
+        self.assertEqual((ui.cur.index, ui.hot), (0, 1))
+        queue.pop()()
+        self.assertEqual(drawn, [0])
+
+    def test_a_long_request_must_be_read_to_its_end_and_a_change_resets_review(self):
+        ui, show, _, _ = self.above().asking()
+        ui._request_room = lambda: (30, 8)
+        show(what="Run: " + "a" * 400)
+        titles = lambda: [row["title"] for row in ui.shown]
+        self.assertNotIn("Allow", titles())
+        self.assertTrue(any(t.startswith("Next") for t in titles()))
+        for _ in range(10):
+            if "Allow" in titles():
+                break
+            ui.on_key_event(SimpleNamespace(type="press", key="PAGE_DOWN", mods=0, text=""))
+        self.assertIn("Allow", titles())
+        self.assertEqual(ui.shown[ui.cur.index]["title"], "Go to its pane")
+        show(what="Run: " + "b" * 400)
+        self.assertNotIn("Allow", titles())
+        self.assertTrue(titles()[0].startswith("Run:"))
+
+    def request_page(self):
+        import types
+        p = self.mod.Palette("request", {})
+        p.px, p.font_pt, p.flush = True, 14.5, lambda: None
+        p.screen_size = types.SimpleNamespace(cols=80, rows=24, cell_width=11, cell_height=25, width=880, height=600)
+        self.addCleanup(setattr, self.mod, "_window_placement", self.mod._window_placement)
+        self.mod._window_placement = lambda _wide: (0, 0, 1.0)
+        return p
+
+    def test_an_answer_page_the_painter_refuses_is_read_in_text_and_allowed_at_its_end(self):
+        """Never an empty card, and no Allow before the last word: the text page wraps the request again for its own size."""
+        import kittymux_cardpx as CP
+        import kittymux_theme as T
+        p = self.request_page()
+        p.pal, wrote = T.from_colors({"background": 0, "foreground": 0xFFFFFF}), []
+        p.write = lambda s: wrote.append(s if isinstance(s, str) else s.decode())
+        held = {"agent": "claude", "what": "Run: start \u202e\u3164" + "word " * 300 + "the-end", "cwd": "/srv/web", "id": "0" * 16}
+        p.data["request"] = {"offer": {"agent": "claude", "request": held, "menu": "", "state": "waiting"}, "plan": None, "since": 0.0}
+        p.arg = {"id": "1", "body": "", "pid": 1, "w": "1", "agent": "claude", "tab": "claude"}
+        with patch.object(CP, "render", side_effect=CP.dp.Error("no")):
+            p._rebuild()
+        seen = lambda: re.sub(r"\x1b\[[0-9;:]*m", "", "".join(wrote))                     # noqa: E731
+        offered = lambda: [it["title"] for it in p.shown if it["action"]]                 # noqa: E731
+        self.assertFalse(p.px)
+        for words in ("Claude", "start ⟨U+202E⟩⟨U+3164⟩word", "Go to its pane", "Next page"):
+            self.assertIn(words, seen())
+        self.assertNotIn("Allow", offered())
+        self.assertEqual(p.shown[p.cur.index]["title"], "Go to its pane")
+        for _ in range(60):
+            if not any(t.startswith("Next page") for t in offered()):
+                break
+            self.assertNotIn("Allow", offered())
+            p.data["request"]["page"] = p.data["request"].get("page", 0) + 1
+            wrote.clear()
+            p._rebuild()
+        self.assertIn("Allow", offered())
+        self.assertIn("in /srv/web", seen())
+
+    def test_the_card_names_an_agent_as_the_sidebar_does(self):
+        for agent, tab, words in (("claude", "claude", "Claude"), ("claude", "", "Claude"), ("codex", "codex", "Codex"), ("agy", "agy", "Antigravity"),
+                                  ("claude", "Fix the sync test", "Fix the sync test"), ("", "claude notes", "claude notes")):
+            p = self.request_page()
+            p.arg = {"id": "1", "pid": 1, "w": "1", "agent": agent, "tab": tab}
+            self.assertEqual(self.mod.AC.title(p), words)
 
     def test_your_actions_are_a_group_of_their_own_above_close(self):
         import kittymux_pages as PG
@@ -699,6 +826,11 @@ class Cards(unittest.TestCase):
         rows = PG.sidebar_menu(dict(got, floating=False, float=True, zoom=True, folder=""), pane=True, mine=mine)
         self.assertEqual([r["title"] for r in rows[-2:]], ["Deploy", "Close pane"])
         self.assertEqual(PG.tab(got)[-1]["title"], "Close")
+
+    def test_an_action_of_yours_is_named_and_placed_or_refused(self):
+        import kittymux_palette as P
+        for a in ({"name": "../project", "tab": 0}, {"name": "sample", "tab": True}, {"name": "sample", "tab": -1}, {"name": ["run"], "tab": 1}):
+            self.assertIsNone(P.validate_action({"op": "custom", **a}), a)
 
 
 if __name__ == "__main__":

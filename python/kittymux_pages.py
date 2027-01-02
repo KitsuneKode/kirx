@@ -109,6 +109,8 @@ def usage(data, now: float | None = None) -> list:
 
 def _lines(text, width) -> list:
     """Words as they are, wrapped: [(continued, text)] as rows that do nothing when picked."""
+    from kittymux_requests import visible
+    text = "\n".join(map(visible, str(text or "").split("\n")))
     return [dict(P._item("", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True) for more, line in kittymux_answer.request_lines(text, width, P.wide)]
 
 
