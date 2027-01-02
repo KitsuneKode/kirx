@@ -75,21 +75,37 @@ def viewport(window):
     return (*viewport_for_window(osw)[2:4], pt_to_px(72, osw) / 96, atlas, inset)
 
 
-def launch(boss, origin, kit, words, pointer):
+def usable(boss) -> bool:
+    """Whether a picture may float over the panes now: cards are drawn here, and nobody else holds the pointer."""
+    try:
+        return drawn() and not boss.current_visual_select and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler)
+    except AttributeError:
+        return False
+
+
+def drawn() -> bool:
+    """Whether this kitty draws its cards as pictures at all."""
     try:
         from kitty.constants import version
         import kittymux_switches as switches
-        if (tuple(version)[:3] != (0, 51, 1) or os.environ.get("KITTYMUX_NO_PIXELS") == "1"
-                or not switches.enabled("pxbar") or boss.current_visual_select
-                or boss.mouse_handler not in (None, boss.visual_window_select_mouse_handler)):
+        if tuple(version)[:3] != (0, 51, 1) or os.environ.get("KITTYMUX_NO_PIXELS") == "1" or not switches.enabled("pxbar"):
             return False
         import kittymux_cardpx  # noqa: F401
+    except (ImportError, ValueError, AttributeError):
+        return False
+    return True
+
+
+def launch(boss, origin, kit, words, pointer):
+    if not usable(boss):
+        return False
+    try:
         view = viewport(origin)
     except (ImportError, ValueError, AttributeError):
         return False
+    import kittymux_warm
     # Bypass the screen-ansi input of the old overlay entirely.
-    overlay = boss.run_kitten_with_metadata(kit, window=origin, input_data=b"",
-                                            args=(*words, "--above", json.dumps(view)))
+    overlay = kittymux_warm.run(boss, origin, kit, (*words, "--above", json.dumps(view)))
     if overlay:
         Layer(boss, origin, overlay, view, pointer)
     return True
@@ -163,6 +179,10 @@ class Layer:
             self.size = data
             self.paint()
 
+    def moved(self):
+        """The window around the card changed: its reader draws for the new one."""
+        self.overlay.write_to_child("\x1bP@kitty-cmd" + json.dumps({"viewport": self.view}) + "\x1b\\")
+
     def paint(self):
         from kitty.fast_data_types import (set_window_padding, set_window_render_data,
                                           set_window_title_bar_render_data, update_window_visibility)
@@ -177,7 +197,7 @@ class Layer:
         view = viewport(a)
         if self.view != view:
             self.view = view
-            a.write_to_child("\x1bP@kitty-cmd" + json.dumps({"viewport": view}) + "\x1b\\")
+            self.moved()
         update_window_visibility(*ids, bool(self.size))
         if self.size:
             width, height, _, atlas, inset = view

@@ -79,7 +79,7 @@ def handle_result(args, answer, target_window_id, boss):
                 # completes toggles the pending page, never the dying child.
                 window._kirx_reopen = None if window._kirx_reopen == kind else kind
                 return
-            if current != "tab" and current != page and extra == ("--page", kind):
+            if current not in M.SMALL and current != page and extra == ("--page", kind):
                 window._kirx_page = page
                 if tab.active_window is not window:            # you moved to another pane with the card still open
                     tab.set_active_window(window)
@@ -109,6 +109,10 @@ def handle_result(args, answer, target_window_id, boss):
     kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--colors", _colors(), *extra)
     import kittymux_above
     pane = boss.window_id_map.get(plan["origin"])
+    if kind == "tab":
+        import kittymux_tabmenu
+        if kittymux_tabmenu.open_menu(boss, pane, int(extra[-1]), pointer):
+            return
     if pane and kittymux_above.launch(boss, pane, kit, words, pointer):
         return
     sock = getattr(boss, "listening_on", "") or ""

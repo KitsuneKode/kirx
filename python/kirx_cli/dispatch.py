@@ -39,7 +39,7 @@
   kirx explain     why each agent pane is in its state, and every recent decision (state changes, notifications sent or held back):
                          explain [--window ID] [--last N] [--all] [--json]
   kirx settings    every on/off setting in one list (bar, notifications, safety, opt-in), what each does and why it is on or off:
-                         settings [list] | on NAME [--yes] | off NAME | toggle NAME [--yes] | reset NAME|GROUP|all | apply | open     (open: the palette's Settings page)
+                         settings [list] | on NAME [--yes] | off NAME | toggle NAME [--yes] | set NAME CHOICE | reset NAME|GROUP|all | apply | open     (open: the palette's Settings page)
   kirx skill       install or print the kirX agent skill for Claude Code, Codex, and OpenCode: skill [--print|--install|--remove]
   kirx tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
   kirx target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
@@ -48,6 +48,8 @@
   kirx peek        what you can do with one tab (a right-click on it): peek TAB_ID;  without an id: the activity page
   kirx focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
   kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
+  kirx left        programs still running after their pane was closed, because they were detached on purpose: left [list] | left end PID|all
+  kirx undo        bring back the tab or pane you just closed, still running (the setting Undo close says for how long): undo [list | ID]
   kirx quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
   kirx theme       theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
   kirx projects    find a project, return to a conversation or start a saved tab
@@ -206,6 +208,12 @@ def _dispatch_actions(cmd: str, argv: list[str]) -> int:
     if cmd == "float":
         from .panes import float_cmd
         return float_cmd(argv[1:])
+    if cmd == "left":
+        from .left import left_cmd
+        return left_cmd(argv[1:])
+    if cmd == "undo":
+        from .undo import undo_cmd
+        return undo_cmd(argv[1:])
     if cmd == "quick":
         from .quick import quick_cmd
         return quick_cmd(argv[1:])

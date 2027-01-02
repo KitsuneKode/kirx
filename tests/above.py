@@ -108,7 +108,20 @@ def capture():
 
 
 def children():
-    return set(Path(f"/proc/{pid}/task/{pid}/children").read_text().split())
+    """kitty's children and the cards the waiting program made, without that program."""
+    def of(p):
+        try:
+            return set(Path(f"/proc/{p}/task/{p}/children").read_text().split())
+        except OSError:
+            return set()
+
+    def waits(p):
+        try:
+            return b"kittymux_warm.serve" in Path(f"/proc/{p}/cmdline").read_bytes()
+        except OSError:
+            return False
+    parents = {c for c in of(pid) if waits(c)}
+    return of(pid) - parents | {card for p in parents for card in of(p)}
 
 
 origin = active()
@@ -271,9 +284,7 @@ x("mousemove", 160, round(114*scale), "click", 1)
 until("menu click did not return to the tab", lambda: active() == origin and len(panes()) == len(grid))
 (root / "home/printing").unlink()
 x("mousemove", W-20, H-20)
-# "Go to it" runs kirx act focus-tab in a background child. The menu
-# can be gone before that command returns focus, stealing it from the
-# very next reader. Wait for the action to exit and the menu to clear.
+# The stand-in program of the menu ends a moment after the menu is gone.
 until("tab action did not finish", lambda: not children() - initial and active() == origin)
 until("menu or live counter remained", lambda p: not differs(p, start, area), "after-menu")
 # Switch pages using the actual shortcuts. The same top and reader survive.

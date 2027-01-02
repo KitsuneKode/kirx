@@ -1,0 +1,207 @@
+"""Undo close without kitty: what is kept and what is not, the list other programs read, the row in the bar."""
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import types
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "python"))
+import kittymux_palette as P  # noqa: E402
+import kittymux_undo as U  # noqa: E402
+
+
+class Window:
+    def __init__(self, wid, tab=None, **more):
+        self.id, self.tab, self.title, self.user_vars, self.overlay_parent = wid, tab, f"pane {wid}", {}, None
+        self.actions_on_removal = []
+        vars(self).update(more)
+
+    def tabref(self):
+        return self.tab
+
+
+class Tab(list):
+    def __init__(self, tm, *windows):
+        super().__init__(windows)
+        self.tm, self.name, self.title = tm, "", "api\x07server"
+        self.windows = types.SimpleNamespace(groups=[[w] for w in windows])
+        for w in windows:
+            w.tab = self
+
+    def tab_manager_ref(self):
+        return self.tm
+
+
+class Boss:
+    def __init__(self, *tms):
+        self.os_window_map, self.closed, self.active_window = {tm.os_window_id: tm for tm in tms}, [], None
+        self.active_tab_manager = tms[0]
+
+    def mark_window_for_close(self, w):
+        if not U.took(self, w):
+            self.closed.append(w.id)
+
+    def close_tab_no_confirm(self, tab):
+        self.closed += [w.id for w in tab]
+
+
+def manager(osw=1):
+    return types.SimpleNamespace(os_window_id=osw, tabs=[])
+
+
+class Keeping(unittest.TestCase):
+    def setUp(self):
+        self.rt = types.SimpleNamespace(kept=[], timer=None, number=0, asked=False)
+        self.stay, self.changed = 30, 0
+        self.hidden = []
+        for name, value in (("_RT", self.rt), ("seconds", lambda: self.stay), ("_changed", lambda boss: None), ("_agent", lambda windows: False),
+                            ("_hide_tab", lambda tm, e: (self.hidden.append(e.tab), tm.tabs.remove(e.tab), setattr(e, "windows", tuple(e.tab)))),
+                            ("_hide_pane", lambda e, w: (self.hidden.append(w), setattr(e, "windows", (w,))))):
+            self.enterContext(patch.object(U, name, value))
+        self.tm = manager()
+        self.a, self.b = Tab(self.tm, Window(1), Window(2)), Tab(self.tm, Window(3))
+        self.tm.tabs += [self.a, self.b]
+        self.boss = Boss(self.tm)
+
+    def test_a_tab_and_a_pane_are_kept(self):
+        U.close_pane(self.boss, self.a[1])
+        U.close_tab(self.boss, self.b)
+        self.assertEqual([(e.what, e.name) for e in U.kept()], [("tab", "apiserver"), ("pane", "pane 2")])
+        self.assertEqual((self.boss.closed, U.windows(), U.row(1), U.row(2)), ([], {"2", "3"}, "apiserver", ""))
+
+    def test_the_only_pane_takes_its_tab_with_it(self):
+        U.close_pane(self.boss, self.b[0])
+        self.assertEqual((U.kept()[0].what, self.tm.tabs), ("tab", [self.a]))
+
+    def test_what_is_closed_the_ordinary_way(self):
+        last = manager(2)
+        last.tabs.append(Tab(last, Window(9)))
+        rex = Window(5)
+        rex.user_vars = {"kittymux_rex_session": "s", "kittymux_rex_block": "b"}
+        over = Window(6, overlay_parent=self.a[0])
+        for w in (rex, over):
+            w.tab = self.a
+        for w in (last.tabs[0][0], rex, over):
+            U.close_pane(self.boss, w)
+        self.stay = 0
+        U.close_tab(self.boss, self.b)
+        self.assertEqual((self.boss.closed, self.rt.kept), ([9, 5, 6, 3], []), "the last tab, a Rex view, an overlay, and anything with the setting off")
+
+    def test_a_script_ends_it_a_person_may_change_their_mind(self):
+        self.boss.mark_window_for_close(self.a[0])                               # `kitty @ close-window`
+        self.assertEqual((self.boss.closed, self.rt.kept), ([1], []))
+        U._asked(lambda boss: boss.mark_window_for_close(self.a[1]))(self.boss)  # kitty's own action
+        self.assertEqual((self.boss.closed, U.kept()[0].what, self.rt.asked), ([1], "pane", False))
+
+    def test_what_cannot_be_hidden_is_closed_and_never_lost(self):
+        def broken(tm, entry):
+            entry.windows = tuple(entry.tab)
+            raise RuntimeError("no")
+        with patch.object(U, "_hide_tab", broken), patch.object(U, "_log"):
+            U.close_tab(self.boss, self.b)
+        self.assertEqual((self.boss.closed, U.kept(), U.windows()), ([3], [], {"3"}))
+
+    def test_the_eleventh_ends_the_oldest(self):
+        for n in range(100, 111):
+            self.tm.tabs.append(Tab(self.tm, Window(n)))
+            U.close_tab(self.boss, self.tm.tabs[-1])
+        self.assertEqual((len(U.kept()), self.boss.closed), (U.MOST, [100]))
+
+    def test_time_up_and_a_closed_os_window(self):
+        U.close_tab(self.boss, self.b)
+        other = manager(2)
+        other.tabs += [Tab(other, Window(20)), Tab(other, Window(21))]
+        self.boss.os_window_map[2] = other
+        U.close_tab(self.boss, other.tabs[0])
+        self.assertEqual([w.id for w in U.leaving(self.boss, 2)], [20])
+        self.assertEqual(self.boss.closed, [20])
+        self.rt.kept[0].until = time.monotonic() - 1
+        with patch.dict(sys.modules, {"kitty.fast_data_types": types.SimpleNamespace(get_boss=lambda: self.boss), "kitty": types.SimpleNamespace()}):
+            U.expire()
+        self.assertEqual((self.boss.closed, U.kept()), ([20, 3], []))
+
+    def test_undo_takes_the_newest_of_this_os_window_and_keeps_what_fails(self):
+        back = []
+        U.close_tab(self.boss, self.b)
+        U.close_pane(self.boss, self.a[1])
+        with patch.object(U, "_show_pane", lambda tm, e: back.append(e.what)), patch.object(U, "_show_tab", lambda tm, e: 1 / 0), patch.object(U, "_log"):
+            self.assertTrue(U.undo(self.boss))
+            self.assertFalse(U.undo(self.boss))
+            self.assertFalse(U.undo(self.boss, 77))
+        self.assertEqual((back, [e.what for e in U.kept()]), (["pane"], ["tab"]))
+
+
+class Listed(unittest.TestCase):
+    def setUp(self):
+        self.dir = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {"KITTYMUX_STATE": self.dir}))
+        now = time.monotonic()
+        self.entries = [types.SimpleNamespace(number=n, what="tab", name=name, until=now + s, agent=False) for n, name, s in ((4, "api", 20), (3, "old", -5))]
+
+    def test_the_list_is_private_and_goes_when_it_is_empty(self):
+        U._write(self.entries)
+        name = U.path(self.dir, os.getpid())
+        self.assertEqual(os.stat(name).st_mode & 0o777, 0o600)
+        self.assertEqual([r["name"] for r in U.load(self.dir, os.getpid())], ["api"], "what ended meanwhile is not offered")
+        U._write([])
+        U._write([])
+        self.assertEqual((os.path.exists(name), U.load(self.dir, os.getpid())), (False, []))
+
+    def test_a_broken_list_is_an_empty_one(self):
+        for text in ("", "[]", '{"closed": [1]}'):
+            Path(U.path(self.dir, 7)).write_text(text)
+            self.assertEqual(U.load(self.dir, 7), [])
+
+    def test_the_palette_offers_it_after_the_tabs(self):
+        U._write(self.entries)
+        item, = U.items(self.dir, os.getpid())
+        self.assertEqual((item["group"], item["title"], P.validate_action(json.loads(json.dumps(item["action"])))),
+                         ("Just closed", "Bring back api", {"op": "undo-close", "id": 4}))
+        self.assertEqual(P.GROUPS.index("Just closed"), P.GROUPS.index("Tabs") + 1, "Enter in a card just opened still goes to a tab")
+        self.assertIsNone(P.validate_action({"op": "undo-close", "id": "4"}))
+
+    def test_the_choices(self):
+        import kittymux_switches as SW
+        self.assertEqual([v for v, _ in SW.get(U.SETTING).choices], list(U.SECONDS))
+        self.assertEqual(U.seconds(), 30)
+        for value, s in U.SECONDS.items():
+            SW.set_choice(self.dir, U.SETTING, value)
+            self.assertEqual(U.seconds(), s)
+
+
+try:
+    import kittymux_barpx as B
+    from test_barpx import pal, session
+except (ImportError, ValueError):
+    B = None
+
+
+@unittest.skipIf(B is None, "cairo/pango/rsvg not available")
+class Row(unittest.TestCase):
+    def acts(self, width, **kw):
+        pic = B.render(session(), pal(), width=width, height=400, **kw)
+        return pic, [h for h in pic.hits if h.kind == "act" and h.project == "undo"]
+
+    def test_one_row_at_the_foot_only_when_something_can_come_back(self):
+        for width in (268, 170, 90):
+            plain, none = self.acts(width)
+            self.assertEqual(none, [])
+            pic, (hit,) = self.acts(width, closed="a name much longer than the bar is wide, " * 3)
+            self.assertNotEqual(plain.png, pic.png)
+            others = [h for h in pic.hits if h is not hit and h.y0 < hit.y1 and h.y1 > hit.y0]
+            self.assertEqual(others, [], "nothing else answers a click there")
+
+    def test_the_rows_above_make_room(self):
+        for height in (200, 260, 320):
+            pic = B.render(session(), pal(), width=268, height=height, closed="api")
+            undo = next(h for h in pic.hits if h.project == "undo")
+            self.assertTrue(all(h.y1 <= undo.y0 for h in pic.hits if h is not undo), height)
+
+
+if __name__ == "__main__":
+    unittest.main()

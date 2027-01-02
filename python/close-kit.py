@@ -1,4 +1,5 @@
-# kittymux close guard: kitty's close keys, but a busy agent (Working or Needs you) asks first, on one line in its own pane title bar.
+# kittymux close guard: kitty's close keys, but what is still running or not yet seen asks first (kittymux_closerule): the small card, or
+# one line in its own pane title bar. A held key counts once (kittymux_held).
 #   map ctrl+shift+w kitten close-kit.py window ctrl+shift+w          (kitty's close_window)
 #   map ctrl+alt+q   kitten close-kit.py window ctrl+alt+q confirm    (close_window_with_confirmation: kitty's dialog for a running program stays)
 #   map ctrl+shift+q kitten close-kit.py tab ctrl+shift+q             (close_tab)
@@ -27,18 +28,28 @@ def _states(windows) -> dict:
     return kittymux_closeguard.window_states(windows, closing=True)
 
 
+def _held() -> bool:
+    try:
+        _paths()
+        import kittymux_held
+        return kittymux_held.held()
+    except Exception:
+        return False
+
+
 def _can_ask_inline(boss, ids) -> bool:
     """The question shows on the tab's row in the bar, and on a pane title bar when kitty draws one with kittymux's hook. With neither on
     screen (bar hidden, title bars off) there is nowhere to ask in a line."""
     try:
         import kittymux_features
+        import kittymux_pxbar
         for wid in ids:
             w = boss.window_id_map.get(int(wid))
             if w is None:
                 continue
             tab = w.tabref()
             tm = tab.tab_manager_ref() if tab is not None else None
-            if tm is not None and tm.tab_bar_should_be_visible:
+            if tm is not None and tm.tab_bar_should_be_visible and not kittymux_pxbar.rail(tm.os_window_id):
                 return True
             if getattr(w, "_title_bar_screen", None) is not None and kittymux_features.enabled("panetitle"):
                 return True
@@ -110,7 +121,8 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
         local = [w for w in wins if not _is_rex_pane(w)]
         if len(local) == len(wins):
             if answered:
-                boss.close_tab_no_confirm(tab)
+                import kittymux_undo
+                kittymux_undo.close_tab(boss, tab)
             else:
                 boss.close_tab(tab)
             return
@@ -133,7 +145,9 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
                 else:
                     count = sum(w.has_running_program for w in local)
             if threshold and count >= abs(threshold):
-                boss.confirm(f"Close this tab and stop {len(local)} local pane(s)?", finish, window=window, title="Close tab?")
+                from kittymux_ask import Ask, describe, words
+                said = words(describe(wins, tab.active_window))
+                boss.confirm(Ask(f"Close this tab and stop {len(local)} local pane(s)?", *said, tab=tab.id), finish, window=window, title="Close tab?")
                 return
         finish(True)
     elif _is_rex_pane(window):
@@ -142,7 +156,8 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
     elif confirm and not answered:
         boss.close_window_with_confirmation()
     else:
-        boss.mark_window_for_close(window)
+        import kittymux_undo
+        kittymux_undo.close_pane(boss, window)
 
 
 @result_handler(no_ui=True)
@@ -151,31 +166,37 @@ def handle_result(args, answer, target_window_id, boss):
     chord = args[2] if len(args) > 2 else ("ctrl+shift+q" if what == "tab" else "ctrl+shift+w")
     confirm = "confirm" in args[3:]
     window = boss.window_id_map.get(target_window_id) or boss.active_window
-    if window is None:
+    if window is None or _held():
         return
     tab = window.tabref()
     try:
         _paths()
-        import kittymux_agents
         import kittymux_closeguard as guard
-        import kittymux_switches
-        if not kittymux_switches.enabled("closeguard"):
+        import kittymux_closerule as rule
+        mode = rule.mode()
+        if mode == "never":
             _close(boss, what, window, tab, confirm)
             return
         wins = list(tab) if (what == "tab" and tab is not None) else [window]
-        wins = [w for w in wins if not _is_rex_pane(w)]
-        states = _states(wins)
-        busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
+        states, busy = rule.check(wins, mode)
         target = tab.id if (what == "tab" and tab is not None) else window.id
         if guard.decide(what, target, busy) == "close":
-            _close(boss, what, window, tab, confirm, answered=bool(busy))
+            _close(boss, what, window, tab, confirm, answered=bool(busy) or what == "tab" and mode == "auto" and not rule.kittys_word(len(wins)))
+            return
+        import kittymux_ask
+        if kittymux_ask.busy(boss, list(tab) if what == "tab" and tab is not None else [window], window, tab.id if what == "tab" and tab is not None else 0, states, busy, chord,
+                             lambda: _close(boss, what, window, tab, answered=True)):
+            guard.clear()
             return
         first = str(busy[0])
-        state, agent = states[first]
-        line = guard.question(kittymux_agents.product_label(agent) if agent else "", state, chord, what, len(busy) - 1)
+        state, who = states[first]
+        line = guard.question(who, state, chord, what, len(busy) - 1)
         if not _can_ask_inline(boss, busy):
-            guard.clear()                        # no title bar to ask on: kitty's own confirmation is the honest fallback
-            boss.confirm(line.split(" · ")[0], lambda ok, *_: ok and _close(boss, what, window, tab, answered=True), window=window,
+            guard.clear()                        # no title bar to ask on: kitty's own confirmation is the honest fallback (kittymux_ask)
+            from kittymux_ask import Ask
+            plain = line.split(" · ")[0]
+            title, _, doing = plain.partition("? ")
+            boss.confirm(Ask(plain, title + "?", doing[:1].upper() + doing[1:] + "."), lambda ok, *_: ok and _close(boss, what, window, tab, answered=True), window=window,
                          title="Close a busy agent?")
             return
         guard.set_text(line, guard.short(chord))

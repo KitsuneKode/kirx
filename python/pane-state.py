@@ -221,6 +221,7 @@ def on_set_user_var(boss, window, data) -> None:
 def on_focus_change(boss, window, data) -> None:
     e = _entry(window)
     e["focused"] = bool(data.get("focused"))
+    e["ts_focus"] = time.monotonic()               # came or went: what ends after this, in a hidden tab, was not seen (kittymux_closerule)
     if e["focused"] and e.get("status") == "done":
         e["status"] = "idle"   # you looked at it: no longer unread
         _mark_tab_bar_dirty(window)

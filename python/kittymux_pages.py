@@ -124,7 +124,7 @@ def settings(sdir: str | None = None, env=None, asking: str = "") -> list:
         for sw in switches:
             on, where, what = SW.resolve(sw.id, sdir, env)
             it = P._item(group, sw.label, f"set by {what}" if where == "env" else "", action={"op": "toggle", "id": sw.id})
-            it.update(toggle=on, help=(f"{sw.consequence} Enter again turns it on." if asking == sw.id else sw.help))
+            it.update(**({"right": SW.label(sw.id, SW.choice(sw.id, sdir, env)[0])} if sw.choices else {"toggle": on}), help=(f"{sw.consequence} Enter again turns it on." if asking == sw.id else sw.help))
             out.append(it)
     return out
 

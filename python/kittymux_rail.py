@@ -1,5 +1,7 @@
 """The compact pixel bar. Share the full sidebar's hit bands, icons and state shapes."""
 
+import math
+
 import cairo
 
 from kittymux_atlas import FOOTER, margin
@@ -17,7 +19,38 @@ BADGE = 6
 COUNT = 9
 
 
-def controls(pt, width, height, pal, hits, activity, needs, alpha):
+UNDO_H = 32          # the row that brings back what was just closed
+UNDO_GAP = 12
+
+
+def _undo_icon(pt, cx, cy, color):
+    """An arrow that turns back: a hook, its head on the left."""
+    import kittymux_barpx as bar
+    s, cr = pt.s, pt.cr
+    cr.new_path()
+    cr.move_to((cx - 5) * s, (cy - 2) * s)
+    cr.line_to((cx + 2) * s, (cy - 2) * s)
+    cr.arc((cx + 2) * s, (cy + 1.5) * s, 3.5 * s, -math.pi / 2, math.pi / 2)
+    cr.line_to((cx - 2) * s, (cy + 5) * s)
+    cr.set_source_rgba(*bar.dp.rgb(color))
+    cr.set_line_width(1.3 * s)
+    cr.stroke()
+    bar._stroke(pt, color, 1.3, ((cx - 2.2, cy - 5), (cx - 5.2, cy - 2), (cx - 2.2, cy + 1)))
+
+
+def undo(pt, pal, width, bottom, hits, name):
+    """The one quiet row at the foot of the bar: what was closed a moment ago, and the word that brings it back. Returns its height."""
+    import kittymux_barpx as bar
+    y, right = bottom - UNDO_H, width - bar.PAD
+    cy = y + UNDO_H / 2
+    word = pt.text_w("Undo", bar.T_META, family=bar.UI, weight=bar.SEMIBOLD)
+    pt.text(right - word, cy, "Undo", bar.T_META, pal.text, family=bar.UI, weight=bar.SEMIBOLD)
+    bar._faded(pt, bar.PAD, cy, f"Closed {name}", bar.T_META, pal.muted, right - word - UNDO_GAP - bar.PAD, family=bar.UI)
+    bar._action(hits, "undo", 0, y, width, UNDO_H, pt.s)
+    return UNDO_H
+
+
+def controls(pt, width, height, pal, hits, activity, needs, alpha, closed=""):
     import kittymux_barpx as bar
 
     cx = width / 2
@@ -31,6 +64,9 @@ def controls(pt, width, height, pal, hits, activity, needs, alpha):
                     ("new", height - bar.HEADER_H / 2, None)]
     else:
         footer = height - bar.BOTTOM
+    if closed:
+        footer -= UNDO_H
+        buttons.append(("undo", footer + UNDO_H / 2, _undo_icon))
     for name, cy, icon in buttons:
         on = name == "activity" and activity
         if on:
@@ -88,11 +124,11 @@ def item(pt, row, width, y, pal, alpha):
     bar._faded(pt, cx - room / 2, y + ROW - 12, title, LABEL, ink, room, family=bar.UI)
 
 
-def render(pt, groups, pal, width, height, hits, start, alpha, activity):
+def render(pt, groups, pal, width, height, hits, start, alpha, activity, closed=""):
     import kittymux_barpx as bar
 
     cx, cr, s = width / 2, pt.cr, pt.s
-    bottom = controls(pt, width, height, pal, hits, activity, bar.G.needs_you(groups), alpha)
+    bottom = controls(pt, width, height, pal, hits, activity, bar.G.needs_you(groups), alpha, closed)
     entries = [(g, r) for g in groups for r in (g.rows or (None,))]
     total = len(entries)
     start = max(0, min(start, max(0, total - 1)))

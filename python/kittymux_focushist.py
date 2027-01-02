@@ -375,7 +375,10 @@ def _try_rex_undo(boss, server: str = "", rec: dict | None = None) -> bool:
 
 def reopen(boss) -> bool:
     """Bring the last closed pane back in its folder (see `launch_plan`), using Rex undo-close when the newest
-    closed pane was Rex-backed and still has a live undo mark."""
+    closed pane was Rex-backed and still has a live undo mark. What is kept out of sight for a moment comes back as it was (kittymux_undo)."""
+    import kittymux_undo
+    if kittymux_undo.undo(boss):
+        return True
     with _RT.closed_lock:
         rec, rest = take_closed(_RT.closed, time.time())
         if rec is None:

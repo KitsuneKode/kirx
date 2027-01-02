@@ -110,6 +110,20 @@ The screenshots are taken by `tests/shot_panes.sh`, which presses these keys in 
 
 Press the pane-controls chord, then `h/j/k/l` to swap with a neighbour, `r` to rotate the current split, `s` to exchange its sides, `e` to equalize or `a` to choose a swap target. These use kitty’s own actions, preserving processes and pane identity. Rotation and equalization apply to the splits layout; a nested split rotates its current group. Escape cancels; the opening chord also dismisses the picker.
 
+## Undo a close
+
+A tab or pane you close keeps running, out of sight, for 30 seconds. The foot of the sidebar says what you closed. Click **Undo** there, or press `ctrl+alt+shift+backspace`, and the same program is back in the same place, with its output and everything it did meanwhile. In the compact sidebar it is the arrow above the magnifier. The palette lists every closed tab and pane that can still come back under **Just closed**, and so does `kirx undo list`. The sidebar drawn in text has no row for it; use the key or the palette.
+
+`kirx settings set undo-close 1m` or `5m` keeps them longer, and `off` ends a program as soon as you close it. Up to ten are kept; one more ends the oldest. Closing the window or quitting kitty ends them at once.
+
+These close for good right away: the last tab of a window, anything closed by a script with `kitty @`, and a program that ends by itself. A Rex pane keeps its own undo on the server. A busy agent is still asked about first.
+
+## What closing does to your programs
+
+Closing a pane or a tab ends what ran in it, once the time to undo is over. Programs get a hangup first, as in any terminal, and one second to finish. What is still there after that is ended, so nothing runs on unseen. Several tabs closed together share that second.
+
+kirX never ends what you detached: anything started with `setsid` or `nohup`, jobs your shell runs in the background, a tmux or Rex server. They keep running and are listed in the palette under **Left running** and by `kirx left`. **End … for good** there ends one of them. This needs Linux.
+
 ## Pane headers and drag and drop
 
 A tab with splits has a quiet line above each pane: the program's mark, the pane's name, and the folder when the panes are in different ones. At the right edge is the same state mark as in the sidebar, and only a pane that needs you has colour. `ctrl+alt+shift+c` hides the lines or shows them again, also on a single pane, and `kirx headers always`, `splits` or `never` sets it for good. The lines are drag handles too. They need kitty 0.49.2 or later.

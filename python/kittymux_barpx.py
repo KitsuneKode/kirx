@@ -402,10 +402,10 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
 
 
 def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1.0, alpha: float = 1.0, resources=None,
-           start: int = 0, activity: bool = False, encode=None) -> Picture:
+           start: int = 0, activity: bool = False, closed: str = "", encode=None) -> Picture:
     """Draw the bar. `width`/`height` are logical px; the picture is width*scale × height*scale device px. `start` tab rows
     are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `activity`: the
-    groups are kittymux_groups.by_activity's."""
+    groups are kittymux_groups.by_activity's. `closed`: what the undo row names (kittymux_undo.row)."""
     W, H = int(round(width * scale)), int(round(height * scale))
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surf)
@@ -422,7 +422,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     pt = dp.Painter(cr, scale, pal, resources)
     s, hits = scale, []
     if width < RAIL_MAX:
-        st, shown, total = kittymux_rail.render(pt, groups, pal, width, height, hits, start, alpha, activity)
+        st, shown, total = kittymux_rail.render(pt, groups, pal, width, height, hits, start, alpha, activity, closed)
         return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
     _header(pt, groups, pal, width, hits, s, activity, alpha)
     right = width - PAD
@@ -432,7 +432,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     tall = {id(r): _height(1 + len(words[id(r)]) + _agent_row(r, activity and not g.heading)) for g in groups for r in g.rows}
     total = sum(len(g.rows) for g in groups)
     start = max(0, min(start, max(0, total - 1)))
-    limit = height - BOTTOM
+    bottom = limit = height - BOTTOM - (kittymux_rail.undo(pt, pal, width, height - BOTTOM, hits, closed) if closed else 0)
     if start or HEADER_H + sum(LABEL_H + sum(tall[id(r)] for r in g.rows) for g in groups) > limit:
         limit -= MORE_H                       # room for the "↓ 3 more" line
     y = HEADER_H
@@ -469,7 +469,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         if not limit:
             break
     if total - start - shown > 0:
-        _more(pt, width / 2, height - BOTTOM - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
+        _more(pt, width / 2, bottom - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
     return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
 
 

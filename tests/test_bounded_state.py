@@ -24,6 +24,8 @@ SAFE = {
 }
 
 SAFE_RT = {
+    ("kittymux_ending.py", "_kittymux_ending_rt.panes"): "panes closed in the last 0.15 s; emptied by the one look after it, or when kitty quits",
+    ("kittymux_undo.py", "_kittymux_undo_rt.kept"): "capped at MOST (10); every entry ends by a timer, 30 s to 5 min after its close",
     ("kittymux_focushist.py", "_kittymux_focus_rt.bookmarks"): "one pending focus per endpoint and session, capped at BOOKMARK_MAX",
     ("kittymux_focushist.py", "_kittymux_focus_rt.closed"): "capped at CLOSED_MAX and CLOSED_MAX_AGE_S by remember_closed",
     ("kittymux_focushist.py", "_kittymux_focus_rt.cwds"): "popped in on_close, swept against window_id_map and capped at CWDS_MAX",

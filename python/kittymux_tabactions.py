@@ -1,6 +1,7 @@
 """What a right-click on a tab offers. The card (python/palette-kit.py) returns `{"op": "tab", "do": <action>, "tab": <id>}` and kitty runs it
 here, in its own process, so every action works on THAT tab, never on whatever happens to be focused.
 
+- focus: activate the tab
 - rename: activate the tab and open kitty's own rename prompt for it
 - split: activate the tab and split its active pane to the right, in that pane's folder
 - mute: mute every window of the tab, or unmute them when all are muted already (kittymux_quiet, the `kirx mute` store)
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 import os
 
-ACTIONS = ("rename", "split", "mute", "close")
+ACTIONS = ("focus", "rename", "split", "mute", "close")
 
 
 def split_pane(boss, window, *, auto: bool) -> None:
@@ -27,6 +28,17 @@ def split_pane(boss, window, *, auto: bool) -> None:
     else:
         location = "split" if auto else "vsplit"
         boss.combine(f"launch --location={location} --cwd=current", window_for_dispatch=window)
+
+
+def picked(boss, window, what: str) -> None:
+    """One of the palette's own actions (kittymux_palette.KITTY_ACTIONS), at the pane the card was opened from."""
+    if window is None:
+        return
+    if what in ("splitright", "split"):
+        split_pane(boss, window, auto=what == "split")
+    elif what == "newagent":
+        new = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "mux-agent-new")
+        boss.combine(f"launch --type=overlay --title kittymux-agent-new --cwd=current {new}", window_for_dispatch=window)
 
 
 def toggle_mute(window_ids, state_dir: str, kitty_pid: int) -> bool:
@@ -88,6 +100,8 @@ def run(boss, action: str, tab_id: int, state_dir: str | None = None, kitty_pid:
         tm.set_active_tab(tab)
     else:
         boss.set_active_tab(tab)          # the user asked for this tab: it is where the prompt or the new pane appears
+    if action == "focus":
+        return True
     window = _pane(boss, tab, target_window_id)
     if window is None:
         return False
