@@ -176,21 +176,23 @@ class OpenCodePluginTests(unittest.TestCase):
         def error(name, sid="ses_1"):
             return {"type": "session.error", "properties": {**({"sessionID": sid} if sid else {}), "error": {"name": name, "data": {"message": "key rejected"}}}}
         idle = {"type": "session.idle", "properties": {"sessionID": "ses_1"}}
-        tool = {"type": "tool.execute.before", "properties": {"sessionID": "ses_1"}}
-        late = {"type": "tool.execute.after", "properties": {"sessionID": "ses_1"}}
+        def status(what, sid="ses_1"):
+            return {"type": "session.status", "properties": {"sessionID": sid, "status": {"type": what}}}
+        busy, done = status("busy"), [status("idle"), idle]
         child = {"type": "session.created", "properties": {"info": {"id": "ses_2", "parentID": "ses_1"}}}
         failed = ["working", "--msg key rejected error"]
         for name, events, want in (
                 ("a failure, then idle", [error("ProviderAuthError"), idle], failed),
                 ("a failure without a session id", [error("APIError", None), idle], failed),
-                ("your abort", [error("MessageAbortedError"), late, idle], ["working", "idle"]),
-                ("a failure it got over", [error("APIError"), tool, idle], [*failed, "working", "done"]),
+                ("your abort", [error("MessageAbortedError"), *done], ["working", "idle"]),
+                ("a full context it compacted", [busy, error("ContextOverflowError"), busy, busy, *done], [*failed, "working", "done"]),
+                ("a failure while a child works", [child, error("APIError"), status("busy", "ses_2"), *done], failed),
                 ("a child that failed", [child, error("APIError", "ses_2"), idle], ["working", "done"]),
                 ("a plain end", [idle], ["working", "done"])):
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
                 stub, log, plugin = (os.path.join(tmp, n) for n in ("mux-status", "log", "plugin.mjs"))
                 with open(stub, "w") as f:
-                    f.write(f'#!/bin/sh\necho "$@" >> {log}\n')
+                    f.write(f'#!/bin/sh\necho "$@" >> {shlex.quote(log)}\n')
                 os.chmod(stub, 0o700)
                 with open(os.path.join(self.m.HOME_DIR, "integrations/opencode/kittymux-agent-state.js")) as src, open(plugin, "w") as f:
                     f.write(src.read().replace("@KITTYMUX_HOME@/bin/mux-status", stub))

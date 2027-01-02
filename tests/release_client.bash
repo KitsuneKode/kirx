@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 base=$1 distro=$2 fixtures=$3
+others() { :; }
+if [[ $distro == local || $distro == live ]]; then
+    # The other kitties of this machine: remember where they are, because below this rig gets a private environment.
+    other_socket=${KITTY_LISTEN_ON:-} other_run=${XDG_RUNTIME_DIR:-}
+    # shellcheck source=tests/others.sh
+    source tests/others.sh
+    others_before
+    others() { KITTY_LISTEN_ON=$other_socket XDG_RUNTIME_DIR=$other_run others_same; }
+fi
 if [[ $distro != local && $distro != live ]]; then
     export TMPDIR=/var/tmp/kirx-t
     mkdir -p "$TMPDIR"
 fi
 export HOME
 HOME=$(mktemp -d)
-trap 'rm -rf "$HOME"' EXIT
+stop_kitty() { :; }                     # release_live.bash starts one
+cleanup() { local rc=$?; stop_kitty; others || rc=1; rm -rf "$HOME"; exit "$rc"; }
+trap cleanup EXIT
 unset KITTY_CONFIG_DIRECTORY KITTY_LISTEN_ON KITTY_PID KITTY_WINDOW_ID KITTYMUX_STATE XDG_CONFIG_HOME XDG_DATA_HOME XDG_BIN_HOME XDG_STATE_HOME
 export PATH="$HOME/.local/bin:$PATH" KITTYMUX_SOCKET_DIRS=$HOME/run XDG_RUNTIME_DIR=$HOME/run REX_AUTOSTART=0
 mkdir -m700 "$HOME/run"

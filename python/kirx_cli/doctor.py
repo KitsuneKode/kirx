@@ -156,7 +156,11 @@ def _conf_text(path: str, seen: set | None = None) -> str:
     if path in seen or not os.path.isfile(path):
         return ""
     seen.add(path)
-    text = open(path, encoding="utf-8", errors="replace").read()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return ""
     out = [text]
     for m in re.finditer(r"^\s*include\s+(\S+)", text, re.M):
         inc = os.path.expanduser(m.group(1))
@@ -495,13 +499,9 @@ def quick_check() -> int:
         print("Sidebar and cards off. Next: install kitty 0.48 or newer.")
         return 1
     print(f"kitty {'.'.join(map(str, ver))} and Python are ready.")
-    conf = os.path.join(CFG, "kitty.conf")
-    try:
-        with open(conf, errors="replace") as f:
-            text = f.read()
-    except OSError:
-        text = ""
-    if not all(part in text for part in ("kittymux.conf", "kittymux-keys.conf", "kittymux_layout.py")) or not live_checkout(CFG):
+    text = _conf_text(os.path.join(CFG, "kitty.conf"))
+    included = set(re.findall(r"(?m)^\s*(?:gen)?include\s+(?:\S*/)?(\S+)", text))
+    if not {"kittymux.conf", "kittymux-keys.conf", "kittymux_layout.py"} <= included or not live_checkout(CFG):
         print("Next: run install.sh to connect kirX to kitty.")
         return 1
     print("Keys and sidebar linked.")

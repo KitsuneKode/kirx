@@ -1,5 +1,6 @@
 """Exercise the real install entry points against disposable release trees."""
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -59,6 +60,9 @@ class Recovery(unittest.TestCase):
     def switch(self, n, **kwargs):
         return self.call(sys.executable, "-I", ROOT / "packaging/switch.py", self.data, self.tree(n), **kwargs)
 
+    def switch_back(self, **kwargs):
+        return self.call(sys.executable, "-I", ROOT / "packaging/switch.py", self.data, "--rollback", **kwargs)
+
     def snapshot(self):
         return {str(p): os.readlink(p) if p.is_symlink() else p.read_bytes()
                 for root in (self.cfg, self.bin, self.font.parent) for p in root.glob("*")
@@ -66,7 +70,7 @@ class Recovery(unittest.TestCase):
 
     def legacy(self):
         root = self.home / "checkout"
-        (root / "python").mkdir(parents=True)
+        (root / "python").mkdir(parents=True, exist_ok=True)
         self.cfg.mkdir(parents=True, exist_ok=True)
         (root / "kittymux.conf").touch()
         for name in ("kittymux_layout.py", "kittymux_scan.py", "kittymux_missing.py"):
@@ -260,7 +264,6 @@ class Recovery(unittest.TestCase):
     def test_uninstall_recovers_legacy_upgrade_before_removing_files(self):
         import base64
         import hashlib
-        import json
         self.switch(1)
         edge = self.cfg / "include-tab-edge.conf"
         before, after = edge.read_bytes(), b"interrupted change"
@@ -284,9 +287,77 @@ class Recovery(unittest.TestCase):
         self.switch(1)
         self.conf.write_bytes(b"font_size 13")
         self.call(self.bin / "kirx", "uninstall", "--yes")
-        self.assertFalse((self.cfg / ".kirx-install.json").exists())
+        self.assertEqual(json.loads((self.cfg / ".kirx-install.json").read_bytes()), {"files": {}})
         self.assertEqual(self.conf.read_bytes(), b"font_size 13")
         self.switch(2)
+
+    def test_repeated_uninstall_keeps_what_the_first_one_kept(self):
+        edge, keys = self.cfg / "include-tab-edge.conf", self.cfg / "kittymux-keys.conf"
+        self.cfg.mkdir(parents=True)
+        edge.write_bytes(b"tab_bar_edge right\n")
+        self.conf.write_bytes(f"include {edge}\n\n\n\nfont_size 13\n".encode())
+        self.switch(1)
+        keys.unlink()
+        keys.write_bytes(b"# kittymux-keys.conf, now mine\n")
+        self.font.unlink()
+        self.font.write_bytes(b"my font")
+        (self.bin / "kirx").unlink()                                # a link of your own into kirX is no proof of an old install
+        (self.bin / "kirx").symlink_to(self.data / "v1.0.1/bin/kirx")
+        command = self.data / "current/bin/kirx"
+        self.call(command, "uninstall", "--yes")
+        kept = self.snapshot()
+        for path in (edge, keys, self.font, self.conf):
+            self.assertIn(str(path), kept)
+        for _ in range(2):
+            self.call(command, "uninstall", "--yes", "--purge")
+            self.assertEqual(self.snapshot(), kept)
+        self.switch(1)                                              # and it can be installed and removed again
+        self.assertTrue((self.home / ".local/state/kittymux/cards-on").exists())
+
+    def test_uninstall_without_a_receipt_then_again(self):
+        self.legacy()
+        edge = self.cfg / "include-tab-edge.conf"
+        edge.write_bytes(b"tab_bar_edge bottom\n")                 # as the first installers wrote it, without a marker
+        command = self.tree(1) / "bin/kirx"
+        self.call(command, "uninstall", "--yes")
+        self.assertFalse(edge.exists() or (self.cfg / "kittymux-keys.conf").exists())
+        edge.write_bytes(b"tab_bar_edge right\n")                  # written by you, later
+        self.call(command, "uninstall", "--yes")
+        self.assertTrue(edge.exists())
+        self.legacy()
+        self.call(command, "uninstall", "--yes")                    # an old checkout installed after that still comes out
+        self.assertEqual(self.conf.read_text(), "font_size 11\n")
+        self.assertFalse(any(p.is_symlink() for p in self.cfg.iterdir()))
+
+    def test_rollback_to_a_damaged_version_changes_nothing(self):
+        for name in ("bin/kirx", "python/tab_bar.py", "python/kittymux_layout.py", "kittymux.conf"):
+            with self.subTest(missing=name):
+                self.setUp()
+                self.switch(1)
+                self.switch(2)
+                (self.data / "v1.0.1" / name).unlink()
+                before = self.snapshot()
+                p = self.switch_back(check=False)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(name.encode(), p.stderr)
+                self.assertEqual(os.readlink(self.data / "current"), "v1.0.2")
+                self.assertEqual(self.snapshot(), before)
+                self.call(self.bin / "kirx", "--version")
+
+    def test_crlf_checkout_lines_are_replaced(self):
+        self.legacy()
+        self.conf.write_bytes(self.conf.read_bytes().replace(b"\n", b"\r\n") + b"cursor_shape beam\r\n")
+        self.switch(1)
+        self.assertNotIn(b"/checkout/", self.conf.read_bytes())
+        self.assertIn(b"font_size 11\r\n", self.conf.read_bytes())
+        self.call(self.bin / "kirx", "uninstall", "--yes")
+        self.assertEqual(self.conf.read_bytes(), b"font_size 11\r\ncursor_shape beam\r\n")
+
+    def test_state_directories_are_private_again(self):
+        state = self.home / ".local/state/kittymux"
+        (state / "sessions").mkdir(parents=True, mode=0o755)
+        self.switch(1)
+        self.assertEqual([p.stat().st_mode & 0o777 for p in (state, state / "sessions")], [0o700, 0o700])
 
     def test_legacy_font(self):
         self.font.parent.mkdir()
@@ -350,6 +421,25 @@ class Recovery(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("kitty-0.51.1", (self.home / "requested").read_text())
 
+    def test_an_old_kitty_of_yours_in_the_bin_folder(self):
+        script = (ROOT / "packaging/deps.sh").read_text().replace(". /etc/os-release", "ID=ubuntu")
+        self.stub("dpkg-query", "echo install ok installed")
+        bundle = self.data / "kitty-0.51.1/bin"
+        bundle.mkdir(parents=True)
+        (self.home / "kitty").rename(bundle / "kitty")
+        shutil.copy(bundle / "kitty", bundle / "kitten")
+        self.stub("kitty", "echo kitty 0.32.2")
+        self.bin.mkdir()
+        mine = self.bin / "kitty"
+        mine.symlink_to(self.home / "kitty")
+        p = self.call("bash", "-c", script, check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn(bytes(mine), p.stderr)
+        self.assertEqual(os.readlink(mine), str(self.home / "kitty"))
+        mine.rename(self.bin / "kitty.old")
+        self.call("bash", "-c", script)
+        self.assertEqual(os.readlink(mine), str(bundle / "kitty"))
+
     def test_archive_and_attestation(self):
         import hashlib
         archive = self.home / f"kirx-linux-{os.uname().machine}.tar.gz"
@@ -403,14 +493,16 @@ touch "$HOME/verified"
 
     def test_hook_prefix(self):
         payload = b'{"message":"ready"}'
-        for data in (b"\xef\xbb\xbf" + payload, payload + b" trailing text"):
+        for data in (b"\xef\xbb\xbf" + payload, payload + b" trailing text", payload + b"\xff\n"):
             for mode in ("native", "python"):
                 p = subprocess.run([ROOT / "bin/mux-status", "--print", "waiting"], input=data,
                                    capture_output=True, env=dict(self.env, KIRX_NATIVE_HOOKS=mode))
                 self.assertIn(b"cmVhZHk=", p.stdout)
+                p = subprocess.run([ROOT / "bin/mux-status", "--print", "waiting"], input=b'{"message":"rea\xffdy"}',
+                                   capture_output=True, env=dict(self.env, KIRX_NATIVE_HOOKS=mode))
+                self.assertIn(b"kittymux_msg=\x07", p.stdout)
 
     def test_reload_uses_selected_shader_tree(self):
-        import json
         from types import SimpleNamespace
         from unittest.mock import patch
         sys.path.insert(0, str(ROOT / "python"))
@@ -426,6 +518,12 @@ touch "$HOME/verified"
         fake = {"kitty.constants": SimpleNamespace(version=(0, 51, 1)),
                 "kitty.shaders": SimpleNamespace(slang=slang)}
         with patch.dict(sys.modules, fake), patch.object(layout, "have_slangc", return_value=False):
+            big = self.home / "big"
+            big.mkdir()
+            for name in glsl.NAMES:
+                (big / (name + ".glsl.json")).write_text(json.dumps([[0, 51, 1], "x" * glsl.MAX_BYTES, "fragment", {}]))
+            with patch.object(layout, "SHADERS", str(big)):
+                self.assertFalse(layout.shader_support())
             for n in (1, 2, 1):
                 folder = self.home / f"v{n}"
                 folder.mkdir(exist_ok=True)

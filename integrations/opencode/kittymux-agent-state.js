@@ -68,13 +68,8 @@ export const KittymuxAgentStatePlugin = async () => {
         case "question.rejected":
           report("working");
           break;
-        case "tool.execute.before":
-          if (child) break;
-          ended.delete(sessionID); // it went on after the error (a retry)
-          report("working");
-          break;
-        case "tool.execute.after":
-          if (!child && !ended.has(sessionID)) report("working"); // a tool cut short by the abort finishes late
+        case "session.status": // busy comes at every step: it went on after the error (a full context, compacted)
+          if (!child && properties.status?.type === "busy" && ended.delete(sessionID)) report("working");
           break;
         case "session.error":
           if (child) break;

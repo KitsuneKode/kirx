@@ -7,8 +7,8 @@ import sys
 import time
 
 from . import HOME_DIR
-from .install_tx import atomic, fingerprint, refresh_fonts, transaction
-from .setup import BEGIN, END, RECEIPT, checkouts, helpers
+from .install_tx import atomic, fingerprint, refresh_fonts, transaction, write
+from .setup import BEGIN, END, RECEIPT, REMOVED, checkouts, helpers
 from .common import BAD, CFG, OK, STATE, c
 
 
@@ -41,7 +41,8 @@ def plan_uninstall(cfg_dir: str, home_dir: str, font_dir: str, bin_dir: str | No
 
     # Before the final config rename, the old checkout and the incoming
     # release can each own a subset of the links. Follow only those roots.
-    legacy = not receipt or (roots and BEGIN.decode() not in text)
+    # After a removal (a receipt without a block) no file is ours by its name alone.
+    legacy = not receipt or (roots and not ("block" in receipt and BEGIN.decode() in text))
     font = None
     loose = set(receipt.get("legacy", ()))
     if legacy:
@@ -147,7 +148,8 @@ def _remove(yes, purge):
     print(f"  Claude Code hooks: `kirx hooks --remove`" + ("" if yes else " (would run)"))
     if purge:
         print(f"  state dir   {STATE}")
-    if not (plan["conf_lines"] or plan["links"] or plan["files"] or plan["font"]):
+    found = plan["conf_lines"] or plan["links"] or plan["files"] or plan["font"]
+    if not found:
         print(f"  {OK} nothing of kirX is installed in {CFG}")
     if not yes:
         print("\nrerun with --yes to do it" + (" (and --purge also deletes the state dir)" if not purge else ""))
@@ -162,8 +164,9 @@ def _remove(yes, purge):
         else:
             shutil.rmtree(STATE, ignore_errors=True)
     refresh_fonts(font_dir)
-    if plan["receipt"]:
-        (Path(CFG) / RECEIPT).unlink(missing_ok=True)
+    if plan["receipt"] or (found and os.path.isdir(CFG)):
+        # Last, so that an interrupted removal repeats. What is still there now is yours: no later run may take it for ours.
+        write(Path(CFG) / RECEIPT, REMOVED)
     print(f"\n{OK} removed. Running kitties keep their loaded config until reloaded (ctrl+shift+alt+r) or restarted;")
     print("  until then their tab bar keeps working. Your kitty.conf backup: kitty.conf.bak.kittymux-uninstall-*")
     return 0

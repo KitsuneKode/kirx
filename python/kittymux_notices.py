@@ -139,13 +139,11 @@ def moved_on(rt, wid, old, state, marker, view):
     the notice, that it works or has finished. A screen kirX cannot read, a quiet one and a changing title prove nothing."""
     hub = vars(rt).get("notices")
     pane = hub.panes.get(wid) if hub else None
-    if pane is None:
+    if pane is None or not old or state == pane["state"]:
         return False
-    if not old or state in (old, pane["state"]):
-        return False
-    if state == "working" and marker == "working":
-        return True
-    return state in ("working", "done") and view.get("status") == state and float(view.get("ts_status") or 0) >= pane["at"]
+    if state in ("working", "done") and view.get("status") == state and float(view.get("ts_status") or 0) >= pane["at"]:
+        return True                     # also when the scanner saw no change: a notification can ask while the screen still says busy
+    return state != old and state == marker == "working"
 
 
 def address():

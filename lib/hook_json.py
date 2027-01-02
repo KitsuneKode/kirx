@@ -18,8 +18,9 @@ def main(mode, *args):
                               cwd=cwd, at=int(now), until=int(now) + int(wait))))
         return
     # Like the old jq | head path, use the first complete hook object.
-    payload = sys.stdin.buffer.read().decode("utf-8-sig").lstrip()
-    data, _ = json.JSONDecoder().raw_decode(payload)
+    payload = sys.stdin.buffer.read().decode("utf-8-sig", "surrogateescape").lstrip()
+    data, end = json.JSONDecoder().raw_decode(payload)
+    payload[:end].encode()                 # only what follows it may be broken, as in the native helper
     if mode == "prompt":
         tool = data["tool_name"]
         item = data["tool_input"]

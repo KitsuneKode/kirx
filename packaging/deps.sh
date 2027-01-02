@@ -71,9 +71,15 @@ if "$bundle"; then
         mv -T kitty "$target"
     fi
     mkdir -p "$bin"
+    old=()
     for name in kitty kitten; do
         if [[ ! -e $bin/$name && ! -L $bin/$name ]]; then ln -s "$target/bin/$name" "$bin/$name"; fi
+        [[ $bin/$name -ef $target/bin/$name ]] || old+=("$bin/$name")
     done
+    if (( ${#old[@]} )); then
+        echo "An older kitty is in the way, and kirX does not replace your files. Move it aside and run this again: ${old[*]}" >&2
+        exit 1
+    fi
     echo "Start $bin/kitty directly, or put $bin first on PATH and open a fresh shell."
 fi
 command -v kitty >/dev/null || exit 1

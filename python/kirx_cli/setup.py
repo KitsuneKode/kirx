@@ -17,6 +17,7 @@ from kirx_cli.install_tx import fingerprint, identity, refresh_fonts, transactio
 BEGIN = b"# BEGIN kirX (managed)\n"
 END = b"# END kirX (managed)\n"
 RECEIPT = ".kirx-install.json"
+REMOVED = b'{"files": {}}'             # the receipt after an uninstall: no block, and nothing there is ours
 
 
 def replace_checkout_include(text, prefix, suffix, want):
@@ -33,9 +34,9 @@ def replace_checkout_include(text, prefix, suffix, want):
 
 
 def checkouts(text):
-    lines = set(text.splitlines())
-    return {base for base in re.findall(r"(?m)^geninclude (/.+)/python/kittymux_layout\.py$", text)
-            if f"include {base}/kittymux.conf" in lines}
+    lines = set(text.splitlines())            # without the \r of a CRLF file
+    bases = (re.fullmatch(r"geninclude (/.+)/python/kittymux_layout\.py", line) for line in lines)
+    return {m[1] for m in bases if m and f"include {m[1]}/kittymux.conf" in lines}
 
 
 def helpers(cfg, roots):
@@ -97,13 +98,16 @@ def install(root, leader_key, source, links, publish=None):
     bin_dir = Path(os.getenv("XDG_BIN_HOME") or home / ".local/bin")
     for p in (cfg, fonts, bin_dir, state, state / "sessions"):
         p.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for p in (state, state / "sessions"):
+        p.chmod(0o700)
     conf = cfg / "kitty.conf"
     if conf.is_symlink() and not conf.exists():
         raise SystemExit("kitty.conf points to a missing file. Repair the link first.")
     record = cfg / RECEIPT
-    receipt = json.loads(record.read_text()) if record.is_file() else {"files": {}}
+    receipt = json.loads(record.read_bytes() if record.is_file() else REMOVED)
+    installed = "block" in receipt
     text = conf.read_bytes() if conf.is_file() else b""
-    if record.exists() and text:
+    if installed and text:
         if (BEGIN in text or END in text) and receipt["block"].encode() not in text and identity(text) != receipt.get("before"):
             raise SystemExit("Managed kirX section changed. Restore it before upgrading.")
     release = bool(links)
@@ -170,6 +174,10 @@ def install(root, leader_key, source, links, publish=None):
             backups[dest] = prior
     if release:
         targets[font] = root / "assets" / font.name
+        needed = {source / v.relative_to(root) for v in targets.values() if isinstance(v, Path)} - generated.keys()
+        for p in sorted(needed | {source / "kittymux.conf", source / "python/kittymux_layout.py"}):
+            if not p.is_file():
+                raise SystemExit(f"This version is damaged, {p} is missing. Kept the current version.")
     # Check every destination before changing any link. Recognize pre-receipt installs.
     for dest, value in list(targets.items()):
         if not os.path.lexists(dest) or fingerprint(dest) == identity(value):
@@ -201,7 +209,7 @@ def install(root, leader_key, source, links, publish=None):
     configure(conf, root, bool(leader_key), receipt, config)
     if config:
         receipt["before"] = fingerprint(conf.resolve())
-    if not record.exists():
+    if not installed:
         import kittymux_switches as switches
         if switches.resolve("cards", str(state))[1] == "default":
             targets[state / switches.get("cards").on_file()] = b""

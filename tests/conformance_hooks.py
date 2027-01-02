@@ -63,9 +63,10 @@ class Hooks(unittest.TestCase):
         for case in json.loads((ROOT / "tests/fixtures/status-payloads.json").read_text()):
             with self.subTest(case=case["name"]):
                 self.compare(STATUS, "--print", case["state"], data=json.dumps(case["payload"]).encode())
-        for data in (b"{}", b"oops", b'{"message":"first\\nsecond"}', b'{"message":false,"last-assistant-message":"yes"}'):
+        for data in (b"{}", b"oops", b'{"message":"first\\nsecond"}', b'{"message":false,"last-assistant-message":"yes"}',
+                     b'{"message":"rea\xffdy"}'):
             self.compare(STATUS, "--print", "waiting", data=data)
-        for data in (b'\xef\xbb\xbf{"message":"ready"}', b'{"message":"ready"} trailing'):
+        for data in (b'\xef\xbb\xbf{"message":"ready"}', b'{"message":"ready"} trailing', b'{"message":"ready"}\xff'):
             self.assertIn(b"cmVhZHk=", self.compare(STATUS, "--print", "waiting", data=data)[1])
         self.assertEqual(self.compare(STATUS, "working"), (0, b"", b""))
         self.env.update(KITTY_LISTEN_ON=f"unix:{self.root}/missing", KITTY_WINDOW_ID="7")
