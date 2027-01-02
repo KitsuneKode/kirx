@@ -52,7 +52,7 @@ Press `ctrl+alt+shift+b`, or click the list button in the header. The same tabs 
 
 ## Drawn or in text
 
-The sidebar is a picture. It needs cairo, Pango and librsvg for the Python that kitty runs. Without them, with `kirx settings off pxbar`, or on another edge of the window, the same rows are drawn in text. kitty keeps tabs in their own order there, so a project's name can appear more than once.
+The sidebar is a picture. It is drawn with cairo, Pango and librsvg, or with [kirX's own painter](/docs/users/customization#the-painter) where kitty's Python has none of them. Without either, with `kirx settings off pxbar`, or on another edge of the window, the same rows are drawn in text. kitty keeps tabs in their own order there, so a project's name can appear more than once.
 
 ## Wide, slim or hidden
 

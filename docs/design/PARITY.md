@@ -77,7 +77,7 @@ The compiled cards encoder writes the sidebar as a lossless RGBA PNG. Header cov
 
 **Quiet at rest.** A picture is made again only when what it shows, its colours or its size changed. Motion belongs to a shader, starts from something you did, is short, and ends. Nothing repaints the window while nothing happens.
 
-**Text twins.** The sidebar and the card have a version in text cells for when cairo is missing or the drawing is off. It has to stay complete and correct. It does not have to have tiles, cards or buttons, and it never holds the drawn version back.
+**Text twins.** The sidebar and the card have a version in text cells for when nothing can draw (no cairo, and no library of kirX's own) or the drawing is off. It has to stay complete and correct. It does not have to have tiles, cards or buttons, and it never holds the drawn version back.
 
 ## Limits of stock kitty
 

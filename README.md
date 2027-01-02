@@ -28,7 +28,7 @@ The trial opens a kitty of its own with its own config, state and folder. Your `
 kirx doctor                          # says exactly what, if anything, is off
 ```
 
-Needs kitty 0.48 or newer (tested range 0.49.1–0.51.1), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). The drawn sidebar needs `python-cairo`, `python-gobject` and `librsvg` on the system Python, and the soft outline needs `shader-slang`; without them kirX draws the same rows as plain text.
+Needs kitty 0.48 or newer (tested range 0.49.1–0.51.1), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). The drawn sidebar and card use `python-cairo`, `python-gobject` and `librsvg` where kitty's Python has them. Where it has not, as in the official kitty builds, the installer builds kirX's own painter if you have Rust; without either you get the same rows as plain text. The soft outline needs `shader-slang`, or the compiler that comes with the official kitty.
 
 If `kirx` is "not found", `~/.local/bin` is not on your `PATH`. Already installed from `~/kittymux`? Update in place with `git -C ~/kittymux pull && kirx upgrade` (or re-run `~/kirx/install.sh` — it replaces the old checkout's include lines automatically). `kirx uninstall --yes` removes what the installer added.
 
