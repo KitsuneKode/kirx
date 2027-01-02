@@ -32,9 +32,8 @@ def handle_result(args, answer, wid, boss):
         get_options().custom_shaders = ("kirx-nonexistent-test-pipeline",)
         load_shader_programs.recompile_if_needed()
     if args[1:] == ["close-state"]:
-        import kittymux_closeguard as guard
-        return json.dumps({w.id: [guard.asking(w.id), guard.text() if guard.asking(w.id) else ""]
-                           for w in boss.active_tab})
+        card = getattr(boss.active_window, "_kirx_small", None)
+        return json.dumps(card and dict(said=getattr(card, "said", None), place=card.place, size=card.size[:2], over=card.origin.id))
     rt = sys.modules["_kittymux_pxbar_rt"]
     data = []
     for osw, tm in boss.os_window_map.items():

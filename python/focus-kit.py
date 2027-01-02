@@ -2,6 +2,7 @@
 #   map ctrl+alt+shift+comma  kitten focus-kit.py back
 #   map ctrl+alt+shift+period kitten focus-kit.py forward
 #   map ctrl+alt+shift+o      kitten focus-kit.py reopen
+# `undo [ID]` brings back only what is still running out of sight (kittymux_undo), the newest or that one.
 # The history and the closed panes are kept by kittymux_focushist (installed by the scanner on every config load).
 import os
 import sys
@@ -23,9 +24,15 @@ def _paths() -> None:
 @result_handler(no_ui=True)
 def handle_result(args, answer, target_window_id, boss):
     what = args[1] if len(args) > 1 else ""
-    if what not in ("back", "forward", "reopen"):
+    if what not in ("back", "forward", "reopen", "undo"):
         return
     _paths()
+    if what == "undo":
+        import kittymux_undo
+        if args[2:] and (not args[2].isdigit() or int(args[2]) <= 0):
+            return ""
+        number = int(args[2]) if args[2:] else 0
+        return str(number) if kittymux_undo.undo(boss, number) else ""
     import kittymux_focushist as F
     F.install()                                  # a kitty whose scanner has not run yet still gets the watchers
     if what == "reopen":

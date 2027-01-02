@@ -513,3 +513,44 @@ class QuestionToolTest(unittest.TestCase):
 
     def test_opencode_questions_panel_waits(self):
         self.assertEqual(S.classify_screen(OPENCODE_QUESTION), ("waiting", self.Q))
+
+
+class ComposerTests(unittest.TestCase):
+    """The one proof that words may be put in an agent's prompt: its own empty or half-typed box is the last thing on screen."""
+    RULE = "─" * 60
+    BOX = f"{RULE}\n❯ \n{RULE}\n"
+
+    def test_the_agents_own_prompt(self):
+        rule, box = self.RULE, self.BOX
+        for agent, screens in {
+            "claude": [f"● Hello\n{box}  ? for shortcuts", f"{rule}\n❯ half typed\n{rule}\n  ⏸ plan mode on (shift+tab to cycle)\n",
+                       f"{rule}\n❯ 1) One 2) Two\n{rule}\n  model", f"{rule}\n❯ 1. Fix the tests\n{rule}\n  ? for shortcuts",
+                       f"── a name {rule}\n❯\xa0\n{rule}", f"✻ Undulating… (2s · ↓ 1k tokens)\n{rule}\n❯ {'word ' * 11}\n  and the rest\n{rule}\n  main",
+                       f"{box}  [me@host repo:main] [a model]\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"],
+            "codex": ["● Hello\n\n› Ask Codex to do anything\n\n  default · /work\n\n", "• Working (3s • esc to interrupt)\n\n› draft\n\n  default",
+                      "› old words\n\n• Done\n\n› \n\n  default", "• Done\n\n› 1. Fix it\n\n  default · /work\n  97% context left · ? for shortcuts"],
+            "agy": [IdleComposerTest.AGY_IDLE],
+        }.items():
+            for screen in screens:
+                with self.subTest(agent=agent, screen=screen):
+                    self.assertTrue(S.composer(agent, screen, 60))
+
+    def test_anything_else_is_not_a_prompt(self):
+        rule, box = self.RULE, self.BOX
+        for agent, screens in {
+            "claude": [f"{rule}\n Which layout?\n ❯ 1. Grid\n   2. List", f"{rule}\n❯ 1. Grid\n  2. List\n{rule}\n  3. Chat", "Pick\n❯ Grid\n  List",
+                       f"{rule}\n❯ Grid\n  List\n{rule}", f"{rule}\n❯ 2. List\n{rule}", f"{rule}\n❯ 1. {'word ' * 11}\n  2. List\n{rule}",
+                       "❯ an old message\n\n● Pick a layout\n    Grid\n    List", f"{rule}\n! ls\n{rule}", "", "$ ",
+                       # a menu that opened under the box it left on screen
+                       f"{box}Which approach should I use?\n  1. Keep it\n  2. Replace it", f"{box}  Which approach should I use?\n\n  1. Keep it\n  2. Replace it",
+                       f"{box}  ? for shortcuts\n  Pick one\n  Grid\n  List", f"{box}  Which one?", f"{box}  Grid\n  List", f"{box}  Enter to select",
+                       f"{box}● Pick a layout\n  Grid", f"{box}  Pick\n{rule}\n  Grid"],
+            "codex": ["Pick a layout\n\n› 1. Grid\n  2. List\n\n  enter selects", "› an old message\n\n• Pick\n    Grid\n    List",
+                      "› Grid\n  List\n\n  enter selects", "  1. Grid\n\n› 2. List\n\n  enter selects", "Pick\n\n› 1. Grid\n\n  2. List\n\n  enter selects",
+                      "› only an old message", "", "\n› old\n\n  Grid\n  List"],
+            "agy": [AGY_QUESTION, AGY_TRUST, IdleComposerTest.AGY_IDLE + "  Choose a mode\n  Yes\n  No\n"],
+            "devin": [box],
+        }.items():
+            for screen in screens:
+                with self.subTest(agent=agent, screen=screen):
+                    self.assertFalse(S.composer(agent, screen, 60))

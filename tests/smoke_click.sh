@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
 # Tab clicks the way a hand makes them: with wobble. kitty counts press+release as a click only within 5 px (and 0.5 s, on the same tab) but
 # starts a drag only past drag_threshold (14) — a click that drifts 5–14 px did NOTHING. Scripted clicks never drift, which is how that hid.
-# Also: a middle-click closes a plain tab (kitty's own behaviour) but must not close a tab running an agent. Needs Xvfb, xdotool, kitty; else SKIP.
+# Also: a middle-click closes a plain tab (kitty's own behaviour) but asks about one whose agent is working. Needs Xvfb, xdotool, kitty; else SKIP.
 set -u
 HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in Xvfb xdotool kitty python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-click.XXXXXX"); CFG=$T/cfg STATE=$T/state SOCK=unix:$T/sock
 mkdir -p "$CFG" "$STATE" && chmod 700 "$STATE"
 XPID="" KPID=""
-cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
+# shellcheck source=tests/others.sh
+source "$HOME_DIR/tests/others.sh"
+others_before
+cleanup() {
+  local status=$?
+  if [ -n "$KPID" ]; then stop_test_kitty "$KPID" || status=1; fi
+  [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+  rm -rf "$T"
+  others_same || status=1
+  exit "$status"
+}
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; [ -s "$STATE/barsize-debug.log" ] && tail -8 "$STATE/barsize-debug.log"; exit 1; }
-for n in $(seq 161 199); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
-Xvfb "$DISP" -screen 0 1400x900x24 >/dev/null 2>&1 & XPID=$!
-sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
+bash "$HOME_DIR/tests/xvfb.sh" -noreset -screen 0 1400x900x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep .1; done
+[ -s "$T/display" ] || { echo "SKIP: Xvfb would not start"; exit 0; }
+DISP=:$(cat "$T/display")
 for f in tab_bar.py kittymux_theme.py kittymux_git.py kittymux_features.py kittymux_place.py kittymux_layout.py kittymux_barsize.py kittymux_agents.py kittymux_state.py kittymux_scan.py; do
   ln -s "$HOME_DIR/python/$f" "$CFG/$f"
 done
@@ -32,8 +43,8 @@ new_tab echo
 launch sh
 focus_tab 0
 S
-env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 KITTYMUX_DEBUG=1 \
+env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 HOME=$T KITTY_CACHE_DIRECTORY=$T/cache DISPLAY=$DISP \
+  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_SOCKET_DIRS=$T KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 KITTYMUX_BAR_DUMP=1 KITTYMUX_DEBUG=1 \
   kitty -o linux_display_server=x11 --class kmx-click --listen-on "$SOCK" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 240); do [ -S "$T/sock" ] && break; sleep 0.25; done; sleep 4
 X() { DISPLAY=$DISP xdotool "$@"; }
@@ -78,13 +89,22 @@ for dy in 10 25 45 70 90; do X mousemove $BX "$(( Y2 + dy ))"; sleep 0.05; done;
 [ "$(active)" != "" ] || fail "no active tab after a drag"
 echo "  ok   a long drag does not crash or wedge the bar (active: $(active))"
 
-# 5. middle-click: closes a plain tab (kitty's behaviour) but never a tab running an agent
-sleep 3
+# 5. middle-click follows the same rule as the cross: it asks about a tab whose agent is working, and closes a plain one
+asks() { python3 -c 'import sys,json;sys.exit(not any("Close?" in str(r.get("alert")) for r in json.load(open(sys.argv[1])).values()))' "$STATE/bar-dump.json" 2>/dev/null; }
+quiet() { ! asks; }
+works() { grep -q '"state": *"working"' "$STATE"/scan-*.json 2>/dev/null; }
+gone() { case " $(titles) " in *" $1 "*) return 1 ;; "  ") return 1 ;; esac; }
+soon() { for _ in $(seq 60); do "$@" && return 0; sleep .1; done; return 1; }
+soon works || fail "the agent never read as working"
 before=$(titles)
-reset; X mousemove $BX "$(y_of agent)" click 2; sleep 1.5
+reset; X mousemove $BX "$(y_of agent)" click 2
+soon asks || fail "a middle-click on a working agent's tab did not ask"
 case " $(titles) " in *" agent "*) ;; *) fail "a middle-click closed the tab running an agent (tabs: $(titles))" ;; esac
 echo "  ok   a middle-click does not close the tab running an agent"
-X mousemove $BX "$(y_of bravo)" click 2; sleep 1.5
-case " $(titles) " in *" bravo "*) fail "a middle-click on a plain tab no longer closes it (tabs: $(titles))" ;; esac
+X mousemove 1000 700 click 1                       # a click outside, or its four seconds, put the question away
+soon quiet || fail "the question stayed"
+probe                                                         # the drag and the agent's second line moved the rows
+X mousemove $BX "$(y_of bravo)" click 2
+soon gone bravo || fail "a middle-click on a plain tab no longer closes it (tabs: $(titles))"
 echo "  ok   a middle-click still closes a plain tab (before: $before; after: $(titles))"
 echo "PASS: tab clicks survive wobble and slowness; agent tabs survive a stray middle-click"

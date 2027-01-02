@@ -27,6 +27,58 @@ kirx palette
 
 Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket or when no pane is focused. `kirx act JSON` is what the palette runs after you choose. It is not meant to be typed: it refuses anything that is not one of the palette's own actions.
 
+## `kirx setup`
+
+Save this tab as a [named setup](/docs/users/sessions-and-restore#named-setups) or open one in a fresh tab in this kitty.
+
+```sh
+kirx setup --save morning
+kirx setup morning
+```
+
+A tab with a Rex pane cannot be saved as a setup: kirX says which pane it is.
+
+## `kirx worktree`
+
+One branch and folder per agent, in `.worktrees/` of your project. Run these anywhere in the project. See [Prepare a worktree](/docs/users/launch-and-find-agents#prepare-a-worktree).
+
+```sh
+kirx worktree files                     # show the ignored files that are copied, and suggestions
+kirx worktree files .env.local cache    # choose them (--none clears the list)
+kirx worktree new fix-login codex       # new branch from HEAD, or add a base as the last word
+kirx worktree list                      # names, folders, what is in the Trash and what is unfinished
+kirx worktree put-away fix-login        # move the folder to the Trash
+kirx worktree restore fix-login         # bring it back
+```
+
+`put-away` prints one line first: the size and how many commits are not pushed. If agents or other programs run in that folder in this kitty, it names each of them with its pane and asks before it stops anything. Only typing `y` or `yes` does that, and only for what it named. Before it closes a pane it looks there again, and leaves the pane open if something else runs in it. kitty closes a pane, not a program, so one that starts in the instant between that look and the close is closed too. A shell that waits at its prompt stays open.
+
+With `--yes`, or outside a terminal, it never asks and never stops an agent or a running program. If one is there, it moves nothing and tells you which pane to close. If one starts while the folder moves, kirX finds it afterwards: the command fails, the folder is already in the Trash and the program keeps running there. `kirx worktree restore NAME` brings the folder back.
+
+Exit status is 2 when the command is not typed as above, and 1 when it could not do it.
+
+To put away a worktree that kirX did not make, give its full path from `git worktree list`. `kirx projects put-away` and `kirx projects restore` do the same as the commands here.
+
+## `kirx board ideas`
+
+Search for **Ideas** in the palette or run `kirx board ideas` to open a local checklist beside this pane. The first time, focus stays where you were. Opening Ideas again in the same checkout and kitty focuses the existing list. Click the board or move into it with your pane keys. Rex is optional.
+
+- Press **a** to add or **e** to edit. Enter saves, Ctrl+U clears the field and Esc cancels. Use ↑ and ↓ to move, Space to tick, **K** to move an idea up, **J** to move it down and **d** to delete. Press **u** to undo the last deletion while the panel stays open. Click a row to tick it. Esc closes the board.
+- Open Claude or Codex in the same kitty and checkout. The board lists them by tab title and updates when an agent opens. Press **r** for a manual refresh.
+- **Put in Claude's prompt** pastes the highlighted idea and keeps you in Ideas. Tick several to paste them together on one numbered line. Press **c** for Claude or **x** for Codex. If several match, choose one with Tab or ← and → and press Enter, or click it. Completed ideas stay out, and the list stays as it is.
+- The row then says **In Claude's prompt**. Press **g** or click the row to go there. kirX never presses Enter. Read the text, change it if you like, and send it yourself. Anything you had typed there stays, and the idea lands at the cursor.
+- If the agent is asking you something, has reached its usage limit or does not show its own prompt, kirX pastes nothing. The row says why, and **g** takes you there. A prompt that holds a draft with line breaks also gets nothing. If the agent has closed, or another one has started in its pane, kirX says so and pastes nothing.
+- Other panes can update the checklist while you type. Your edit still goes to the idea you opened. If someone rewrote or deleted that idea, your draft stays open: press Enter again to add it as a new one, or Esc to cancel. Lines that kirX cannot read as ideas stay in the file. You can edit the file in any editor: kirX keeps what another program writes, also while it saves. If a save was cut short, a file named `ideas-recovered-…` beside the list holds the other version, and Ideas says so when it opens. Delete that file when you no longer need it. Where the system cannot tell kirX whether another program still has the list open, as on macOS and some network drives, each save keeps the list as it was in `ideas-recovered-before-…`, the newest five. An idea of one letter or only digits stays in the list and is not pasted, because it could answer a menu.
+
+```sh
+kirx board ideas add "Check the spacing" --json
+kirx board ideas list --json
+kirx board ideas tick 1 --json
+kirx board ideas done 1 --json
+```
+
+Numbers start at one. The JSON result includes the Markdown path and current ideas. Each Git checkout has its own file under `$KITTYMUX_STATE/boards` (by default `~/.local/state/kittymux/boards`). Outside Git, each directory has its own list. Use the CLI for concurrent edits. A read-only file is never changed, and a file keeps its permissions. A checked box selects a line for sending. **done** records completion separately and excludes it from sending. Space on a completed item reopens it.
+
 ## `kirx projects`
 
 Inside kitty, open [Projects](/docs/users/sessions-and-restore#projects) to see open and saved folders. Choose a tab to go there, a conversation to resume it or **Start** to open a saved layout. **Open a folder** starts a shell in a new tab.
@@ -271,6 +323,7 @@ kirx settings [list]
 kirx settings on NAME [--yes]
 kirx settings off NAME
 kirx settings toggle NAME [--yes]
+kirx settings set NAME CHOICE      # a setting with more than on and off: closeguard auto|always|never, undo-close 30s|1m|5m|off
 kirx settings reset NAME|GROUP|all
 kirx settings apply
 kirx settings open
@@ -347,7 +400,7 @@ Exit status is 2 for an unknown option, and 1 when it is not started inside a ki
 
 ## `kirx focus`
 
-Back and forward through the panes you were in, across tabs, like a browser's history; and reopen the pane you closed last, a shell in its folder beside the pane it was next to. The keys run the same thing: `ctrl+alt+shift+,`, `ctrl+alt+shift+.` and `ctrl+alt+shift+backspace`.
+Back and forward through the panes you were in, across tabs, like a browser's history; and reopen the pane you closed last: the same program while it can still be undone (`kirx undo`), later a shell in its folder beside the pane it was next to. The keys run the same thing: `ctrl+alt+shift+,`, `ctrl+alt+shift+.` and `ctrl+alt+shift+backspace`.
 
 ```sh
 kirx focus back
@@ -369,6 +422,30 @@ kirx float show WINDOW_ID      # bring one floating pane back and focus it
 ```
 
 Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket.
+
+## `kirx left`
+
+Programs that run on after their pane was closed, because they were detached on purpose (`nohup`, `setsid`, a background job), and any that kirX could not end. Closing a pane, by hand or from a script, ends everything else that ran in it. What a program leaves behind when it ends by itself is not listed.
+
+```sh
+kirx left                 # list them
+kirx left end 12345       # end one for good, with everything it started
+kirx left end all
+```
+
+The palette shows the same list under **Left running**. Servers made to run on, such as tmux, appear there only when you search.
+
+## `kirx undo`
+
+Brings back a tab or pane you just closed, with the same program still running. How long that is possible is the setting `undo-close`.
+
+```sh
+kirx undo                 # the one closed last
+kirx undo list            # all that can come back, and when each one ends
+kirx undo 3               # one of them
+```
+
+Exit status is 2 for an unknown argument, and 1 when nothing can come back or it is not started inside a kitty with a socket.
 
 ## `kirx quick`
 

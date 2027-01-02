@@ -84,7 +84,7 @@ def snapshot(cwd: str, state_dir: str) -> dict | None:
             return None
         rc, tree = _git(["write-tree"], info["top"], env)
         tree = tree.strip()
-        return {"tree": tree, "head": info["head"], "top": info["top"]} if rc == 0 and len(tree) == 40 else None
+        return {"tree": tree, "head": info["head"], "top": info["top"]} if rc == 0 and len(tree) in (40, 64) else None
     finally:
         try:
             os.unlink(index)
@@ -246,7 +246,7 @@ def patch(entry: dict, state_dir: str, max_bytes: int=256 * 1024, max_lines: int
     import selectors
     import signal
     base, cur = (entry.get('base_tree'), entry.get('current_tree'))
-    if not all((isinstance(v, str) and re.fullmatch('[0-9a-f]{40}', v) for v in (base, cur))):
+    if not all((isinstance(v, str) and re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', v) for v in (base, cur))):
         return None
     info = repo_info(entry.get('top', ''))
     if info is None:
