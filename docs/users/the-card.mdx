@@ -60,7 +60,13 @@ Every agent in every kitty and every message that waits for you, what needs you 
 
 The sidebar has the same view: the list button in its header, or `ctrl+alt+shift+b`, sorts your tabs by what needs you.
 
-`kirx activity --json` prints the page for a script or a desktop widget.
+On Linux, the right side shows memory and CPU for each live agent, where there is room: what an agent asks always comes first. A reading of 100% means one full core. Several threads can use more. CPU is the work since the previous refresh, about two seconds earlier, and appears from the second refresh on. Under 1% the row shows memory alone. Only Activity and explicit JSON requests take samples, and the page stops while another tab is in front.
+
+When available and verified to hold only that pane’s process tree, the reading covers the pane’s systemd scope. Files it read once and no longer uses are left out, because Linux drops them first. A scope shared with another pane or a detached helper falls back to the pane’s own process tree, summing proportional set size (`Pss` from `/proc/<pid>/smaps_rollup`) so shared memory is not counted twice and a helper used by several panes is not blamed on one. CPU includes commands that finished since the last refresh.
+
+A pane running a nested kitty, tmux, screen, zellij or Rex client is named honestly (`nested kitty`, `tmux client`, `Rex client`, etc.) with no numbers, because its real programs live elsewhere. Over SSH you see the local client’s cost.
+
+`kirx activity --json` prints the page for a script or a desktop widget. Use `kirx activity --json --all-panes` for readings from ordinary panes too.
 
 ## Usage
 
