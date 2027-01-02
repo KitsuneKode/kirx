@@ -36,9 +36,10 @@ def read(name):
 shader, own, plain = read("shader"), read("own"), read("plain")
 check(shader["echoed"] and own["echoed"] and plain["echoed"], "the letters reached the pane every time")
 # A machine that stops for 5 ms between the key and its letter draws the early frame after all: one such key in ten is allowed.
+# So is one frame for the ages in the sidebar, which are due every 20 s, whichever way the key goes then.
 for name, got in ("kirX", shader), ("a shader of your own", own):
     check(statistics.median(got["down"]) == 1 and sum(got["down"]) <= 12, f"{name}: frames for each key going down: {got['down']}")
-    check(max(got["up"]) <= 1, f"{name}: frames for each key going up: {got['up']}")
+    check(max(got["up"]) <= 2 and sum(got["up"]) <= 11, f"{name}: frames for each key going up: {got['up']}")
     check(statistics.median(got["up"]) == 1, f"{name}: the shader ran (only with one does a key going up draw)")
 check(statistics.median(plain["down"]) == 1 and statistics.median(plain["up"]) == 0, f"control, no shader: {plain['down']} down, {plain['up']} up")
 sys.exit(bool(bad))

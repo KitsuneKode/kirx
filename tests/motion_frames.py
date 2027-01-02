@@ -290,7 +290,7 @@ def reports(tab, pane, what, agent):
 
 def colour(im, box):
     """The strongest colour in a part of a picture: every mark has one, what is beside it is grey."""
-    return max(max(p) - min(p) for p in im.crop(box).get_flattened_data())
+    return max(max(p) - min(p) for _, p in im.crop(box).getcolors(1 << 16))
 
 
 MARKS = dict(question="waiting", done="done", error="error")

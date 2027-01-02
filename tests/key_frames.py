@@ -1,6 +1,7 @@
 """For smoke_frames.sh: how many frames the private kitty of look.sh draws for a key going down, for its letter and for the key going up.
 key_frames.py SOCKET WINDOW COUNTER_FILE. Counts only, one JSON line: a slow machine cannot change them, it only takes longer.
 The letters are echoed by the terminal itself (the pane runs `sleep`), so nothing but the key can cause a frame."""
+import ctypes
 import json
 import mmap
 import struct
@@ -33,6 +34,13 @@ def settle():
     return last
 
 
+# A key is held until no frame has come for REST. One frame more (the ages in the sidebar, every 20 s), and it is held long enough for the
+# X server to repeat it: each repeat draws a frame, and the key is never let go. 3828 frames were counted for one letter that way.
+x11 = ctypes.CDLL("libX11.so.6")
+x11.XOpenDisplay.restype = ctypes.c_void_p
+display = ctypes.c_void_p(x11.XOpenDisplay(None))
+x11.XAutoRepeatOff(display)
+x11.XFlush(display)
 x("windowfocus", window)
 settle()
 x("key", "space")               # the pointer hides and the cursor wakes up with the first key

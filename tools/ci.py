@@ -99,7 +99,7 @@ FULL = {
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 PICTURES = re.compile(r"\bkittymux_(?:paint|barpx|cardpx|findpx|cards|rail|pxbar|findview)\b")
-NEWEST = {"compact", "rail_windows", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "cards", "cards_ink", "windows", "toggle", "agents", "rest"}
+NEWEST = {"compact", "rail_windows", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "motion", "cards", "cards_ink", "windows", "toggle", "agents", "rest"}
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "ports"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
