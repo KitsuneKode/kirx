@@ -55,13 +55,13 @@ Two libraries can draw the sidebar and the card. They look the same.
 - **Cairo**, with Pango and librsvg, from your system's packages for Python.
 - **kirX's own painter**, one file built with Rust. It needs only fontconfig, which every Linux desktop has. It works in the official kitty builds, whose Python has no cairo.
 
-kirX uses cairo where kitty's Python has it and its own painter where it has not. To choose yourself:
+kirX uses its own Rust painter when the library is built, else cairo, else text. To choose yourself:
 
 ```sh
-kirx settings painter          # what is set now
-kirx settings painter rust     # kirX's own, with cairo behind it
-kirx settings painter cairo    # only cairo, and text without it
-kirx settings painter auto     # the default
+kirx settings painter               # what is set now
+kirx settings set painter auto      # the default: kirX's own, else cairo
+kirx settings set painter cairo     # only cairo, and text without it
+kirx settings set painter rust      # kirX's own, with cairo behind it
 ```
 
 `kirx doctor` names the painter. Run `kirx doctor --full` for details if pictures are missing. Release archives include the Rust painter and pane card encoder in one library. From a checkout, `install.sh` builds it when Cargo is available. Open windows change over when the setting is saved or after `kirx upgrade`.

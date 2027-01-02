@@ -240,6 +240,64 @@ class Rest(unittest.TestCase):
         self.assertLessEqual(caps[0], 256 << 10)
         self.assertGreaterEqual(caps[1], 800 * 1200 * 4)
 
+    def test_idle_trim_waits_for_quiet_runs_once_and_never_during_activity(self):
+        r = self.r
+        now = [100.0]
+        boss = NS(mouse_handler=None, drag_resize_of_window=None, all_windows=())
+        fdt = NS(get_boss=lambda: boss, remove_timer=lambda tid: None,
+                 get_tab_being_dragged=lambda: (0, False), get_window_being_dragged=lambda: (0, False))
+        with (mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}),
+              mock.patch.object(r.time, "monotonic", lambda: now[0]),
+              mock.patch.object(r.kittymux_timers, "add", side_effect=[11, 12, 13]) as add,
+              mock.patch("ctypes.CDLL") as libc,
+              mock.patch.object(scan._RT, "interval", scan.SCAN_IDLE)):
+            r.card_closed()
+            r.card_closed()
+            self.assertEqual(add.call_count, 1)
+            self.assertEqual(add.call_args.args[:3], ("kittymux_rest", "_idle_trim", r.IDLE_TRIM_S))
+            # Typing 5 s before deadline defers the trim instead of running while active.
+            now[0] += r.IDLE_TRIM_S - 5
+            r.note_activity()
+            now[0] += 5
+            r._idle_trim(11)
+            libc.return_value.malloc_trim.assert_not_called()
+            self.assertEqual(add.call_count, 2)
+            # Working agent defers the trim too.
+            now[0] += r.IDLE_TRIM_S
+            with mock.patch.object(scan._RT, "interval", scan.SCAN_FAST):
+                r._idle_trim(12)
+            libc.return_value.malloc_trim.assert_not_called()
+            self.assertEqual(add.call_count, 3)
+            # Once truly quiet, malloc_trim runs once and leaves no timer behind.
+            r._idle_trim(13)
+            libc.return_value.malloc_trim.assert_called_once_with(0)
+            self.assertIsNone(r._RT.trim_timer)
+            self.assertFalse(r._RT.trim_needed)
+            r._idle_trim(13)
+            libc.return_value.malloc_trim.assert_called_once_with(0)
+
+    def test_idle_trim_disables_itself_if_trim_exceeds_limit(self):
+        r = self.r
+        now = [100.0]
+        perf = iter([1.0, 1.0 + r.TRIM_LIMIT_S + 0.001])
+        boss = NS(mouse_handler=None, drag_resize_of_window=None, all_windows=())
+        fdt = NS(get_boss=lambda: boss, remove_timer=lambda tid: None,
+                 get_tab_being_dragged=lambda: (0, False), get_window_being_dragged=lambda: (0, False))
+        with (mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}),
+              mock.patch.object(r.time, "monotonic", lambda: now[0]),
+              mock.patch.object(r.time, "perf_counter", lambda: next(perf)),
+              mock.patch.object(r.kittymux_timers, "add", return_value=21) as add,
+              mock.patch("ctypes.CDLL") as libc,
+              mock.patch.object(scan._RT, "interval", scan.SCAN_IDLE)):
+            r.card_closed()
+            now[0] += r.IDLE_TRIM_S
+            r._idle_trim(21)
+            libc.return_value.malloc_trim.assert_called_once_with(0)
+            self.assertTrue(r._RT.trim_disabled)
+            add.reset_mock()
+            r.card_closed()
+            add.assert_not_called()
+
 class Keys(unittest.TestCase):
     def test_a_key_puts_the_hover_card_away_and_always_arrives(self):
         rest, seen = scan.kittymux_rest, []

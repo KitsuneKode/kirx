@@ -372,6 +372,12 @@ class Kitty(unittest.TestCase):
         self.assertFalse(W.ready())
         self.assertIsNone(self.rt.conn)
 
+    def test_a_killed_parent_with_unread_ready_is_detected_by_ready(self):
+        self.theirs.send(W.READY)
+        self.theirs.close()
+        self.assertFalse(W.ready())
+        self.assertIsNone(self.rt.conn)
+
     def test_another_code_or_setting_is_another_parent(self):
         self.theirs.send(W.READY)
         self.assertTrue(W.ready())
@@ -501,6 +507,82 @@ class Kitty(unittest.TestCase):
                 names.append(named())
             self.assertEqual(len(set(names)), 5, names)
             self.assertEqual(named(), names[-1])
+
+    def test_helper_waits_at_least_five_minutes(self):
+        self.assertGreaterEqual(W.IDLE_S, 300.0)
+
+    def test_cold_above_palette_receives_listing_and_fast_cwd(self):
+        calls = []
+        class FakeChild:
+            def fork(self):
+                return 0
+        fake_child_mod = sys.modules["kitty.child"]
+        fake_child_mod.Child = FakeChild
+        runner = types.ModuleType("kittens.runner")
+        runner.compile = compile
+        runner.import_kitten_main_module = lambda c, k: {"start": None, "end": None}
+        kittens = types.ModuleType("kittens")
+        kittens.runner = runner
+        boss = types.SimpleNamespace(
+            list_os_windows=lambda: [{"id": 1, "tabs": [{"id": 1, "windows": [{"id": 7, "env": {"SECRET": "1"}}]}]}],
+            run_kitten_with_metadata=lambda kit, **kw: calls.append((kit, kw)) or None,
+        )
+        origin = types.SimpleNamespace(child=types.SimpleNamespace(child_fd=None, current_cwd="/tmp/proj", cwd="/tmp/proj"))
+        with patch.dict(sys.modules, {"kittens": kittens, "kittens.runner": runner}), patch.object(W, "ready", return_value=False), \
+                patch.object(W, "keep"):
+            W.run(boss, origin, W.KIT, ("--origin", "7", "--page", "palette", "--above", "[800, 600, 1, 0, 0]"))
+        self.assertEqual(len(calls), 1)
+        kw = calls[0][1]
+        self.assertEqual(kw["cwd"], "/tmp/proj")
+        data = json.loads(kw["input_data"].decode())
+        self.assertNotIn("env", data[0]["tabs"][0]["windows"][0])
+
+    def test_compiled_caches_kitten_module_until_file_changes(self):
+        with tempfile.TemporaryDirectory() as d:
+            kit = Path(d, "palette-kit.py")
+            kit.write_text("x = 1\n")
+            loads = []
+            runner = types.ModuleType("kittens.runner")
+            runner.compile = compile
+            runner.import_kitten_main_module = lambda cfg, path: (loads.append((cfg, path)), {"n": len(loads)})[1]
+            kittens = types.ModuleType("kittens")
+            kittens.runner = runner
+            with patch.dict(sys.modules, {"kittens": kittens, "kittens.runner": runner}), patch.object(W, "KIT", str(kit)):
+                with W._compiled():
+                    first = runner.import_kitten_main_module("/cfg", str(kit))
+                    second = runner.import_kitten_main_module("/cfg", str(kit))
+                self.assertIs(first, second)
+                self.assertEqual(len(loads), 1)
+                kit.write_text("x = 22\n")
+                with W._compiled():
+                    third = runner.import_kitten_main_module("/cfg", str(kit))
+                self.assertIsNot(first, third)
+                self.assertEqual(len(loads), 2)
+
+    def test_font_pt_argument_skips_config_read(self):
+        from unittest.mock import MagicMock
+        from tests.test_modal import _load_palette
+        pk = _load_palette()
+        pk._RT.args = ["palette-kit.py", "--font-pt", "13.5", "--page", "usage"]
+        ui = pk.Palette("usage")
+        ui.screen_size, ui.write, ui._open = MagicMock(), MagicMock(), MagicMock()
+        with patch.object(pk, "_rc", return_value=""), patch.object(pk, "_pixels", return_value=False), \
+                patch.object(pk, "_read_font_size", side_effect=AssertionError("should not read config")):
+            ui.initialize()
+        self.assertEqual(ui.font_pt, 13.5)
+
+    def test_cold_palette_import_defers_unused_modules(self):
+        import subprocess
+        py = os.path.join(os.path.dirname(__file__), "..", "python")
+        code = (
+            "import sys; "
+            f"sys.path.insert(0, {py!r}); "
+            "import kittymux_palette, kittymux_projectcard; "
+            "loaded = {m for m in ('kittymux_rex', 'kittymux_rexclient', 'kittymux_ui', 'kittymux_activity', 'kittymux_answercard', 'kittymux_goto') if m in sys.modules}; "
+            "assert not loaded, f'eagerly imported: {sorted(loaded)}'"
+        )
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":

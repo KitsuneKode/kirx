@@ -5,6 +5,7 @@ reader's C render rectangle changes. Its PTY and every pane keep their grids.
 """
 import json
 import os
+import sys
 
 
 OPTICAL_CENTER = 0.45
@@ -147,6 +148,13 @@ class Layer:
         _hook(overlay, "set_visible_in_layout", visibility)
         overlay.set_geometry(overlay.geometry)
         self.focus(overlay, overlay.is_focused)
+        if getattr(overlay, "_kirx_warm", False):
+            letter = sys.modules.get("kittymux_letter")
+            if letter is not None and hasattr(letter, "wait_card"):
+                letter.wait_card(overlay)
+        rest = sys.modules.get("kittymux_rest")
+        if rest is not None and hasattr(rest, "card_opened"):
+            rest.card_opened()
 
     def focus(self, overlay, focused):
         from kitty.fast_data_types import redirect_mouse_handling
@@ -160,7 +168,19 @@ class Layer:
             boss.mouse_handler = self.previous
 
     def finish(self, *args):
-        self.focus(self.overlay, False)
+        overlay = self.overlay
+        if overlay is not None:
+            self.focus(overlay, False)
+            for seq, cb in ((getattr(overlay, "actions_on_focus_change", None), self.focus),
+                            (getattr(getattr(overlay, "watchers", None), "on_set_user_var", None), self.page_open)):
+                if seq is not None and cb in seq:
+                    seq.remove(cb)
+            for attr in ("set_geometry", "set_visible_in_layout", "_kirx_layer"):
+                vars(overlay).pop(attr, None)
+        self.overlay = self.origin = self.boss = None
+        rest = sys.modules.get("kittymux_rest")
+        if rest is not None and hasattr(rest, "card_closed"):
+            rest.card_closed()
 
     def page_open(self, boss, overlay, data):
         """The reader shows the page a shortcut asked for: from here on its own marker says where it is."""

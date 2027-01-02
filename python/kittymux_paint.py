@@ -33,10 +33,10 @@ def _rust():
 
 
 def _choose(want: str):
-    """(the painter, why it is not the first choice). `auto` keeps Cairo where kitty's Python has it: the two have not been compared on
-    enough real screens yet. Asked for one that is not there, `rust` takes Cairo, and `cairo` takes nothing, so the switch can show text."""
+    """(the painter, why it is not the first choice). `auto` uses Rust when its library is built, else Cairo, else text.
+    `rust` may fall back to Cairo; `cairo` takes nothing, so it stays the way back (or shows text without Cairo)."""
     missing = []
-    for find in {"auto": (_cairo, _rust), "rust": (_rust, _cairo), "cairo": (_cairo,)}[want]:
+    for find in {"auto": (_rust, _cairo), "rust": (_rust, _cairo), "cairo": (_cairo,)}[want]:
         try:
             return find(), "; ".join(missing)
         except (ImportError, ValueError) as e:           # ValueError: gi without Pango's or librsvg's description
@@ -97,17 +97,27 @@ def ink_box(path: str) -> tuple[float, float, float, float]:
     surf = Surface(n, n)
     _back.draw_mark(Canvas(surf), _back.mark(path), 0, 0, n, n)
     surf.flush()
-    data, stride = surf.get_data(), surf.get_stride()
-    xs, ys = [], []
+    data, stride = bytes(surf.get_data()), surf.get_stride()
+    x0, y0, x1, y1 = n, n, -1, -1
     for y in range(n):
-        row = data[y * stride:y * stride + n * 4]
-        hit = [x for x in range(n) if row[x * 4 + 3] > 24]
-        if hit:
-            xs += (hit[0], hit[-1])
-            ys.append(y)
-    if not xs:
+        alpha = data[y * stride + 3:y * stride + n * 4:4]
+        if max(alpha) <= 24:
+            continue
+        if y < y0:
+            y0 = y
+        y1 = y
+        for x, v in enumerate(alpha):
+            if v > 24:
+                if x < x0:
+                    x0 = x
+                break
+        for x in range(n - 1, x1, -1):
+            if alpha[x] > 24:
+                x1 = x
+                break
+    if x1 < 0:
         return 0.0, 0.0, 1.0, 1.0
-    return min(xs) / n, min(ys) / n, (max(xs) + 1) / n, (max(ys) + 1) / n
+    return x0 / n, y0 / n, (x1 + 1) / n, (y1 + 1) / n
 
 
 def ink_fit(box: tuple[float, float, float, float]) -> tuple[float, float, float]:

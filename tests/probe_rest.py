@@ -71,7 +71,11 @@ def handle_result(args, answer, wid, boss):
             return changed
         px.publish = record
         return "ok"
+    import kittymux_rest as rest
     gl = ctypes.CDLL("libGL.so.1")
     gl.glGetString.restype = ctypes.c_char_p
     return json.dumps(dict(gpu=(gl.glGetString(0x1F01) or b"?").decode(), interval=scan._RT.interval, pictures=len(px._S.windows),
-                           cards=any(w.get("cards") for w in px._S.windows.values())))
+                           cards=any(w.get("cards") for w in px._S.windows.values()),
+                           trim_count=getattr(rest._RT, "trim_count", 0),
+                           trim_ms=getattr(rest._RT, "last_trim_ms", None),
+                           trim_disabled=getattr(rest._RT, "trim_disabled", False)))

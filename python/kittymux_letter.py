@@ -17,9 +17,11 @@ import time
 import types
 
 # Survives a config reload. key: (pane, what it showed) until the next frame; asked: the same with a deadline, when no answer was seen yet.
-_S = sys.modules.setdefault("_kittymux_letter_rt", types.SimpleNamespace(on=False, key=None, asked=None, slow={}))
+_S = sys.modules.setdefault("_kittymux_letter_rt", types.SimpleNamespace(on=False, key=None, asked=None, slow={}, card=None))
 ANSWER_S = 0.002        # a program that answers at all at once does it in this time
 STEP_S = 0.0003
+CARD_WAIT_S = 0.045     # a forked warm card finishes its first PNG in ~10-20 ms: hold the blank pre-card swap once
+CARD_STEP_S = 0.0005
 GIVE_UP = 2             # answers missed in a row before a pane is left alone
 ASK_AGAIN = 25          # and then asked again at every so many keys: the slow program may have ended
 
@@ -82,6 +84,24 @@ def settle(read, show, hold: float, clock=time.monotonic, sleep=time.sleep) -> N
         _S.slow.pop(window, None)
 
 
+def wait_card(overlay, clock=time.monotonic) -> None:
+    """Hold one pre-card frame while a forked warm card sends its first PNG and size, so it lands on the first swap."""
+    _S.card = overlay, clock() + CARD_WAIT_S
+
+
+def settle_card(read, clock=time.monotonic, sleep=time.sleep) -> None:
+    """Wait at most CARD_WAIT_S once for a freshly forked warm card's Layer.frame."""
+    pending, _S.card = getattr(_S, "card", None), None
+    if pending is None:
+        return
+    overlay, deadline = pending
+    while not getattr(overlay, "destroyed", True) and getattr(getattr(overlay, "_kirx_layer", None), "size", None) is None and clock() < deadline:
+        read()
+        if getattr(getattr(overlay, "_kirx_layer", None), "size", None) is not None or getattr(overlay, "destroyed", True):
+            break
+        sleep(CARD_STEP_S)
+
+
 def key_pressed(boss, event) -> None:
     """kittymux_rest.keyboard: kitty had no use for this key, the program gets it."""
     from kitty.fast_data_types import get_options, is_modifier_key
@@ -100,6 +120,8 @@ def install() -> bool:
     def before_drawing(original):
         def cache(boss, enable):
             try:
+                if enable and getattr(_S, "card", None) is not None:
+                    settle_card(boss.child_monitor.parse_input_once)
                 if enable and (_S.key or _S.asked):
                     settle(boss.child_monitor.parse_input_once, lambda w: shown(boss, w), get_options().input_delay / 1000)
             except Exception:                           # typing works without this, a frame later

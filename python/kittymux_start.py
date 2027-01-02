@@ -166,11 +166,11 @@ def _tick(timer_id) -> None:
 
 
 def first_frame() -> None:
-    """Mesa finishes compiling on the first draw. Release its scratch pages just once at startup."""
+    """Mesa and the initial sidebar/helper setup finish in the first two seconds. Release scratch pages just once at startup."""
     if _RT.shaders or "release" in vars(_RT) or not sys.platform.startswith("linux"):
         return
     import kittymux_timers
-    _RT.release = kittymux_timers.add(__name__, "_release", .5, False)
+    _RT.release = kittymux_timers.add(__name__, "_release", 2.5, False)
 
 
 def _release(timer_id) -> None:

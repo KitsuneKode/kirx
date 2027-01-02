@@ -4,6 +4,7 @@ Pure helpers (no kitty imports); unit-tested in tests/test_modal.py."""
 from __future__ import annotations
 
 import base64
+import os
 import re
 
 MODAL_VAR = "kittymux_modal"
@@ -273,3 +274,89 @@ def palette_rect(cols: int, rows: int, list_rows: int) -> tuple[int, int, int, i
     y = max(1, rows // 6)
     height = min(list_rows + PALETTE_CHROME_ROWS, rows - y - 1)
     return (cols - width) // 2, y, width, max(PALETTE_CHROME_ROWS + 1, height)
+
+
+_KEYS_CACHE = None
+
+
+def cached_action_keys(cfg_dir: str, fallback_tpl: str) -> dict:
+    """Cache action_keys by kitty.conf and kittymux-keys.conf stat so warm forks skip re-parsing."""
+    global _KEYS_CACHE
+    import kittymux_palette as P
+    sig = []
+    for path in (os.path.join(cfg_dir, "kitty.conf"), os.path.join(cfg_dir, "kittymux-keys.conf"), fallback_tpl):
+        try:
+            st = os.stat(path)
+            sig.append((path, st.st_ino, st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((path, 0, 0, -1))
+    key = tuple(sig)
+    if _KEYS_CACHE is not None and _KEYS_CACHE[0] == key:
+        return dict(_KEYS_CACHE[1])
+    res = P.action_keys(cfg_dir, fallback_tpl=fallback_tpl)
+    _KEYS_CACHE = key, dict(res)
+    return res
+
+
+def other_scans(state_dir: str, own_pid: int) -> bool:
+    own = f"scan-{own_pid}.json"
+    try:
+        with os.scandir(state_dir) as it:
+            for e in it:
+                if e.name.startswith("scan-") and e.name.endswith(".json") and e.name != own and e.stat().st_size > 2:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def window_placement(state_dir: str, pid: int, pane_w: int, slack: int) -> tuple[int, int, float | None]:
+    """(os_window_w, host_pane_x, display_scale) from tabs.json when the host pane fills the central area."""
+    import kittymux_tabsnap as TS
+    doc = TS._load(TS.path_for(state_dir))
+    if not isinstance(doc, dict):
+        return 0, 0, None
+    wins = [w for w in doc.get("windows") or [] if isinstance(w, dict) and w.get("kitty_pid") == pid]
+    if not wins:
+        return 0, 0, None
+    ow = next((w for w in wins if w.get("focused")), wins[0])
+    geom = ow.get("geometry")
+    if not isinstance(geom, dict):
+        return 0, 0, None
+    vw, scale = geom.get("vw"), geom.get("scale")
+    display_scale = float(scale) if isinstance(scale, (int, float)) and scale > 0 else None
+    bar, edge = geom.get("bar"), geom.get("edge")
+    if not (isinstance(vw, int) and vw > 0 and isinstance(bar, list) and len(bar) == 4 and edge in ("left", "right")):
+        return 0, 0, display_scale
+    if edge == "left":
+        central_w = vw - int(bar[2])
+        if abs(central_w - pane_w) <= slack:
+            return vw, int(bar[2]) + max(0, (central_w - pane_w) // 2), display_scale
+    elif edge == "right":
+        central_w = int(bar[0])
+        if abs(central_w - pane_w) <= slack:
+            return vw, max(0, (central_w - pane_w) // 2), display_scale
+    return 0, 0, display_scale
+
+
+def read_font_size(cfg_dir: str) -> float | None:
+    """The `font_size` kitty was configured with, or None."""
+    import kittymux_keymap
+    try:
+        value = float(kittymux_keymap.setting(cfg_dir, "font_size").split()[0])
+    except (ValueError, IndexError):
+        return None
+    return value if value > 0 else None
+
+
+def goto_recent(ls_data: list, origin: int, cwd: str) -> tuple[str, list[str]]:
+    recent = []
+    for ow in ls_data:
+        for win in (w for t in ow.get("tabs", []) for w in t.get("windows", [])):
+            path = win.get("cwd")
+            if isinstance(path, str) and path.startswith("/"):
+                if win.get("id") == origin:
+                    cwd = path
+                elif path not in recent:
+                    recent.append(path)
+    return cwd, recent[:8]

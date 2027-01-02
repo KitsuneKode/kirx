@@ -153,6 +153,9 @@ def dismiss(state, *, keep_warm=False):
 
 
 def event(state, kind, values):
+    rest = sys.modules.get("kittymux_rest")
+    if rest is not None and hasattr(rest, "note_activity"):
+        rest.note_activity()
     if kind != "CursorPos":
         state.search = False
         if kind == "MouseButton":

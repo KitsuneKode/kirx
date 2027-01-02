@@ -112,6 +112,23 @@ class SettleTest(unittest.TestCase):
             Terminal(1).key(window=window)
         self.assertLessEqual(len(L._S.slow), 65)
 
+    def test_warm_card_waits_for_first_frame_and_stops_once_ready(self):
+        now = [0.0]
+        layer = types.SimpleNamespace(size=None)
+        overlay = types.SimpleNamespace(destroyed=False, _kirx_layer=layer)
+        def read():
+            if now[0] >= 0.008:
+                layer.size = [330, 400, 100]
+        def sleep(s):
+            now[0] += s
+        L.wait_card(overlay, clock=lambda: now[0])
+        L.settle_card(read, clock=lambda: now[0], sleep=sleep)
+        self.assertIsNotNone(layer.size)
+        self.assertLess(now[0], 0.012)
+        before = now[0]
+        L.settle_card(read, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(now[0], before, "waits at most once per warm card")
+
 
 class HookTest(unittest.TestCase):
     """kitty's own method in place of ours would be a frame more for every letter, and nobody would see why."""

@@ -30,6 +30,15 @@ def _colors() -> str:
     return json.dumps(T.colors_from_options(o, color_as_int(o.background), color_as_int))
 
 
+def _font_pt() -> str:
+    try:
+        from kitty.fast_data_types import get_options
+        pt = getattr(get_options(), "font_size", 0)
+        return str(float(pt)) if pt and pt > 0 else ""
+    except Exception:
+        return ""
+
+
 @result_handler(no_ui=True)
 def handle_result(args, answer, target_window_id, boss):
     here = _paths()
@@ -106,7 +115,9 @@ def handle_result(args, answer, target_window_id, boss):
     if plan.get("action") != "open":
         return
     host = boss.window_id_map.get(plan["host"]) or origin
-    kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--colors", _colors(), *extra)
+    font_pt = _font_pt()
+    kit = os.path.join(here, "palette-kit.py")
+    words = ("--origin", str(plan["origin"]), "--colors", _colors(), *(("--font-pt", font_pt) if font_pt else ()), *extra)
     import kittymux_above
     pane = boss.window_id_map.get(plan["origin"])
     if kind == "tab":

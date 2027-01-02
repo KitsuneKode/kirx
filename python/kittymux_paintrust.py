@@ -61,7 +61,8 @@ def _open() -> ct.CDLL:
             fn = getattr(lib, name)
             fn.restype, fn.argtypes = out, args
         # The fonts it will need anyway: better now than half-way, and before a reload gives up the library that draws.
-        line = lib.kp_line(b"A", 1, b"sans-serif", 10, _floats(13.0, 400, -1.0, 0, 0), (ct.c_float * 2)())
+        ui = b"SF Pro Text, Inter, Cantarell, sans-serif"
+        line = lib.kp_line(b"A", 1, ui, len(ui), _floats(13.0, 400, -1.0, 0, 0), (ct.c_float * 2)())
         if not line:
             raise ImportError(f"{LIB} found no fonts: {_why(lib)}")
         lib.kp_line_free(line)

@@ -9,17 +9,30 @@ from pathlib import Path
 import time
 
 import kittymux_agents as agents
-import kittymux_goto as folders
 import kittymux_logos as logos
 import kittymux_modal as modal
 import kittymux_palette as P
 import kittymux_place as place
 import kittymux_projects as plans
 import kittymux_quiet as quiet
-import kittymux_rex as rex
-import kittymux_rexclient as RC
 import kittymux_state as state
 import kittymux_workflows as workflows
+
+_VAR_BLOCK = "kittymux_rex_block"
+
+
+def _rc():
+    mod = globals().get("RC")
+    if mod is None:
+        import kittymux_rexclient as mod
+        globals().setdefault("RC", mod)
+    return mod
+
+
+def __getattr__(name: str):
+    if name == "RC":
+        return _rc()
+    raise AttributeError(name)
 
 
 @dataclass
@@ -46,10 +59,11 @@ class Project:
 
 
 def local_server():
-    return os.environ.get("KITTYMUX_REX_ENDPOINT") or RC.RA.default_socket()
+    return os.environ.get("KITTYMUX_REX_ENDPOINT") or _rc().RA.default_socket()
 
 
 def terminals(server):
+    RC = _rc()
     if not RC.is_local_rex_ready(server):
         return {}
     try:
@@ -60,6 +74,7 @@ def terminals(server):
 
 def attachment(w, server, live):
     """User vars alone are untrusted. Only an actual kirX attach child can be detached."""
+    RC = _rc()
     uv = w.get("user_vars") or {}
     target = tuple(uv.get(k, "") for k in (RC.VAR_SESSION, RC.VAR_WINDOW, RC.VAR_BLOCK))
     srv = uv.get(RC.VAR_SERVER, "")
@@ -84,7 +99,7 @@ def index(data, directory, origin, pid, *, overlay=None):
     muted = quiet.load_mutes(directory, pid)
     server = local_server()
     contexts = workflows.contexts(data)
-    has_rex = any(RC.VAR_BLOCK in (c.window.get("user_vars") or {}) for c in contexts)
+    has_rex = any(_VAR_BLOCK in (c.window.get("user_vars") or {}) for c in contexts)
     live = terminals(server) if has_rex or any("away" in s for s in saved.values()) else {}
     book, tabs = {}, {}
     for c in contexts:
@@ -157,6 +172,7 @@ def mark(status):
 
 
 def short(path):
+    import kittymux_goto as folders
     return folders.display_path(path, os.path.expanduser("~"))
 
 
@@ -245,11 +261,10 @@ def detail(proj, earlier, *, has_rex=False):
 
 def context_rows(data, pane, directory):
     """Search-only choices for the origin, computed on the palette worker."""
-    import kittymux_forks as forks
     import kittymux_ports
     import kittymux_setups as setups
     rows = list(kittymux_ports.detected(data))
-    if not pane or (pane.get("user_vars") or {}).get(RC.VAR_BLOCK):
+    if not pane or (pane.get("user_vars") or {}).get(_VAR_BLOCK):
         return rows
 
     def add(title, icon, action, right=""):
@@ -258,16 +273,19 @@ def context_rows(data, pane, directory):
     add("Save tab as setup…", "save", {"op": "save-setup"})
     for name in setups.names(directory):
         add(name, "start", dict(op="setup", name=name), "Setup")
-    fork = forks.resolve(pane, directory, inspect_only=True)
-    if fork:
-        warning = "Claude busy" if fork.busy else ""
-        add("Fork conversation", "split", dict(op="fork", tree=False, stamp=fork.stamp), warning or "Shared files")
-        if place.project(pane["cwd"])[1].branch:
-            add("Fork in new worktree…", "plus", dict(op="fork", tree=True, stamp=fork.stamp), "Busy" if fork.busy else "")
+    if any(agents.agent_in(p.get("cmdline") or ()) for p in (pane.get("foreground_processes") or ())):
+        import kittymux_forks as forks
+        fork = forks.resolve(pane, directory, inspect_only=True)
+        if fork:
+            warning = "Claude busy" if fork.busy else ""
+            add("Fork conversation", "split", dict(op="fork", tree=False, stamp=fork.stamp), warning or "Shared files")
+            if place.project(pane["cwd"])[1].branch:
+                add("Fork in new worktree…", "plus", dict(op="fork", tree=True, stamp=fork.stamp), "Busy" if fork.busy else "")
     return rows
 
 
 def browse(path):
+    import kittymux_goto as folders
     rows = folders.items(folders.list_local(path))
     for row in rows:
         row["icon"] = "folder"
@@ -297,6 +315,7 @@ def read(ui, rc, origin, directory):
         if page == "folders":
             return browse(path)
         try:
+            import kittymux_rex as rex
             overlay = int(os.environ.get("KITTY_WINDOW_ID") or 0)
             book = index(json.loads(rc("ls")), directory, origin, os.getppid(), overlay=overlay)
             return book, rex.Client.discover() is not None
@@ -313,6 +332,7 @@ def read(ui, rc, origin, directory):
             result, ui.data["has_rex"] = result
         ui.data[page] = result
         if page == "projects" and not ui.rex_feed and any(p.saved.get("away") for p in result.values()):
+            import kittymux_rex as rex
             ui.rex_feed = rex.Feed(ui._rex_moved)
         ui._rebuild()
     ui._bg(load, ready)
@@ -333,6 +353,7 @@ def validate(obj):
 
 def launch(sock, origin, plan, binary, server):
     """Open one tab. A Rex tab that cannot open whole is closed again: its terminals keep running and its plan stays saved."""
+    RC = _rc()
     ids = []
     for p in plan["panes"]:
         where = p["where"]
@@ -367,6 +388,7 @@ def launch(sock, origin, plan, binary, server):
 
 def act(action, sock, data, origin, directory, pid, binary):
     """Run after the overlay exits. Rebuild everything from the origin kitty and private state."""
+    RC = _rc()
     workflows.context(data, origin)
     path, do = action["path"], action["do"]
     server = local_server()

@@ -46,8 +46,14 @@ class PainterTests(unittest.TestCase):
         self.assertRegex(self.run_settings("list")[1], r"painter +auto ")
         self.assertEqual(self.run_settings("painter", "rust")[0], 0)
         self.assertEqual(self.run_settings("painter"), (0, "rust\n"))
+        self.assertEqual(self.run_settings("set", "painter", "cairo")[0], 0)
+        self.assertEqual(self.run_settings("painter"), (0, "cairo\n"))
+        self.assertEqual(self.run_settings("set", "painter", "auto")[0], 0)
+        self.assertFalse(os.path.exists(saved))
         with mock.patch("sys.stderr", io.StringIO()):
             self.assertEqual(self.run_settings("painter", "crayons")[0], 2)
+            self.assertEqual(self.run_settings("set", "painter", "crayons")[0], 2)
+        self.assertEqual(self.run_settings("painter", "rust")[0], 0)
         self.assertTrue(os.path.exists(saved))
         for target in ("painter", "all"):
             settings.kittymux_switches.set_painter(self.dir.name, "cairo")

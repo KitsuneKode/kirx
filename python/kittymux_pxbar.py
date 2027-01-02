@@ -359,6 +359,9 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
+    rest = sys.modules.get("kittymux_rest")
+    if rest is not None and hasattr(rest, "note_activity"):
+        rest.note_activity()
     inset = scene[1].margin if scene else 0
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
                               "right": right, "shown": pic.shown, "total": pic.total, "rows": raw_rows}

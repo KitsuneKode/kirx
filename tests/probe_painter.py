@@ -18,7 +18,10 @@ def handle_result(args, answer, target_window_id, boss):
     lib = getattr(getattr(paint, "_back", None), "_lib", None)
     screen = boss.active_tab_manager.tab_bar.screen
     titles = [r.title for w in windows.values() for g in w["sig"][0] for r in g.rows if r]
+    maps = open("/proc/self/maps", encoding="utf-8").read().lower()
+    forbidden = [k for k in ("_cairo", "pycairo", "libpango", "librsvg", "libgirepository", "_gi.cpython") if k in maps]
     with open(args[1], "w") as f:
         json.dump({"painter": getattr(paint, "PAINTER", ""), "library": getattr(lib, "_handle", 0), "cairo": "gi.repository.Pango" in sys.modules,
+                   "forbidden_maps": forbidden, "rust_mapped": "libkirx_paint" in maps,
                    "bands": sum(len(w["hits"]) for w in windows.values()), "picture": [w.get("path", "") and True for w in windows.values()],
                    "titles": titles, "text": "\n".join(str(screen.line(y)) for y in range(screen.lines))}, f)

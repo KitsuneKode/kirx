@@ -241,7 +241,8 @@ class ImportTests(unittest.TestCase):
             gi.require_version("Rsvg", "2.0")
         except ValueError as e:
             self.skipTest(str(e))
-        subprocess.run([sys.executable, "-c", code], check=True, cwd=Path(__file__).resolve().parents[1])
+        subprocess.run([sys.executable, "-c", code], check=True, cwd=Path(__file__).resolve().parents[1],
+                       env=os.environ | {"KITTYMUX_PAINTER": "cairo"})
 
 
 if __name__ == "__main__":

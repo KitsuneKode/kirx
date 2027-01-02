@@ -148,10 +148,10 @@ def units(index):
     names = sorted(p.stem for p in Path("tests").glob("test*.py"))
     mine = names[index::3]
     subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in mine]], check=True)
-    # Whatever draws a picture, once more with kirX's own painter. test_paint fails when the library is not the one that drew.
+    # Default (`auto`) draws with kirX's own painter once built. Run drawing tests once more with Cairo so both stay covered.
     drawing = [n for n in mine if PICTURES.search(Path("tests", n + ".py").read_text(encoding="utf-8"))]
-    print("with kirX's painter:", *drawing, flush=True)
-    subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in drawing]], check=True, env=os.environ | {"KITTYMUX_PAINTER": "rust"})
+    print("with Cairo painter:", *drawing, flush=True)
+    subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in drawing]], check=True, env=os.environ | {"KITTYMUX_PAINTER": "cairo"})
 
 
 def local():

@@ -57,7 +57,7 @@ reload() {
 library() { python3 -c "import json; print(json.load(open('$T/p.json'))['library'])"; }
 
 start one
-see "p['painter'] == 'rust' and p['bands'] >= 2 and not p['cairo']" "a kitty without cairo draws the sidebar with kirX's painter"
+see "p['painter'] == 'rust' and p['bands'] >= 2 and not p['cairo'] and p['rust_mapped'] and not p['forbidden_maps']" "a kitty without cairo draws the sidebar with kirX's painter"
 FIRST=$(library)
 cp "$LIB" "$LIB.new" && mv "$LIB.new" "$LIB"; reload
 see "p['painter'] == 'rust' and p['library'] not in (0, $FIRST) and p['bands'] >= 2" "a reload takes the library that was built anew"
