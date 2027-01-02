@@ -1413,11 +1413,11 @@ def _announce_saved(window, ev, result, prior, detail, worked, origin, focused, 
         is_new, canonical = result
         if is_new:
             unread, here = vars(_RT).setdefault("unread", set()), vars(_RT).setdefault("unread_here", set())
-            if focused and getattr(window, "is_focused", False) and (wid not in unread or wid in here):
-                here.add(wid)
-            else:
-                here.discard(wid)
+            looking = focused and getattr(window, "is_focused", False) and (wid not in unread or wid in here)
+            (here.add if looking else here.discard)(wid)
             unread.add(wid)
+            if origin == "agent" and "kittymux_motion" in sys.modules:
+                sys.modules["kittymux_motion"].news(window, kind, _quiet_reason(window))
         if not is_new:
             same = prior is not None and prior.get("tag") == "psp" and (prior.get("body") or "") == (ev.get("body") or "")
             if kind == "error" and tag == "psp" and not same:

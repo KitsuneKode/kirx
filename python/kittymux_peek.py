@@ -18,10 +18,11 @@ LABEL = {"waiting": "Needs you", "limited": "Usage limit", "working": "Working",
          "error": "Failed", "done": "Finished", "unread": "New output"}
 
 
-def observe(osw, enabled):
+def observe(osw, enabled, previews=True):
     """Kitty drops bar motion before its Python handlers. Chain its own
     GLFW callbacks on the tested ABI. Keep the original callable and the
     trampoline alive over config reloads. No capture or event synthesis.
+    `previews` is for the rail. The wide bar only fades its rows (kittymux_motion).
     """
     from kitty.constants import glfw_path, is_wayland, version
     from kitty.fast_data_types import get_boss, handle_for_window_id, get_os_window_size
@@ -79,7 +80,7 @@ def observe(osw, enabled):
     state.ratio = tuple(size["framebuffer_" + k] / max(1, size[k]) for k in ("width", "height"))
     import kittymux_pxbar as px
     state.width = px._S.windows[osw]["right"]
-    state.enabled = True
+    state.enabled, state.previews, state.over = True, previews, None
 
 
 def place(state):
@@ -153,7 +154,10 @@ def dismiss(state, *, keep_warm=False):
 
 
 def event(state, kind, values):
+    import kittymux_motion as motion
     if kind != "CursorPos":
+        if kind == "CursorEnter" and not values[0]:
+            motion.hover(state.osw, None)
         if kind == "MouseButton":
             btn = int(values[0])
             pressed = int(state.pressed or 0)
@@ -164,7 +168,9 @@ def event(state, kind, values):
                 state.pressed = 0
         dismiss(state)
         return
-    if not getattr(state, "focused", True) or state.pressed:
+    if state.pressed or not getattr(state, "previews", True):
+        rows(state, *values)
+    if not getattr(state, "focused", True) or state.pressed or not getattr(state, "previews", True):
         if state.row or state.timer is not None or state.layer is not None:
             dismiss(state)
         return
@@ -179,6 +185,7 @@ def event(state, kind, values):
     now = time.monotonic()
     warm = state.layer is not None or now < getattr(state, "warm_until", 0.0)
     dismiss(state, keep_warm=bool(tid and warm))
+    motion.hover(state.osw, band)
     if tid:
         state.row = tid
         state.place = place(state)
@@ -186,6 +193,17 @@ def event(state, kind, values):
             state.warm_until = now + WARM_S
         import kittymux_timers
         state.timer = kittymux_timers.add(__name__, "ready", SWITCH_DELAY if warm else DELAY, False)
+
+
+def rows(state, x, y):
+    """Only the sidebar's rows. Most of what the pointer does is over the panes, and ends at the first line."""
+    x, y = x * state.ratio[0], y * state.ratio[1]
+    inside = 0 <= x < state.width and y >= 0
+    if inside or state.over is not None:
+        import kittymux_motion as motion
+        import kittymux_pxbar as px
+        state.over = px.band_at(state.osw, x, y) if inside else None
+        motion.hover(state.osw, state.over)
 
 
 def ready(timer):

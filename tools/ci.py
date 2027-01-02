@@ -28,6 +28,7 @@ PR = {
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "compact": 20,       # narrow rail dwell, dismissal, drop and close (toggle)
     "frames": 60,        # one frame for a typed letter, by count (cost)
+    "motion": 75,        # every movement has a start, a middle and an end, then nothing (above)
     "windows": 45,       # a window without the focus after a reload, and beside larger ones (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
     "ask": 67,           # the close question from every door, keys and clicks (closeguard)

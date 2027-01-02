@@ -40,7 +40,7 @@ New installs select the left sidebar and request cards. Kitty keeps regular head
 | Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
 | Close question | A small popover at the tab's row: what closes, why it asks, Cancel and a red Close | The same, 296 px wide: what would close, why it asks ("Claude Code is working."), Cancel and Close. It opens under the tab's row (full and compact), under the pane's close button, or over the pane when a shortcut closes one pane. Every drawn close question starts on Cancel. In a pane too narrow for both buttons they stand one above the other, Cancel first. When undo is available, a separate line gives the time before the job ends. This keeps a stray Enter from stopping a running agent. A batch question opens beside its menu and names the sole tab or counts the other tabs and working agents. Drawn in kitty, so it is there at the next frame. On older kitty or with the text sidebar, the row's one line or kitty's own question |
 | Undo close | A quiet way back for a few seconds | One 32 px row at the foot of the sidebar, only while something can come back: "Closed api" in the muted ink, **Undo** in the text ink, no accent. The whole row is the button. The compact bar has a turned arrow above the magnifier, or in its place in a window too short for both. Not in the text sidebar. |
-| Motion | Borders and focus fade; a new card fades in | None |
+| Motion | Borders and focus fade; a new card fades in | With `cards` on: see [What moves](#what-moves). Without: none |
 | Tabs at the top | A second layout, after the sidebar is right | One text line per tab |
 
 ## Sizes
@@ -86,11 +86,27 @@ The compiled cards encoder writes the sidebar as a lossless RGBA PNG. Header cov
 
 **Quiet at rest.** A picture is made again only when what it shows, its colours or its size changed. Motion belongs to a shader, starts from something you did, is short, and ends. Nothing repaints the window while nothing happens.
 
+### What moves
+
+Only after the mouse, or when an agent has news, and only with pane cards. Ease-out, and a new target starts from what is on the screen now. Keys, typing, the palette by its key and tab switches are instant. One switch, **Motion**, turns all of it off.
+
+| What | How | Time |
+|---|---|---|
+| Focus by a click | The outline, its width, the header's ink and its buttons cross over. The text dims at once | 120 ms |
+| A menu or card opened by a click | The card is there in its own colour. What it says comes up from the corner at the pointer | 140 ms |
+| A dragged pane | A plate in the text's own colour, 7% and a line of 40%, where it would land. It comes up in place and glides to the next place. Never the accent | 120 ms |
+| A pane dropped, zoomed or restored | The same plate over the pane goes away | 180 ms |
+| A sidebar row under the pointer | Its surface and its cross come up while the last row's go | 120 ms |
+| The sidebar made narrow or wide | The panes jump (kitty). The rows come up | 160 ms |
+| An agent needs you, finished or failed | One light on the row's surface and its header: accent, green or red. Up in 45 ms, then down. Not when muted or snoozed | 200 ms |
+
+Reduced motion (the desktop's setting, or `REDUCE_MOTION=1`): the colours still change, and the plate does not travel.
+
 **Text twins.** The sidebar and the card have a version in text cells for when cairo is missing or the drawing is off. It has to stay complete and correct. It does not have to have tiles, cards or buttons, and it never holds the drawn version back.
 
 ## Limits of stock kitty
 
-- A pane jumps to its new size, because kitty resizes the text grid at once. Its card may fade; its text cannot slide.
+- A pane jumps to its new size, because kitty resizes the text grid at once. Its card may fade; its text cannot slide. What was under a menu is gone from the picture the shader gets, so a card cannot fade in as a whole. More in [the draft for kitty](../upstream-kitty-motion.md).
 - A floating pane is a second window, placed by the compositor.
 - A program that paints its own background shows a square inside the card.
 - After a resize the picture can arrive a frame after the text.

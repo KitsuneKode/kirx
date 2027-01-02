@@ -136,6 +136,8 @@ def button_box(w, name):
 def activate(tab, w, action):
     from kitty.fast_data_types import get_boss
 
+    import kittymux_motion as motion
+
     boss = get_boss()
     if w is None or tab.active_window is not w:
         return
@@ -151,9 +153,13 @@ def activate(tab, w, action):
         if layout.name == "splits":
             path = layout.pairs_root.find_window_in_tree(tab.windows.active_group.id)
             axes = {"horizontal" if p.horizontal else "vertical" for p, _ in path or () if not p.is_redundant}
+        before = w.geometry
         for _, name, axis in zoom_actions(layout.name, maximized_axes(state, w.id), axes):
             tab.layout_action(name, (axis,))
+        if w.geometry != before:
+            motion.settle(tab.tab_manager_ref())
     elif action in ("float", "close"):
+        motion.pressed(tab.tab_manager_ref())
         args = ("toggle",) if action == "float" else ("window", "click ×")
         import kittymux_ask
         with kittymux_ask.near("button", lambda: button_box(w, action)):
@@ -170,6 +176,7 @@ def title_mouse(original):
             GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, GLFW_RELEASE, get_boss,
             get_window_being_dragged, set_window_being_dragged, mark_os_window_dirty,
         )
+        import kittymux_motion as motion
         import kittymux_pxbar as px
 
         if press and button == -1:
@@ -185,6 +192,7 @@ def title_mouse(original):
                         tm._kirx_menu_press = None
                         import kittymux_tabmenu
                         boss = get_boss()
+                        motion.pressed(tm)
                         kittymux_tabmenu.open_pane(boss, tm, boss.window_id_map.get(wid), (int(x), int(y)))
                     return
             return original(tm, wid, x, y, button, mods, action)
@@ -219,7 +227,9 @@ def title_mouse(original):
                     if target == "header":
                         activate(tab, get_boss().window_id_map.get(wid), "zoom")
                 return
-        return original(tm, wid, x, y, button, mods, action)
+        before = tm.active_window.id if tm.active_window else 0
+        original(tm, wid, x, y, button, mods, action)
+        motion.focused(tm, before)
 
     return handle
 
@@ -247,6 +257,7 @@ def install():
     from kitty.window_list import WindowGroup
     from kitty.shaders.slang import load_shader_programs
     from kittymux_barsize import _hook
+    import kittymux_motion as motion
 
     def geometry(original):
         def apply(group, g):
@@ -273,6 +284,8 @@ def install():
                     set_window_title_bar_render_data(win.os_window_id, win.tab_id, win.id, win._kirx_title.screen, 0, 0, 0, 0)
                     win._kirx_title = None
             result = original(group, g)
+            for win in group.windows:
+                motion.again(win)
             if header:
                 # A real title screen gives mouse.c its own routing region.
                 # The shader covers its blank cells with the published strip.
@@ -345,6 +358,7 @@ def install():
         and _hook(type(load_shader_programs), "compile_custom_shaders", compile_shader)
     )
     if hooked:
+        motion.install()
         built_before(load_shader_programs)
     return hooked
 

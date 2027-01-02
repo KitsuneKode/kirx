@@ -32,6 +32,7 @@ SAFE_RT = {
     ("kittymux_letter.py", "_kittymux_letter_rt.slow"): "emptied when it passes 64 panes; an entry goes when its pane answers",
     ("kittymux_psp.py", "_kittymux_psp_rt.seen"): "capped at 1024 by kittymux_bounded.cap_newest",
     ("kittymux_psp.py", "_kittymux_psp_rt.stale"): "capped at 256 by kittymux_bounded.cap_newest",
+    ("kittymux_motion.py", "_kittymux_motion_rt.windows"): "one small state per OS window, pruned against os_window_map while anything moves",
     ("kittymux_peek.py", "_kittymux_peek_rt.windows"): "one callback set per OS window, pruned against os_window_map in observe()",
     ("kittymux_pxbar.py", "_kittymux_pxbar_rt.expanded"): "pruned to live project groups in prune_expanded",
     ("kittymux_pxbar.py", "_kittymux_pxbar_rt.folds"): "pruned per OS window, fixed activity sections and live projects only",

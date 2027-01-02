@@ -273,6 +273,7 @@ if [[ "$1" == cards-* || "$1" == rail-* ]]; then
     printf 'initial_window_width %s\ninitial_window_height %s\n' "$SW" "$SH" >> "$CFG/kitty.conf"
   fi
   if [[ -n ${KMX_FOCUS_COLOR:-} ]]; then touch "$STATE/card-focus-color-on"; fi
+  if [[ -n ${KMX_OFF:-} ]]; then touch "$STATE/$KMX_OFF-off"; fi      # one switch off
   if [[ -n ${KMX_ABOVE:-} ]]; then
     # Private binding for Settings, normally opened from the palette or CLI.
     echo "map f6 kitten $TREE/python/modal-kit.py settings" >> "$CFG/kitty.conf"
