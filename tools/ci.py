@@ -45,6 +45,7 @@ PR = {
     "projects": 11,      # save, reuse and rebuild splits (resume)
     "closeguard": 40,    # key confirmation, held keys, lapse, disable (card_clicks)
     "ending": 30,        # leftovers of a closed pane, detached work survives (closeguard)
+    "close_actions": 45, # disappearing row, menu teardown and mixed close sequences (undo)
     "undo": 35,          # the same program back in the same place, every way it ends (ending)
     "exit_save": 4,      # quit before autosave settles (resume)
     "workflow_argv": 7,  # newline paths and stale owners (workflows)
@@ -84,7 +85,7 @@ FULL = {
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "ports"}
-NEWEST = {"card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "cards", "cards_ink", "toggle", "agents"}
+NEWEST = {"close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "cards", "cards_ink", "toggle", "agents"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 
@@ -104,7 +105,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "start"})}
+             "cargo": bool(set(names) & {"close_actions", "card_clicks", "cards", "cards_ink", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "start"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

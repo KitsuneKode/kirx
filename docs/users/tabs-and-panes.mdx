@@ -112,7 +112,7 @@ Press the pane-controls chord, then `h/j/k/l` to swap with a neighbour, `r` to r
 
 ## Undo a close
 
-A tab or pane you close keeps running, out of sight, for 30 seconds. The close question tells you when the job will end. While the pane is closed, kirX silences its alerts and leaves it out of saved layouts. The foot of the sidebar says what you closed. Click **Undo** there, or press `ctrl+alt+shift+backspace`, and the same program is back in the same place, with its output and everything it did meanwhile. In the compact sidebar it is the arrow above the magnifier. The palette lists every closed tab and pane that can still come back under **Just closed**, and so does `kirx undo list`. The sidebar drawn in text has no row for it; use the key or the palette.
+A tab or pane you close keeps running, out of sight, for 30 seconds. The close question tells you when the job will end. While the pane is closed, kirX silences its alerts and leaves it out of saved layouts. The foot of the sidebar says what you closed. Click **Undo** there, or press `ctrl+alt+shift+backspace`, and the same program is back in the same place, with its output and everything it did meanwhile. In the compact sidebar it is the arrow above the magnifier. If you close a pane and then its tab, undo twice to bring the pane back into that tab. The palette lists every closed tab and pane that can still come back under **Just closed**, and so does `kirx undo list`. The sidebar drawn in text has no row for it; use the key or the palette.
 
 `kirx settings set undo-close 1m` or `5m` keeps them longer, and `off` ends a program as soon as you close it. Up to ten are kept; one more ends the oldest. Closing the window or quitting kitty ends them at once.
 

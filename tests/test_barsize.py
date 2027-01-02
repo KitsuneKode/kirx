@@ -83,6 +83,17 @@ class BarsizeTests(unittest.TestCase):
             self.assertEqual(apply.call_count, 3)
             self.assertEqual(L.load(self.temp.name, os.getpid()), L.Layout("left", "full", 26))
 
+    def test_double_click_on_cross_spares_the_row_that_slides_under_it(self):
+        self.fdt.get_click_interval = lambda: .5
+        with patch("kittymux_pxbar.active", return_value=True), patch("kittymux_pxbar.band_at", return_value=None), \
+                patch("kittymux_pxbar.close_hit") as hit, patch("kittymux_pxbar.close_tab") as close:
+            for when, tid in ((1, 1), (1.08, 2), (2, 2)):
+                hit.return_value = tid
+                with patch.object(self.m.time, "monotonic", return_value=when):
+                    for action in (1, 0):
+                        self.assertTrue(self.m._pxbar_click(self.tm, 970, 90, action))
+                self.assertEqual(close.call_count, 1 if when < 2 else 2)
+
     def test_picture_does_not_inherit_the_text_bars_bigger_button(self):
         with patch("kittymux_pxbar.active", return_value=True):
             self.assertFalse(self.m._toggle_zone(self.tm, 950, 10))

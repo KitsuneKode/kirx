@@ -435,6 +435,13 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         kind, what = _S.px_down
         _S.px_down = None
         if kind == "close" and PX.close_hit(osw, x, y) == what:
+            from kitty.fast_data_types import get_click_interval
+            now = time.monotonic()
+            last_osw, tid, at, px, py = getattr(_S, "last_cross", (0, 0, 0, 0, 0))
+            # A double click still belongs to the first row, even after it slides away.
+            if osw == last_osw and tid != what and now - at <= get_click_interval() and (x - px)**2 + (y - py)**2 < 25:
+                return True
+            _S.last_cross = osw, what, now, x, y
             PX.close_tab(get_boss(), what)
         elif kind == "rex-session":
             band = PX.band_at(osw, x, y)

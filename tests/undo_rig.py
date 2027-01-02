@@ -171,6 +171,13 @@ def main():
     until("the row stayed", lambda: not probe(k)["row"], 3)
     print("ok  the row in the sidebar: a click brings it back, and the row goes", flush=True)
 
+    close(k, "window", b)
+    close(k, "tab", a)
+    undo(k, a)
+    undo(k, b)
+    assert probe(k)["tabs"] == before and pid_of(k, b) == pid, probe(k)
+    print("ok  undo the tab first, then its pane returns to the original split", flush=True)
+
     # kitty's own close action counts as a person; its tab closes meanwhile, and the pane gets one of its own
     rc(k, "focus-window", "--match", f"id:{c}")
     rc(k, "action", "close_window")
@@ -183,6 +190,18 @@ def main():
     undo(k, a)
     assert all(runs(p) for p in pids) and not probe(k)["kept"]
     print("ok  a pane whose tab went too comes back in a tab of its own", flush=True)
+
+    # Moving the tab between OS windows also replaces kitty's Tab object.
+    moving = rc(k, "launch", "--type=tab", "sh")
+    split = rc(k, "launch", "--location=vsplit", "sleep", "600")
+    close(k, "window", split)
+    rc(k, "detach-tab", "--match", f"window_id:{moving}")
+    until("moved tab", lambda: len(ls(k)) == 2)
+    undo(k, split)
+    assert [int(moving), int(split)] in [ws for _, _, ws in tabs(k)], tabs(k)
+    rc(k, "action", "--match", f"id:{moving}", "close_os_window")
+    until("moved window stayed", lambda: len(ls(k)) == 1)
+    print("ok  the pane follows its tab to another OS window", flush=True)
 
     # its program ends by itself while nobody sees it
     close(k, "tab", c)

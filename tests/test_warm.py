@@ -49,7 +49,8 @@ class Program(unittest.TestCase):
     idle = 60
 
     def setUp(self):
-        self.name = f"\0kirx-test-{os.getpid()}-{time.monotonic_ns()}"
+        self.runtime = self.enterContext(tempfile.TemporaryDirectory())
+        self.name = W.address(self.runtime, "test")
         self.conn, self.parent = self.start()
         self.assertEqual(self.conn.recv(1), W.READY)
 
@@ -57,8 +58,8 @@ class Program(unittest.TestCase):
         ours, theirs = socket.socketpair()
         ours.settimeout(10)
         with theirs:
-            parent = subprocess.Popen([sys.executable, "-c", PARENT.format(python=python or os.path.join(ROOT, "python"), idle=self.idle, more=more), "/cfg", "kit.py", self.name[1:]],
-                                      stdin=theirs, stdout=subprocess.DEVNULL, start_new_session=True)
+            parent = subprocess.Popen([sys.executable, "-c", PARENT.format(python=python or os.path.join(ROOT, "python"), idle=self.idle, more=more), "/cfg", "kit.py", self.name],
+                                      stdin=theirs, stdout=subprocess.DEVNULL, start_new_session=True, env={"PATH": os.defpath})
         self.addCleanup(lambda: (ours.close(), parent.poll() is None and parent.kill(), parent.wait(10)))
         return ours, parent
 
@@ -82,7 +83,7 @@ class Program(unittest.TestCase):
         pid = int.from_bytes(conn.recv(4), "little")
         if send:
             with open(w, "w") as f:
-                json.dump({"ls": None, "kitty": 4242, "argv": ["/cfg", "kit.py", "--page", "usage"], "cwd": "/", "env": {"ONLY": "this"}, **(words or {})}, f)
+                json.dump({"ls": None, "window": 42, "args": ["--page", "usage"], "cwd": "/", **(words or {})}, f)
         else:
             os.close(w)
         return pid, master
@@ -109,15 +110,45 @@ class Program(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux only, as the product")
 class Parent(Program):
+    def test_no_connection_without_access_to_runtime_directory(self):
+        # Another process of the same uid, in the same network namespace.
+        # It can connect before search permission on the directory goes away.
+        code = """
+import socket, sys
+with socket.socket(socket.AF_UNIX) as s:
+    try:
+        s.connect(sys.argv[1])
+    except PermissionError:
+        sys.exit(23)
+    assert s.recv(1) == b'r'
+"""
+        def connect():
+            return subprocess.run([sys.executable, "-c", code, self.name], timeout=5).returncode
+        self.assertEqual(connect(), 0)
+        os.chmod(self.runtime, 0o600)
+        try:
+            if os.access(self.runtime, os.X_OK):
+                self.skipTest("privileged process can search the directory")
+            self.assertEqual(connect(), 23)
+        finally:
+            os.chmod(self.runtime, 0o700)
+
+    def test_request_cannot_set_the_program_or_environment(self):
+        card = self.said(self.ask(words={"argv": ["/other", "other.py", "--page", "keys"],
+                                         "env": {"PATH": "/other", "EXTRA": "other"}})[1])
+        self.assertEqual(card["args"][:2], ["/cfg", "kit.py"])
+        self.assertNotEqual(card["env"].get("PATH"), "/other")
+        self.assertNotIn("EXTRA", card["env"])
+
     def test_every_opening_is_the_same_as_the_first(self):
         for n in range(4):
             pid, master = self.ask(words={"ls": "[1]"} if n == 2 else None)
             card = self.said(master)
-            self.assertEqual((card["pid"], card["sid"], card["ppid"], card["tty"], card["front"]), (pid, pid, 4242, True, True),
+            self.assertEqual((card["pid"], card["sid"], card["ppid"], card["tty"], card["front"]), (pid, pid, os.getpid(), True, True),
                              "the files of its kitty are named after its parent's number")
             self.assertEqual(card["count"], 1, "something was left from the card before")
             self.assertEqual((card["args"], card["cwd"]), (["/cfg", "kit.py", "--page", "usage"], "/"))
-            self.assertEqual({k: v for k, v in card["env"].items() if k != "LC_CTYPE"}, {"ONLY": "this"}, "the parent's environment came along")
+            self.assertEqual({k: v for k, v in card["env"].items() if k != "LC_CTYPE"}, {"KITTY_WINDOW_ID": "42", "KITTY_PID": str(os.getpid()), "PATH": os.defpath})
             self.assertEqual(card["ls"], "[1]" if n == 2 else "asked kitty")
             self.assertEqual(len(card["fds"]), 4, "0, 1, 2 and the listing itself: a kept socket would keep the parent or another kitty waiting")
             os.write(master, b"\n")
@@ -147,13 +178,13 @@ class Parent(Program):
             pids = [int.from_bytes(conn.recv(4), "little") for _n, conn, _m in cards]
             for n in (1, 0):
                 with open(tells[n], "w") as f:
-                    json.dump({"ls": f"[{n}]", "kitty": 70 + n, "argv": ["/cfg", "kit.py", f"--{n}"], "cwd": ("/", "/usr")[n], "env": {"MINE": str(n), f"ONLY_{n}": "x" * 24}}, f)
+                    json.dump({"ls": f"[{n}]", "window": 70 + n, "args": [f"--{n}"], "cwd": ("/", "/usr")[n]}, f)
             for n, _conn, master in cards:
                 card = self.said(master)
                 env = {k: v for k, v in card["env"].items() if k != "LC_CTYPE"}
                 fd = env.pop("KITTY_LISTEN_ON")
-                self.assertEqual(env, {"MINE": str(n), f"ONLY_{n}": "x" * 24})
-                self.assertEqual((card["pid"], card["ppid"], card["args"][2:], card["cwd"], card["ls"], card["count"]), (pids[n], 70 + n, [f"--{n}"], ("/", "/usr")[n], f"[{n}]", 1))
+                self.assertEqual(env, {"KITTY_WINDOW_ID": str(70 + n), "KITTY_PID": str(os.getpid()), "PATH": os.defpath})
+                self.assertEqual((card["pid"], card["ppid"], card["args"][2:], card["cwd"], card["ls"], card["count"]), (pids[n], os.getpid(), [f"--{n}"], ("/", "/usr")[n], f"[{n}]", 1))
                 sockets = [f for f in card["files"] if f.startswith("socket:")]
                 self.assertEqual(sockets, [kitties[n][2]], "its own kitty's socket, and no other")
                 self.assertRegex(fd, r"^fd:\d+$")
@@ -392,11 +423,24 @@ class Kitty(unittest.TestCase):
         with patch.object(A, "drawn", lambda: False):
             self.assertFalse(W.wanted() or A.usable(boss))
 
+    def test_no_insecure_fallback_for_a_missing_or_shared_runtime(self):
+        self.assertFalse(W.address("", "test"))
+        with tempfile.TemporaryDirectory() as d:
+            path = W.address(d, "test")
+            folder = os.path.dirname(path)
+            self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
+            os.chmod(folder, 0o755)
+            self.assertFalse(W.address(d, "test"))
+            os.rmdir(folder)
+            os.symlink(d, folder)
+            self.assertFalse(W.address(d, "test"))
+            self.assertFalse(W.address(d, "x" * 108))
+
     def test_the_name_says_what_was_loaded(self):
         kitty = types.ModuleType("kitty.constants")
         kitty.config_dir, kitty.kitty_exe, kitty.version = "/cfg", lambda: "/usr/bin/kitty", (0, 51, 1)
         self.doCleanups()
-        with patch.dict(sys.modules, {"kitty": types.ModuleType("kitty"), "kitty.constants": kitty}), tempfile.TemporaryDirectory() as d, patch.object(W, "HERE", d):
+        with patch.dict(sys.modules, {"kitty": types.ModuleType("kitty"), "kitty.constants": kitty}), tempfile.TemporaryDirectory() as d, patch.object(W, "HERE", d), patch.dict(os.environ, XDG_RUNTIME_DIR=d):
             def named(**env):
                 with patch.object(W, "_env", lambda: env):
                     return W.name()

@@ -6,14 +6,14 @@ as the first, and nothing is left over from the card before. (A second copy wait
 quicker on screen.)
 
 Kitties with the same code, settings folder and language share one parent: its socket's name says what it loaded (`name`), and it is given
-nothing else (`shared`). Theme, size, folder, socket and environment are asked for or handed over card by card, after the fork: the parent
+nothing else (`shared`). Theme, size, folder and terminal are asked for or handed over card by card, after the fork: the parent
 never sees them. An upgrade makes another name, so a card never meets old code. Both ends check that the other is the same user (`mine`). Without one ready, the card starts the ordinary way. kitty waits for one answer, the copy's pid,
 for at most ANSWER_S.
 
 The parent ends with the last kitty that holds a connection, and by itself IDLE_S after the last card: cards come in bursts, and somebody who
 opens none should not pay for one. The next card then starts the ordinary way once, and a new parent loads behind it.
 
-Linux only (an abstract socket: it has no file, and is gone with its process). State lives in sys.modules["_kittymux_warm_rt"]."""
+Linux only, through a private directory in XDG_RUNTIME_DIR. State lives in sys.modules["_kittymux_warm_rt"]."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -32,7 +32,7 @@ LOAD_S = 10.0
 ANSWER_S = .1
 AFTER_START = 2.0                # seconds after the sidebar's first load: the window comes first
 AFTER_CARD = 0.6                 # and after a card that had to start the ordinary way: it draws first
-ENV = ("KITTYMUX_STATE", "KITTYMUX_READY_S", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
+ENV = ("KITTYMUX_PROJECTS", "KITTYMUX_SOCKET_DIRS", "KITTYMUX_USAGE_HOME", "KITTYMUX_STATE", "KITTYMUX_READY_S", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
        "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "HOME", "SHELL", "LANG", "LANGUAGE",
        "FONTCONFIG_FILE", "FONTCONFIG_PATH", "PYTHONPYCACHEPREFIX", "PYTHONPATH", "PYTHONHOME", "GI_TYPELIB_PATH", "LD_LIBRARY_PATH")
 MODULES = ("kittymux_cardpx", "kittymux_above", "kittymux_tabsnap", "kittymux_pick", "kittymux_sockets", "kittymux_ports", "kittymux_away")
@@ -55,12 +55,39 @@ def name() -> str:
     """The parent's address: everything that must be equal for two kitties to share one."""
     import hashlib
     from kitty.constants import config_dir, kitty_exe, version
-    return f"\0kirx-cards-{os.getuid()}-" + hashlib.sha256(repr((HERE, stamp(), config_dir, kitty_exe(), tuple(version), sorted(shared().items()))).encode()).hexdigest()[:40]
+    key = HERE, stamp(), config_dir, kitty_exe(), tuple(version), sorted(shared().items())
+    return address(os.environ.get("XDG_RUNTIME_DIR", ""), hashlib.sha256(repr(key).encode()).hexdigest()[:24])
+
+
+def address(runtime: str, key: str) -> str:
+    """No private directory, no helper. The normal kitten works without one."""
+    import stat
+    if not os.path.isabs(runtime):
+        return ""
+    folder = os.path.join(runtime, "kirx-cards")
+    path = os.path.join(folder, key)
+    if len(os.fsencode(path)) >= 108:
+        return ""
+    try:
+        for directory in (runtime, folder):
+            if directory == folder:
+                try:
+                    os.mkdir(folder, 0o700)
+                except FileExistsError:
+                    pass
+            st = os.lstat(directory)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700:
+                return ""
+    except OSError:
+        return ""
+    return path
 
 
 def shared() -> dict:
     """The parent's whole environment: nothing of one kitty reaches another's card that is not the same in both, for all of it is in the name."""
-    return {k: v for k, v in _env().items() if k in ENV or k.startswith("LC_")}
+    from kittymux_switches import CATALOG
+    settings = {key for switch in CATALOG for key in switch.env_names()}
+    return {k: v for k, v in _env().items() if k in ENV or k in settings or k.startswith("LC_")}
 
 
 def _env() -> dict:
@@ -91,6 +118,8 @@ def _start(timer_id=None) -> None:
     if _RT.conn is not None or not wanted():
         return
     _RT.name, _RT.ready = name(), False
+    if not _RT.name:
+        return
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     conn.setblocking(False)
     try:
@@ -112,13 +141,13 @@ def _spawn(address: str):
     ours.setblocking(False)
     code = f"import sys; sys.path.insert(0, {HERE!r}); import kittymux_warm; kittymux_warm.serve()"
     with theirs:
-        kittymux_scan.track_child(subprocess.Popen([kitty_exe(), "+runpy", code, config_dir, KIT, address[1:]], stdin=theirs, stdout=subprocess.DEVNULL,
-                                                   start_new_session=True, cwd="/", env={**shared(), "PYTHONWARNINGS": "ignore", "KITTY_CONFIG_DIRECTORY": config_dir}))
+        kittymux_scan.track_child(subprocess.Popen([kitty_exe(), "+runpy", code, config_dir, KIT, address], stdin=theirs, stdout=subprocess.DEVNULL,
+                                                   start_new_session=True, cwd="/", env={**shared(), "PATH": os.defpath, "PYTHONWARNINGS": "ignore", "KITTY_CONFIG_DIRECTORY": config_dir}))
     return ours
 
 
 def mine(conn) -> bool:
-    """The other end is this user: anybody may take an abstract name."""
+    """Both endpoints must belong to this user."""
     import struct
     return struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] == os.getuid()
 
@@ -206,7 +235,7 @@ def run(boss, origin, kit: str, words: tuple):
             overlay = boss.run_kitten_with_metadata(kit, window=origin, input_data=b"", args=words)
         if overlay and tell:
             overlay._kirx_page = words[words.index("--page") + 1] if "--page" in words else None
-            send(overlay, tell[0], listing(boss) if "--page" not in words or overlay._kirx_page == "palette" else None)
+            send(overlay, tell[0], words, listing(boss) if "--page" not in words or overlay._kirx_page == "palette" else None)
             tell.clear()                         # thread_write owns it now
     finally:
         Child.fork = original
@@ -244,11 +273,10 @@ def listing(boss) -> str | None:
         return None                              # the palette asks by itself
 
 
-def send(overlay, fd: int, ls: str | None = None) -> None:
-    """The words a card starts with: its kitty, arguments, folder and environment."""
+def send(overlay, fd: int, args: tuple, ls: str | None = None) -> None:
+    """Only card arguments and view context vary. The helper already has the program and its environment."""
     from kitty.fast_data_types import thread_write
-    child = overlay.child
-    words = {"ls": ls, "kitty": os.getpid(), "argv": child.argv[child.argv.index("+runpy") + 2:], "cwd": child.cwd, "env": child.final_env}
+    words = {"ls": ls, "window": overlay.id, "args": args, "cwd": overlay.child.cwd}
     thread_write(fd, json.dumps(words).encode())
 
 
@@ -266,18 +294,28 @@ def serve() -> None:
     for s in (signal.SIGHUP, signal.SIGINT, signal.SIGCHLD):         # a card that is closed early is still in our group; nobody waits for a card
         signal.signal(s, signal.SIG_IGN)
     first, door = socket.socket(fileno=os.dup(0)), socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    try:
-        door.bind("\0" + address)
-    except OSError:
-        return                                   # another kitty was quicker: ours finds that one
-    door.listen(16)
-    start = _load(config, kit)
-    if stamp() != before:
-        return
-    _serve(door, first, start)
+    import fcntl
+    # A killed helper leaves a socket file. Only its successor may unlink it.
+    with first, door, open(address + ".lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        try:
+            os.unlink(address)
+        except FileNotFoundError:
+            pass
+        door.bind(address)
+        try:
+            door.listen(16)
+            start = _load(config, kit)
+            if stamp() == before:
+                _serve(door, first, start, lock)
+        finally:
+            os.unlink(address)
 
 
-def _serve(door, first, start) -> None:
+def _serve(door, first, start, lock) -> None:
     import select
     import time
     conns, until = [first], time.monotonic() + IDLE_S
@@ -300,7 +338,7 @@ def _serve(door, first, start) -> None:
                 said, fds, _, _ = socket.recv_fds(s, 1, 3)
                 if said != ASK or len(fds) < 2:
                     raise OSError                # that kitty is gone
-                s.sendall(_copy(start, [door, *conns], fds).to_bytes(4, "little"))
+                s.sendall(_copy(start, [lock, door, *conns], fds, s).to_bytes(4, "little"))
                 until = time.monotonic() + IDLE_S
             except OSError:
                 if s in conns:
@@ -334,15 +372,17 @@ def _load(config: str, kit: str):
     return start
 
 
-def _copy(start, close, fds) -> int:
+def _copy(start, close, fds, conn) -> int:
     """The pid of a fork that is the card on that terminal."""
     pid = os.fork()
     if pid:
         return pid
     try:
+        import struct
+        kitty = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
         for s in close:
             s.close()
-        _card(start, *fds)
+        _card(start, kitty, *fds)
     except SystemExit:
         pass
     except BaseException:
@@ -351,7 +391,7 @@ def _copy(start, close, fds) -> int:
     os._exit(0)
 
 
-def _card(start, tty: int, words_fd: int, remote: int = -1) -> None:
+def _card(start, kitty: int, tty: int, words_fd: int, remote: int = -1) -> None:
     """From here on this process is what kitty would have started in that terminal."""
     import signal
     from kittens import runner
@@ -364,8 +404,8 @@ def _card(start, tty: int, words_fd: int, remote: int = -1) -> None:
     if not said:
         return                                   # the overlay never came
     words = json.loads(said)
-    os.environ.clear()
-    os.environ.update(words["env"])
+    os.environ["KITTY_PID"] = str(kitty)
+    os.environ["KITTY_WINDOW_ID"] = str(int(words["window"]))
     if remote > -1:
         os.environ["KITTY_LISTEN_ON"] = f"fd:{remote}"
         os.set_inheritable(remote, True)
@@ -376,8 +416,8 @@ def _card(start, tty: int, words_fd: int, remote: int = -1) -> None:
     sys.stdin = sys.__stdin__ = open(0, closefd=False)
     sys.stdout = sys.__stdout__ = open(1, "w", closefd=False)
     sys.stderr = sys.__stderr__ = open(2, "w", closefd=False)
-    sys.argv[1:] = words["argv"]
-    os.getppid = lambda: words["kitty"]          # a card finds its kitty's files (agent states, mutes) by its parent's number
+    sys.argv[3:] = words["args"]  # keep the config and kitten supplied at startup
+    os.getppid = lambda: kitty          # a card finds its kitty's files (agent states, mutes) by its parent's number
     if words["ls"]:
         _answered(start["start"], words["ls"])
     runner.import_kitten_main_module = lambda *_: start

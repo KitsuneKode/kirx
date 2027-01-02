@@ -101,6 +101,20 @@ def hand_over(panes, alone: bool = False) -> None:
     kittymux_scan.track_child(p)
 
 
+def leaving(boss, os_window_id=0) -> None:
+    """Whole-window destruction skips kitty's per-child removal callbacks, including the ones that release input."""
+    import kittymux_undo
+    windows = [w for w in boss.window_id_map.values() if not os_window_id or w.os_window_id == os_window_id]
+    for w in windows:
+        if layer := getattr(w, "_kirx_layer", None):
+            try:
+                layer.finish()
+            except Exception:
+                _log()
+    closing(windows)
+    kittymux_undo.leaving(boss, os_window_id)
+
+
 def install() -> None:
     import kittymux_undo
     from kitty.boss import Boss
@@ -118,15 +132,14 @@ def install() -> None:
 
     def os_window(original):
         def on_os_window_closed(boss, os_window_id, *args):
-            tm = boss.os_window_map.get(os_window_id)
-            closing([*kittymux_undo.leaving(boss, os_window_id), *(w for tab in tm or () for w in tab)])
+            leaving(boss, os_window_id)
             return original(boss, os_window_id, *args)
         return on_os_window_closed
 
     def destroy(original):
         def gone(boss):
             try:
-                closing([*kittymux_undo.leaving(boss), *(w for tm in boss.os_window_map.values() for tab in tm for w in tab)])
+                leaving(boss)
                 quitting()
             except Exception:
                 _log()

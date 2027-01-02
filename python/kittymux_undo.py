@@ -225,6 +225,18 @@ def _place(tm, tab, index: int) -> None:
     tm.set_active_tab(tab)
 
 
+def _take_over(original):
+    """Both undo and moving a tab replace it. Earlier pane closes follow its splits."""
+    def take_over_from(tab, other_tab):
+        original(tab, other_tab)
+        for pane in _RT.kept:
+            if pane.tab is other_tab:
+                pane.tab, pane.os_window = tab, tab.os_window_id
+                for w in pane.windows:
+                    w.change_tab(tab)
+    return take_over_from
+
+
 def _show_tab(tm, entry) -> None:
     new = tm.new_tab(empty_tab=True)
     new.take_over_from(entry.tab)
@@ -338,19 +350,22 @@ def _let_go(boss, entry, window) -> None:
     that exists only during this call."""
     from kitty.fast_data_types import add_tab, attach_window, remove_tab, remove_window
     entry.windows = tuple(w for w in entry.windows if w is not window)
-    if entry.what == "tab":
-        entry.tab.windows.remove_window(window)
     osw = entry.os_window if entry.os_window in boss.os_window_map else next(iter(boss.os_window_map), 0)
     if osw and (passing := add_tab(osw)):
-        attach_window(osw, passing, window.id)
-        remove_window(osw, passing, window.id)
-        remove_tab(osw, passing)
-    if not any(getattr(w, "overlay_parent", None) is None for w in entry.windows):
-        for w in entry.windows:
-            boss.mark_window_for_close(w)
-        entry.ending = True
+        try:
+            attach_window(osw, passing, window.id)
+            remove_window(osw, passing, window.id)
+        finally:
+            remove_tab(osw, passing)
     if not entry.windows:
         _RT.kept.remove(entry)
+    elif not entry.ending:
+        # Only a restorable tab needs its WindowList updated. On teardown the
+        # manager may already be destroyed and remove_window would redraw it.
+        if not any(w.overlay_parent is None for w in entry.windows):
+            _end(boss, entry)
+        elif entry.what == "tab":
+            entry.tab.windows.remove_window(window)
     _changed(boss)
 
 
@@ -377,7 +392,9 @@ def _changed(boss) -> None:
 
 def install() -> None:
     from kitty.boss import Boss
+    from kitty.tabs import Tab
     from kittymux_barsize import _hook
+    _hook(Tab, "take_over_from", _take_over)
     _hook(Boss, "close_tab_no_confirm", _tab)
     for name in ("close_window", "close_window_with_confirmation", "handle_close_window_confirmation", "confirm_tab_close", "handle_close_tab_confirmation"):
         if hasattr(Boss, name):

@@ -134,7 +134,10 @@ class Small(Layer):
         if self.size is None or list(self.size[:2]) != [card.width, card.height]:
             self.size = [card.width, card.height, position(*self.view[:2], card.width, card.height, margin=round(scale * CP.MARGIN))[1]]
         if self.where:
-            self.pointer = beside(self.where[0], self.where[1](), card.width, card.height, self.view[1], round(scale * GAP), self.view[0])
+            # Scrolling the row out of view during layout must not interrupt kitty's next set_geometry.
+            kind, box = self.where
+            rect = box()
+            self.pointer = beside(kind, rect, card.width, card.height, self.view[1], round(scale * GAP), self.view[0]) if rect else None
         super().paint()
 
     def moved(self) -> None:
@@ -265,7 +268,9 @@ def open_over(boss, origin, kind: str, make):
         overlay._kirx_small = make(boss, origin, overlay, view)
     except Exception:
         _log()
-        overlay.actions_on_removal.clear()      # the caller asks another way, so this one must not answer as well
+        if layer := getattr(overlay, "_kirx_layer", None):
+            layer.over = True                  # the caller asks another way
+            layer.finish()
         boss.mark_window_for_close(overlay)
         return None
     return overlay

@@ -119,6 +119,7 @@ class Layer:
         self.view, self.pointer, self.last = view, pointer, pointer
         self.size = self.place = None
         overlay._kirx_above = True
+        overlay._kirx_layer = self
         overlay.set_title(origin.title)
         overlay.add_kitten_result_processor(self.frame)
         overlay.actions_on_focus_change.append(self.focus)
