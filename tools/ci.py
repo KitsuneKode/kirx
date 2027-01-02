@@ -14,6 +14,7 @@ ENDS = VERSIONS[0], VERSIONS[-1]
 # The last column says what the related rig in parentheses doesn't cover.
 PR = {
     "install": 12,       # clean install, reinstall and uninstall (upgrade)
+    "start": 12,         # built shaders are on at once, the compiler is not run (timers)
     "state": 16,         # screen verdicts and spinner cadence (inbox)
     "scroll": 6,         # classify live output behind scrollback (state)
     "psp": 2,            # OSC relay and no-relay control (state)
@@ -80,7 +81,7 @@ FULL = {
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "ports"}
 NEWEST = {"card_clicks", "above", "fuzz", "cost", "cards", "cards_ink", "toggle", "agents", "rest"}
-SINCE_492 = {"panetitle", "native", "demo", "openref", "extras"}
+SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 
 def shards(version, full):
@@ -99,7 +100,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz", "cost", "rest"})}
+             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz", "cost", "start", "rest"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

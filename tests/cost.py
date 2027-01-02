@@ -57,6 +57,13 @@ def xdo(*args):
     subprocess.run(["xdotool", *map(str, args)], check=True)
 
 
+def wait(ready, what, limit=60):
+    end = time.monotonic() + limit
+    while not ready():
+        assert time.monotonic() < end, f"no end after {limit} s: {what}"
+        time.sleep(0.1)
+
+
 def measure(name, count, go, settle=0.6):
     if ONLY and name not in ONLY:
         return None
@@ -67,7 +74,7 @@ def measure(name, count, go, settle=0.6):
     t0 = time.monotonic()
     if name == os.environ.get("COST_PROFILE"):
         probe("profile")
-    go()
+    extra = go()
     while json.loads(probe("read"))["left"]:
         time.sleep(0.1)
     time.sleep(settle)
@@ -81,7 +88,7 @@ def measure(name, count, go, settle=0.6):
                worst=round(max(outer), 2) if outer else 0, drawn=len(calls.get("drawn", ())), unchanged=len(calls.get("unchanged", ())),
                frames=g1[0] - g0[0], tex_mb=round((g1[2] - g0[2]) / 2**20, 2), pic_mb=round(data["uploads"] / 2**20, 2),
                main_ms=round(c1[0] - c0[0], 1), all_ms=round(c1[1] - c0[1], 1), sleeps=c1[2] - c0[2],
-               calls={key: [len(v), round(st.median(v), 2), round(max(v), 2), round(sum(v), 1)] for key, v in calls.items()})
+               calls={key: [len(v), round(st.median(v), 2), round(max(v), 2), round(sum(v), 1)] for key, v in calls.items()}, **(extra if isinstance(extra, dict) else {}))
     print(json.dumps(row), flush=True)
     return row
 
@@ -122,9 +129,11 @@ def main():
 
     def titles(words):
         def go():
+            Path(ROOT, "titles.done").unlink(missing_ok=True)
             pane = k("launch", "--type=tab", "--keep-focus", "--cwd", ROOT, "python3", "-c",
-                     "import sys,time\nfor i in range(50):\n sys.stdout.write('\\033]2;' + (%s) + '\\007'); sys.stdout.flush(); time.sleep(.1)\ntime.sleep(99)" % words)
-            time.sleep(5.5)
+                     "import sys,time\nfor i in range(50):\n sys.stdout.write('\\033]2;' + (%s) + '\\007'); sys.stdout.flush(); time.sleep(.1)\nopen(%r, 'w').close()\ntime.sleep(99)"
+                     % (words, str(Path(ROOT, "titles.done"))))
+            wait(lambda: Path(ROOT, "titles.done").exists(), "50 titles")
             k("close-window", "--match", f"id:{pane}")
         return go
     measure("titles-spinner", 50, titles("'⠋⠙⠹⠸⠼⠴⠦⠧'[i%8] + ' Build the docs'"))
@@ -132,10 +141,19 @@ def main():
 
     def steps():                        # an agent in another tab moves to its next step twice a second
         agent = Path(ROOT, "steps.sh")
-        agent.write_text("for i in $(seq 20); do printf '\\033[2J\\033[H* Reading part %s of the tree... (12s \u00b7 esc to interrupt)\\n' $i; sleep .5; done\nsleep 99\n")
+        Path(ROOT, "steps.done").unlink(missing_ok=True)
+        agent.write_text("for i in $(seq 20); do printf '\\033[2J\\033[H* Reading part %s of the tree... (12s \u00b7 esc to interrupt)\\n' $i; sleep .5; done\n: > steps.done\nsleep 99\n")
         pane = k("launch", "--type=tab", "--keep-focus", "--cwd", ROOT, "bash", "-c", f"exec -a claude bash {agent}")
-        time.sleep(10.5)
+        seen, scan = set(), next(Path(ROOT, "world/state").glob("scan-*.json"))
+
+        def done():                     # what the scanner read on the way: no pictures mean nothing if it never saw the agent
+            entry = json.loads(scan.read_text()).get(str(pane)) or {}
+            if entry.get("state") == "working" and entry.get("activity"):
+                seen.add(entry["activity"])
+            return Path(ROOT, "steps.done").exists()
+        wait(done, "20 steps of an agent")
         k("close-window", "--match", f"id:{pane}")
+        return {"read": len(seen)}
     measure("steps", 20, steps)
     if os.environ.get("COST_IDLE"):
         xdo("mousemove", w - 300, 400)

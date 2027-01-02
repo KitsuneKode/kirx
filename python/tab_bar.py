@@ -51,7 +51,6 @@ import kittymux_panetitle  # noqa: E402
 import kittymux_place  # noqa: E402
 import kittymux_progress  # noqa: E402
 import kittymux_scan  # noqa: E402
-import kittymux_start  # noqa: E402
 import kittymux_state  # noqa: E402
 import kittymux_bartext  # noqa: E402
 import kittymux_theme  # noqa: E402
@@ -990,10 +989,6 @@ def _attached_rows(rows, hosts):
 
 def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
     osw = draw_data.os_window_id
-    if not kittymux_start.pictures_ready():                  # a kitty's first moments: the empty bar, then the picture
-        screen.cursor.x, screen.cursor.bg = 0, _rgb(pal.bar)
-        screen.draw(" " * screen.columns)
-        return screen.cursor.x
     if index == 1 and not extra_data.for_layout:
         try:
             tm = get_boss().os_window_map.get(osw)
