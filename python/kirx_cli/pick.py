@@ -181,8 +181,10 @@ def activity_cmd(argv: list[str]) -> int:
         for osw in data:
             for tab in osw.get("tabs", []):
                 for w in tab.get("windows", []):
-                    client = any(resources.attached(p.get("cmdline")) for p in w.get("foreground_processes") or ())
-                    panes[pid, w["id"]] = None if client else w.get("pid")
+                    client = next((c for p in w.get("foreground_processes") or () if (c := resources.attached(p.get("cmdline")))), None)
+                    if not client and (w.get("user_vars") or {}).get("kittymux_rex_block"):
+                        client = resources.attached(w.get("cmdline")) or "rex"
+                    panes[pid, w["id"]] = client or w.get("pid")
         return data
 
     sockets, state_dir = _sockets(), kittymux_layout.state_dir()

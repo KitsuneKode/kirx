@@ -51,6 +51,8 @@ PALETTE_RIGHT_MAX_FRAC = 0.42
 PALETTE_MIN_TITLE = 48
 MIN_TITLE_ROOM = 10
 DETAIL_MIN_ROOM = 48
+LOAD_SLOT_SAMPLE = "999 MiB · 999%"
+LOAD_GAP = 2 * B.STEP
 TOP_FRAC = 7
 
 # Typography
@@ -451,12 +453,13 @@ def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
     room = max(MIN_TITLE_ROOM, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=family)
     if it.get("load"):
-        # A pane's memory and CPU: quiet, and only in room that neither the title nor what the agent asks needs.
+        # A pane's memory and CPU: quiet, in a fixed-width slot so changing digits never shift the row, and only in free room.
         w = pt.text_w(it["load"], T_PAGE_HINT, family=B.UI, tnum=True)
+        slot = max(w, pt.text_w(LOAD_SLOT_SAMPLE, T_PAGE_HINT, family=B.UI, tnum=True))
         words = tw + (B.STEP + pt.text_w(it["detail"], B.T_META, family=B.UI) if it["detail"] and it["group"] == "Needs you" else 0)
-        if words + 2 * B.STEP + w <= room:
+        if words + LOAD_GAP + slot <= room:
             pt.text(right - w, cy, it["load"], T_PAGE_HINT, p.faint, family=B.UI, tnum=True)
-            room -= w + 2 * B.STEP
+            room -= slot + LOAD_GAP
     if query and tw <= room:
         x = left
         for piece, hit in P.match_spans(it["title"], query):

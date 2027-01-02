@@ -357,9 +357,9 @@ def publish(state_dir: str, kitty_pid: int, specs, now: float, alive=None, home:
 def in_front(state_dir: str, kitty_pid: int, window_id: int) -> bool:
     """Is this window's tab the one its OS window shows? True also when the file does not know."""
     try:
-        with open(path_for(state_dir), encoding="utf-8") as f:
-            windows = json.load(f)["windows"]
-        tab = next(t for w in windows if w["kitty_pid"] == kitty_pid for t in w["tabs"] if any(m["window_id"] == window_id for m in t["members"]))
+        doc = _load(path_for(state_dir))
+        tab = next(t for w in (doc or {})["windows"] if w["kitty_pid"] == kitty_pid
+                   for t in w["tabs"] if any(m["window_id"] == window_id for m in t["members"]))
         return bool(tab["active"])
-    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+    except (KeyError, TypeError, StopIteration):
         return True

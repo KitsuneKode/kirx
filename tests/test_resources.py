@@ -34,26 +34,30 @@ class Base(unittest.TestCase):
         self.state.mkdir()
         self.now = 1000.0
         for p in (patch.multiple(R, PROC=str(self.root), CGROUP=str(self.root), HZ=100, PAGE=4096), patch.object(R.os, "cpu_count", return_value=16),
-                  patch.object(R.time, "monotonic", lambda: self.now), patch.dict(os.environ, {"KITTYMUX_STATE": str(self.state)})):
+                  patch.object(R, "_clock", lambda: self.now) if hasattr(R, "_clock") else patch.object(R.time, "monotonic", lambda: self.now),
+                  patch.dict(os.environ, {"KITTYMUX_STATE": str(self.state)})):
             p.start()
             self.addCleanup(p.stop)
         self.process(42, 10, rss=15)
         (self.root / "42/cgroup").write_text("0::/user.slice/other.scope\n")
 
-    def process(self, pid, parent, rss=1, ticks=0, kids=0, start=10, children=()):
+    def process(self, pid, parent, rss=1, ticks=0, kids=0, start=10, children=(), pss_kb=None, state="S"):
         proc = self.root / str(pid)
         fields = ["0"] * 22
-        fields[0], fields[1], fields[11], fields[13], fields[19], fields[21] = "S", str(parent), str(ticks), str(kids), str(start), str(rss)
+        fields[0], fields[1], fields[11], fields[13], fields[19], fields[21] = state, str(parent), str(ticks), str(kids), str(start), str(rss)
         (proc / "task" / str(pid)).mkdir(parents=True, exist_ok=True)
         (proc / "stat").write_text(f"{pid} (a ) b) " + " ".join(fields))
         (proc / "task" / str(pid) / "children").write_text(" ".join(map(str, children)))
+        if pss_kb is not None:
+            (proc / "smaps_rollup").write_text(f"0000-ffff ---p 0 00:00 0 [rollup]\nRss: {rss * 4} kB\nPss: {pss_kb} kB\n")
 
-    def scope(self, current=500 * MIB, inactive=470 * MIB, usec=100000, name="kitty-10-9.scope"):
+    def scope(self, current=500 * MIB, inactive=470 * MIB, usec=100000, name="kitty-10-9.scope", procs=(42,)):
         scope = self.root / "user.slice" / name
         scope.mkdir(parents=True, exist_ok=True)
         (scope / "memory.current").write_text(str(current))
         (scope / "memory.stat").write_text(f"anon {20 * MIB}\ninactive_file {inactive}\nactive_file {3 * MIB}\n")
         (scope / "cpu.stat").write_text(f"usage_usec {usec}\nuser_usec 90000")
+        (scope / "cgroup.procs").write_text("\n".join(map(str, procs)) + ("\n" if procs else ""))
         (self.root / "42/cgroup").write_text(f"0::/user.slice/{name}\n")
         return scope
 
@@ -146,6 +150,78 @@ class Readings(Base):
             self.read()
             sleep.assert_not_called()
 
+    def test_shared_memory_uses_pss_and_is_not_counted_twice(self):
+        # Four processes sharing one 100 MiB region: RSS reports 400 MiB, PSS reports 100 MiB.
+        self.process(42, 10, rss=25600, pss_kb=25600, children=[43, 44, 45])
+        for pid in (43, 44, 45):
+            self.process(pid, 42, rss=25600, pss_kb=25600)
+        got = self.read()
+        self.assertEqual(got["source"], "tree")
+        self.assertEqual(got["memory_bytes"], 100 * MIB)
+
+    def test_a_detached_helper_or_shared_scope_is_not_blamed_on_one_pane(self):
+        # Case 1: a daemonized helper (ppid=1) sitting in pane 1's systemd scope.
+        self.process(900, 1, rss=50000, pss_kb=200000)
+        self.scope(current=250 * MIB, inactive=0, procs=(42, 900))
+        got = self.read()
+        self.assertEqual(got["source"], "tree")
+        self.assertEqual(got["memory_bytes"], 15 * 4096)
+
+        # Case 2: two panes sharing the same scope.
+        self.process(43, 10, rss=10, pss_kb=40)
+        self.scope(current=200 * MIB, inactive=0, procs=(42, 43))
+        (self.root / "43/cgroup").write_text("0::/user.slice/kitty-10-9.scope\n")
+        res = R.sample({(10, 1): 42, (10, 2): 43}, str(self.state))
+        self.assertEqual(res[(10, 1)]["source"], "tree")
+        self.assertEqual(res[(10, 2)]["source"], "tree")
+        self.assertEqual(res[(10, 2)]["memory_bytes"], 40 * 1024)
+
+        # Case 3: kitty itself in the scope.
+        self.process(10, 1, rss=80000)
+        self.scope(current=300 * MIB, inactive=0, procs=(10, 42))
+        self.assertEqual(self.read()["source"], "tree")
+
+    def test_nested_kitty_in_background_is_not_charged_to_outer_pane(self):
+        # Outer kitty 10 -> pane 1 (pid 42) -> nested kitty 50 -> pane 1 (pid 55).
+        self.process(42, 10, rss=10, pss_kb=40, children=[50])
+        self.process(50, 42, rss=5000, pss_kb=20000, children=[55])
+        self.process(55, 50, rss=8000, pss_kb=32000)
+        res = R.sample({(10, 1): 42, (50, 1): 55}, str(self.state))
+        self.assertEqual(res[(10, 1)]["memory_bytes"], 40 * 1024)
+        self.assertEqual(res[(50, 1)]["memory_bytes"], 32000 * 1024)
+
+    def test_200_processes_zombies_dying_and_unreadable_entries(self):
+        # Build a 200-process tree + zombies + dying process + unreadable entries.
+        self.process(42, 10, rss=10, pss_kb=40, children=list(range(100, 300)) + [301, 302, 303, 304])
+        for pid in range(100, 300):
+            self.process(pid, 42, rss=5, pss_kb=10, ticks=1)
+        # 301: zombie child (0 memory, preserves CPU ticks)
+        self.process(301, 42, rss=99, pss_kb=999, ticks=25, state="Z")
+        # 302: vanishes after children listed (no directory)
+        # 303: unreadable stat / task / smaps_rollup
+        self.process(303, 42, rss=5, pss_kb=10)
+        # 304: unreadable smaps_rollup only (falls back to rss)
+        self.process(304, 42, rss=8, pss_kb=10)
+        orig_read = R._read
+
+        def flaky_read(path):
+            if f"/{303}/" in path:
+                raise PermissionError(13, "denied", path)
+            if path.endswith(f"/{304}/smaps_rollup"):
+                raise PermissionError(13, "denied", path)
+            if path.endswith(f"/{150}/smaps_rollup"):
+                raise ProcessLookupError(3, "gone", path)
+            return orig_read(path)
+
+        with patch.object(R, "_read", side_effect=flaky_read):
+            t0 = time.perf_counter()
+            got = self.read()
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+        self.assertIsNotNone(got)
+        # 42 (40 kB) + 199 alive children (199 * 10 kB, 150 died on smaps_rollup -> 0) + 301 zombie (0) + 304 fallback rss (8 * 4096)
+        self.assertEqual(got["memory_bytes"], 40 * 1024 + 199 * 10 * 1024 + 8 * 4096)
+        self.assertLess(elapsed_ms, 500.0)
+
 
 class Listing(Base):
     def all_panes(self, *commands):
@@ -153,15 +229,24 @@ class Listing(Base):
         with patch.object(pick, "_sockets", return_value=["unix:demo-10"]), patch.object(pick, "_ls", return_value=[{"tabs": [{"windows": windows}]}]), \
                 redirect_stdout(io.StringIO()) as out:
             self.assertEqual(pick.activity_cmd(["--json", "--all-panes"]), 0)
-        return [p["resources"] is not None for p in json.loads(out.getvalue())["panes"]]
+        return [p["resources"] for p in json.loads(out.getvalue())["panes"]]
 
-    def test_a_multiplexer_client_has_no_reading(self):
+    def test_a_multiplexer_client_is_named_honestly(self):
         home = "/opt/kirx/bin/kittymux"
-        self.assertEqual(self.all_panes(
+        clients = self.all_panes(
             ["tmux", "attach"], ["/usr/bin/tmux", "-S", "/run/x", "new"], ["tmux: client"], ["zellij"], ["screen", "-r"],
-            ["python3", home, "rex", "-S", "unix:///x", "attach", "calm-otter"], ["/opt/native/target/release/kirx-rex-attach", home, "rex", "attach", "x"]),
-            [False] * 7)
-        self.assertEqual(self.all_panes(["zsh"], ["vim", "tmux"], ["claude"], ["python3", "rex.py"], ["rex", "serve"], []), [True] * 6)
+            ["python3", home, "rex", "-S", "unix:///x", "attach", "calm-otter"], ["/opt/native/target/release/kirx-rex-attach", home, "rex", "attach", "x"],
+            ["kitty"], ["/usr/bin/kitty", "--session", "s"], ["env", "TERM=xterm", "kitty"])
+        self.assertEqual([r["source"] for r in clients], ["client"] * 10)
+        self.assertEqual([r["client"] for r in clients], ["tmux", "tmux", "tmux", "zellij", "screen", "rex", "rex", "kitty", "kitty", "kitty"])
+        self.assertEqual([r["memory_bytes"] for r in clients], [None] * 10)
+        self.assertEqual([R.label(r) for r in clients], [
+            "tmux client", "tmux client", "tmux client", "zellij client", "screen client",
+            "Rex client", "Rex client", "nested kitty", "nested kitty", "nested kitty"])
+        ordinary = self.all_panes(
+            ["zsh"], ["vim", "tmux"], ["vim", "rex", "attach"], ["claude"], ["python3", "rex.py"],
+            ["rex", "serve"], ["kitty", "@", "ls"], ["kitty", "+kitten", "icat"], [])
+        self.assertEqual([r["source"] for r in ordinary], ["tree"] * 9)
 
     def test_each_kitty_is_its_own(self):
         with patch.object(pick, "_sockets", return_value=["unix:demo-10", "unix:demo-11"]), \
@@ -185,6 +270,9 @@ class Page(Base):
     def test_rest_is_memory_alone(self):
         for cpu, text in ((None, "1.0 GiB"), (0.0, "1.0 GiB"), (0.9, "1.0 GiB"), (1.0, "1.0 GiB · 1%"), (24.5, "1.0 GiB · 25%"), (1564.0, "1.0 GiB · 1564%")):
             self.assertEqual(self.item(memory_bytes=2**30, cpu_percent=cpu)["load"], text)
+        self.assertEqual(self.item(memory_bytes=180 * 1024, cpu_percent=None)["load"], "180 KiB")
+        self.assertEqual(self.item(memory_bytes=0, cpu_percent=None)["load"], "0 MiB")
+        self.assertEqual(self.item(memory_bytes=1024 * 2**20 - 1, cpu_percent=None)["load"], "1.0 GiB")
         for bad in (dict(memory_bytes=True, cpu_percent=1), dict(memory_bytes=-1, cpu_percent=1), dict(memory_bytes="1", cpu_percent=1), {}):
             self.assertNotIn("load", self.item(**bad))
 
@@ -230,6 +318,49 @@ class Page(Base):
         tabs(True)
         self.assertEqual(read(([2], [])), ([3], []))
 
+    def test_idle_kitty_modules_never_import_resources(self):
+        root = Path(__file__).resolve().parents[1] / "python"
+        for name in ("kittymux_scan.py", "tab_bar.py", "kittymux_pxbar.py", "modal-kit.py", "kittymux_pick.py"):
+            self.assertNotIn("kittymux_resources", (root / name).read_text(), name)
+
+    def test_leaving_activity_cancels_refresh_timer_and_reopening_never_duplicates(self):
+        class FakeTimer:
+            def __init__(self, fn):
+                self.fn, self.cancelled = fn, False
+
+            def cancel(self):
+                self.cancelled = True
+
+        timers, page, runs = [], ["activity"], []
+        follow = A.Follower()
+        schedule = lambda fn: (timers.append(FakeTimer(fn)), timers[-1])[1]  # noqa: E731
+        run = lambda again: (runs.append(1), again())                        # noqa: E731
+        follow.start(run, schedule, lambda: page[0] == "activity")
+        self.assertEqual(len([t for t in timers if not t.cancelled]), 1)
+        # Leaving Activity cancels immediately.
+        page[0] = "palette"
+        follow.cancel()
+        self.assertEqual(len([t for t in timers if not t.cancelled]), 0)
+        # Reopening Activity twice quickly cancels the previous timer so only one stays live.
+        page[0] = "activity"
+        follow.start(run, schedule, lambda: page[0] == "activity")
+        first = timers[-1]
+        follow.start(run, schedule, lambda: page[0] == "activity")
+        self.assertTrue(first.cancelled)
+        self.assertEqual(len([t for t in timers if not t.cancelled]), 1)
+        # Even if an old callback were still invoked, the generation guard ignores it.
+        before = len(runs)
+        first.fn()
+        self.assertEqual(len(runs), before)
+
+
+class Clock(unittest.TestCase):
+    def test_clock_uses_boottime(self):
+        if hasattr(time, "CLOCK_BOOTTIME"):
+            with patch.object(time, "clock_gettime", return_value=12345.0) as gt:
+                self.assertEqual(R._clock(), 12345.0)
+                gt.assert_called_once_with(time.CLOCK_BOOTTIME)
+
 
 @unittest.skipIf(CP is None, "cairo/pango/rsvg not available")
 class Picture(unittest.TestCase):
@@ -260,6 +391,38 @@ class Picture(unittest.TestCase):
                 self.assertLess(ink(with_it[2]), (text(pal.text) + text(pal.faint)) / 2)              # and they are quiet
         self.assertFalse(drawn[380])
         self.assertTrue(drawn[700])
+
+    def test_no_layout_shift_when_numbers_change_and_narrow_cards_fit(self):
+        from test_barpx import decode_png
+        from test_cardpx import dark_pal, light_pal
+        samples = [
+            dict(source="tree", memory_bytes=12 * MIB, cpu_percent=None),
+            dict(source="tree", memory_bytes=480 * MIB, cpu_percent=0.4),
+            dict(source="tree", memory_bytes=480 * MIB, cpu_percent=8.0),
+            dict(source="tree", memory_bytes=480 * MIB, cpu_percent=11.0),
+            dict(source="tree", memory_bytes=480 * MIB, cpu_percent=88.0),
+            dict(source="tree", memory_bytes=int(1.2 * 2**30), cpu_percent=103.0),
+            dict(source="client", client="kitty", memory_bytes=None, cpu_percent=None),
+            dict(source="client", client="tmux", memory_bytes=None, cpu_percent=None),
+            dict(source="client", client="rex", memory_bytes=None, cpu_percent=None),
+        ]
+        # Working row with long detail that fades out before the load slot: the fade edge must not shift when numbers change.
+        for pal in (dark_pal(), light_pal()):
+            renders = []
+            for res in samples:
+                rows = A.items([dict(pid=10, w=1, agent="claude", state="working", tab="Redesign the pricing page",
+                                     cwd="/home/u/very-long-workspace-folder-name", resources=res)], [], 7260)
+                renders.append(decode_png(CP.render(rows, "", 0, 0, pal, 560, 140, 1.0, title="Activity").png))
+            # Left 390 px (tile + title + faded detail) must be pixel-identical across every sample!
+            base_rows = [row[:390] for row in renders[0][2]]
+            for idx, (_, _, px_rows) in enumerate(renders[1:], 1):
+                self.assertEqual([row[:390] for row in px_rows], base_rows, f"layout shifted on sample {idx}: {samples[idx]}")
+            # Narrowest cards (MIN_CARD_W=160 up to 380) render cleanly with no overlap or crash.
+            for narrow in (160, 200, 260, 320):
+                rows = A.items([dict(pid=10, w=1, agent="claude", state="waiting", tab="Fix login redirect",
+                                     asks="Allow rm -rf build?", since=60, resources=samples[5])], [], 7260)
+                card = CP.render(rows, "", 0, 0, pal, narrow, 140, 1.0, title="Activity")
+                self.assertLessEqual(card.width, narrow)
 
 
 if __name__ == "__main__":

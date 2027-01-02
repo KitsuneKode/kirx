@@ -31,6 +31,28 @@ def read(ask, state_dir: str, kitty_pid: int, window: int, last=None) -> tuple:
     return data.get("windows") or [], events
 
 
+class Follower:
+    """At most one periodic Activity refresh timer; leaving Activity cancels it immediately."""
+    def __init__(self):
+        self.timer = None
+        self.gen = 0
+
+    def cancel(self) -> None:
+        self.gen += 1
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
+
+    def start(self, run, schedule, active) -> None:
+        self.cancel()
+        gen = self.gen
+
+        def again():
+            if active() and self.gen == gen:
+                self.timer = schedule(lambda: active() and self.gen == gen and self.start(run, schedule, active))
+        run(again)
+
+
 def _age(seconds: float) -> str:
     s = max(0, int(seconds))
     return "" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"

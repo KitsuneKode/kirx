@@ -16,65 +16,162 @@ NAME = "resources.json"
 AGAIN_S = 1.0         # a second reader inside this time gets the last answer: a shorter interval only shows noise
 KEEP_S = 60.0         # an older reading says what the pane did back then, not now
 KEEP_PANES = 512
-# A client in front of a multiplexer: the programs belong to its server, so the pane's own numbers would be tiny and wrong.
+MAX_STATE_BYTES = 1_000_000
+# Clients whose real workload lives in another server or nested terminal: naming the client is more honest than tiny or doubled numbers.
 CLIENTS = frozenset({"tmux", "screen", "zellij"})
+CLIENT_LABELS = {
+    "kitty": "nested kitty",
+    "tmux": "tmux client",
+    "rex": "Rex client",
+    "screen": "screen client",
+    "zellij": "zellij client",
+}
 
 
-def attached(argv) -> bool:
-    """Is this foreground command a tmux, screen, zellij or Rex client?"""
+def _clock() -> float:
+    """Monotonic seconds since boot, matching /proc/<pid>/stat starttime even across system suspend."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic()
+
+
+def attached(argv) -> str | None:
+    """Name of the multiplexer or nested terminal client in `argv`, or None."""
     words = [str(a) for a in argv or ()]
-    names = [os.path.basename(w) for w in words[:4]]
-    return bool(words) and (names[0].split(":")[0] in CLIENTS or "kirx-rex-attach" in names[:1] or ("rex" in names and "attach" in words))
+    i = 0
+    if words and os.path.basename(words[0]) == "env":
+        i = 1
+        while i < len(words):
+            if words[i] in ("-u", "-C"):
+                i += 2
+            elif words[i].startswith("-") or "=" in words[i]:
+                i += 1
+            else:
+                break
+    words = words[i:]
+    if not words:
+        return None
+    first = os.path.basename(words[0]).split(":")[0]
+    if first in CLIENTS:
+        return first
+    if first == "kitty" and (len(words) == 1 or (words[1] != "@" and not words[1].startswith("+"))):
+        return "kitty"
+    if first == "kirx-rex-attach":
+        return "rex"
+    idx = 1 if first.startswith("python") and len(words) > 1 else 0
+    exe = os.path.basename(words[idx])
+    if exe in ("rex", "kirx", "kittymux") and "attach" in words[idx + 1:]:
+        if exe == "rex" or (idx + 1 < len(words) and words[idx + 1] == "rex"):
+            return "rex"
+    return None
 
 
-def _read(path):
+def _read(path, limit=0):
     with open(path, "rb") as f:
-        return f.read()
+        return f.read(limit) if limit else f.read()
 
 
 def _stat(pid):
-    """(parent, start, own CPU seconds, CPU seconds of the children it has waited for, resident bytes)"""
+    """(parent, start, own CPU seconds, waited children's CPU seconds, resident bytes, is_zombie)"""
     # comm can contain spaces, closing parentheses and even newlines.
     f = _read(f"{PROC}/{pid}/stat").rsplit(b") ", 1)[1].split()
-    return int(f[1]), int(f[19]), (int(f[11]) + int(f[12])) / HZ, (int(f[13]) + int(f[14])) / HZ, int(f[21]) * PAGE
+    return int(f[1]), int(f[19]), (int(f[11]) + int(f[12])) / HZ, (int(f[13]) + int(f[14])) / HZ, int(f[21]) * PAGE, f[0] == b"Z"
 
 
-def _scope(kitty_pid, root):
-    """(memory, CPU seconds) of the pane's own systemd scope, or None."""
-    for line in _read(f"{PROC}/{root}/cgroup").decode().splitlines():
+def _pss(pid, rss, zombie) -> int:
+    """Proportional set size in bytes so shared memory is never counted twice; falls back to RSS when unreadable."""
+    if zombie:
+        return 0
+    try:
+        for line in _read(f"{PROC}/{pid}/smaps_rollup").splitlines():
+            if line.startswith(b"Pss:"):
+                return int(line.split()[1]) * 1024
+        return 0
+    except ProcessLookupError:
+        return 0
+    except FileNotFoundError:
+        return rss if os.path.exists(f"{PROC}/{pid}") else 0
+    except (OSError, ValueError, IndexError):
+        return rss
+
+
+def _scope_path(kitty_pid, root) -> str | None:
+    """Path to the pane's systemd scope in CGROUP, or None."""
+    try:
+        lines = _read(f"{PROC}/{root}/cgroup").decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
         parts = line[4:].split("/") if line.startswith("0::/") else []
         if ".." in parts:
             return None
         for n in range(len(parts), 0, -1):
             if re.fullmatch(rf"kitty-{kitty_pid}-[0-9]+\.scope", parts[n - 1]):
-                path = "/".join([CGROUP, *parts[:n]])
-                stat = dict(row.split() for row in _read(path + "/memory.stat").decode().splitlines())
-                cpu = dict(row.split() for row in _read(path + "/cpu.stat").decode().splitlines())
-                # Files read once and not needed since are not the pane's: the kernel drops them first.
-                memory = int(_read(path + "/memory.current")) - int(stat["inactive_file"])
-                return max(0, memory), int(cpu["usage_usec"]) / 1e6
+                return "/".join([CGROUP, *parts[:n]])
     return None
 
 
-def _tree(root, root_stat):
-    """(resident memory, {pid: [start, own seconds, waited children's seconds]}) of the pane's process and everything below it."""
+def _scope_clean(path, root, exclude) -> bool:
+    """True only when every live process in `path/cgroup.procs` descends from `root` and none belongs to `exclude`."""
+    try:
+        pids = [int(tok) for tok in _read(path + "/cgroup.procs").split()]
+    except (OSError, ValueError):
+        return False
+    if root not in pids:
+        return False
+    inside = {root}
+    for pid in pids:
+        if pid in exclude:
+            return False
+        cur, chain = pid, set()
+        while cur not in inside:
+            if cur <= 1 or cur in exclude or cur in chain:
+                return False
+            chain.add(cur)
+            try:
+                cur = _stat(cur)[0]
+            except (FileNotFoundError, ProcessLookupError):
+                chain.clear()
+                break
+            except (OSError, IndexError, ValueError):
+                return False
+        inside.update(chain)
+    return True
+
+
+def _scope(path, root, exclude):
+    """(memory, CPU seconds) of a verified pane-only systemd scope, or None."""
+    if not path or not _scope_clean(path, root, exclude):
+        return None
+    try:
+        stat = dict(row.split()[:2] for row in _read(path + "/memory.stat").decode().splitlines() if len(row.split()) >= 2)
+        cpu = dict(row.split()[:2] for row in _read(path + "/cpu.stat").decode().splitlines() if len(row.split()) >= 2)
+        # Files read once and not needed since are not the pane's: the kernel drops them first.
+        memory = int(_read(path + "/memory.current")) - int(stat["inactive_file"])
+        return max(0, memory), int(cpu["usage_usec"]) / 1e6
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _tree(root, root_stat, exclude=()):
+    """(PSS memory, {pid: [start, own seconds, waited children's seconds]}) of the pane's process and everything below it."""
     memory, cpu = 0, {}
     todo, seen = [(root, root_stat)], {root}
     while todo:
-        pid, (_, start, own, kids, rss) = todo.pop()
+        pid, (_, start, own, kids, rss, zombie) = todo.pop()
         cpu[str(pid)] = [start, own, kids]
-        memory += rss
+        memory += _pss(pid, rss, zombie)
+        if zombie:
+            continue
         try:
             tasks = os.listdir(f"{PROC}/{pid}/task")
         except OSError:
             continue
         for task in tasks:
             try:
-                children = _read(f"{PROC}/{pid}/task/{task}/children").split()
-            except OSError:
+                children = [int(tok) for tok in _read(f"{PROC}/{pid}/task/{task}/children").split()]
+            except (OSError, ValueError):
                 continue
-            for child in map(int, children):
-                if child in seen:
+            for child in children:
+                if child in seen or child in exclude:
                     continue
                 seen.add(child)
                 try:
@@ -86,20 +183,18 @@ def _tree(root, root_stat):
     return memory, cpu
 
 
-def snapshot(kitty_pid, root) -> dict | None:
-    """The counters now. `root` is the pane's child PID in kitty @ ls. Never charge kitty's own scope."""
+def snapshot(kitty_pid, root, *, exclude=(), scope_path=None) -> dict | None:
+    """The counters now. `root` is the pane's child PID in kitty @ ls. Never charge kitty's own scope or shared helpers."""
     if not all(type(n) is int and n > 0 for n in (kitty_pid, root)):
         return None
     try:
         stat = _stat(root)
         if stat[0] != kitty_pid:
             return None
-        try:
-            scoped = _scope(kitty_pid, root)
-        except (OSError, ValueError, KeyError):
-            scoped = None
-        memory, cpu = scoped or _tree(root, stat)
-        return {"t": time.monotonic(), "start": stat[1], "memory": memory, "cpu": cpu}
+        path = _scope_path(kitty_pid, root) if scope_path is None else scope_path
+        scoped = _scope(path, root, exclude) if path else None
+        memory, cpu = scoped or _tree(root, stat, exclude)
+        return {"t": _clock(), "start": stat[1], "memory": memory, "cpu": cpu}
     except (OSError, IndexError, ValueError):
         return None
 
@@ -127,8 +222,13 @@ def percent(first, last) -> float | None:
 
 def _load(path, now) -> dict:
     try:
-        panes = json.loads(_read(path))["panes"]
-        return {k: v for k, v in panes.items() if 0 <= now - v["t"] <= KEEP_S and type(v["start"]) is int and isinstance(v["cpu"], (dict, int, float))}
+        raw = _read(path, MAX_STATE_BYTES + 1)
+        if len(raw) > MAX_STATE_BYTES:
+            return {}
+        panes = json.loads(raw)["panes"]
+        return {k: v for k, v in panes.items()
+                if 0 <= now - v["t"] <= KEEP_S and type(v["start"]) is int
+                and isinstance(v["cpu"], (dict, int, float)) and not isinstance(v["cpu"], bool)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
@@ -140,16 +240,34 @@ def _save(path, panes) -> None:
             json.dump({"panes": panes}, f)
         os.replace(tmp, path)
     except OSError:
-        pass
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def sample(panes, state_dir) -> dict:
-    """Map (kitty PID, window ID) -> child PID to readings. Never waits."""
+    """Map (kitty PID, window ID) -> child PID or client name to readings. Never waits."""
     path = os.path.join(state_dir, NAME)
-    known = _load(path, time.monotonic())
     result, changed = {}, False
+    live = {}
     for key, root in panes.items():
-        last = snapshot(key[0], root)
+        if isinstance(root, str) and root in CLIENT_LABELS:
+            result[key] = {"source": "client", "client": root, "memory_bytes": None, "cpu_percent": None}
+        elif type(root) is int and root > 0 and isinstance(key, tuple) and len(key) == 2 and type(key[0]) is int and key[0] > 0:
+            live[key] = root
+    if not live:
+        return result
+    known = _load(path, _clock())
+    all_pids = {k[0] for k in live} | set(live.values())
+    scopes = {key: _scope_path(key[0], root) for key, root in live.items()}
+    counts: dict[str, int] = {}
+    for sp in scopes.values():
+        if sp:
+            counts[sp] = counts.get(sp, 0) + 1
+    for key, root in live.items():
+        sp = scopes[key]
+        last = snapshot(key[0], root, exclude=all_pids - {root}, scope_path="" if (not sp or counts.get(sp, 0) > 1) else sp)
         if last is None:
             continue
         name = f"{key[0]}:{key[1]}"
@@ -170,11 +288,18 @@ def sample(panes, state_dir) -> dict:
 
 
 def label(value) -> str:
-    """"1.2 GiB · 24%". Under 1% of a core is rest, not news: memory alone."""
+    """"1.2 GiB · 24%", or the client name for nested kitty/tmux/Rex. Under 1% of a core is rest: memory alone."""
     if not isinstance(value, dict):
         return ""
+    if value.get("source") == "client":
+        return CLIENT_LABELS.get(value.get("client"), "")
     size, cpu = value.get("memory_bytes"), value.get("cpu_percent")
     if type(size) is not int or not 0 <= size < 2**64:
         return ""
-    memory = f"{size / 2**30:.1f} GiB" if size >= 2**30 else f"{size / 2**20:.0f} MiB"
+    if size >= 1023.5 * 2**20:
+        memory = f"{size / 2**30:.1f} GiB"
+    elif size == 0 or size >= 1000 * 1024:
+        memory = f"{size / 2**20:.0f} MiB"
+    else:
+        memory = f"{max(1, round(size / 1024))} KiB"
     return f"{memory} · {int(cpu + .5)}%" if type(cpu) in (float, int) and 1 <= cpu < 1e8 else memory
