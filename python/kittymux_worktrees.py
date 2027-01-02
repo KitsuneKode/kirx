@@ -27,7 +27,7 @@ KEPT = "refs/kirx/put-away/"
 
 def _look(args, cwd, data=None):
     """Git without anything the repository can start: no hook, no fetch. Never `status` or `diff` here: those run its filters."""
-    return fanout._git(["-c", "core.hooksPath=/dev/null", "--no-replace-objects", *args], cwd, 60, data, GIT_NO_LAZY_FETCH="1", GIT_GRAFT_FILE="/dev/null")
+    return fanout._git(["-c", "core.hooksPath=/dev/null", "-c", "advice.graftFileDeprecated=false", "--no-replace-objects", *args], cwd, 60, data, GIT_NO_LAZY_FETCH="1", GIT_GRAFT_FILE="/dev/null")
 
 
 def _line(path):
@@ -103,10 +103,12 @@ def _place(repo, branch):
 
 
 def find(repo, name):
-    """A name kirX gave, or the full path of any other checkout of this repository."""
+    """A name kirX gave, or the full path of any checkout. Git says what a path means. Where one belongs counts only if git lists nothing there."""
     trees, path = checkouts(repo), os.path.normpath(name)
-    hits = ([t for t in trees if t.said.get("name") == name] or [t for t in trees if t.listed == path and not t.trashed]
-            or [t for t in trees if path in (t.trashed, t.home)] or [t for t in trees if t.unfinished and t.listed == _place(repo, name)])
+    if os.path.isabs(name):
+        hits = [t for t in trees if t.listed == path] or [t for t in trees if t.home == path]
+    else:
+        hits = [t for t in trees if t.said.get("name") == name or t.unfinished and t.listed == _place(repo, name)]
     if len(hits) == 1:
         return hits[0]
     if path == repo:
@@ -182,12 +184,13 @@ def _keep(tree):
         return          # Git was stopped before it had checked anything out.
     text, own = [], [f"--git-dir={tree.admin}"]
     for folder, dirs, names in os.walk(tree.admin):
-        dirs[:] = [d for d in dirs if folder != str(tree.admin) or d != "modules"]       # Repositories with refs of their own.
-        text += [_line(os.path.join(folder, name)) for name in names if name not in ("index", "kirx.json")]
-    if Path(tree.repo, ".git/reftable").is_dir():
-        for args in (["for-each-ref", "--format=%(objectname)", "refs/worktree", "refs/bisect", "refs/rewritten"], ["rev-list", "-g", "HEAD"]):
-            text.append(_look([*own, *args], "/")[1])
-    text.append(_look([*own, "rev-parse", "-q", "--verify", "HEAD"], "/")[1])
+        if folder == str(tree.admin):       # Git is asked for the refs. Submodules are repositories with refs of their own.
+            dirs[:], names = set(dirs) - {"modules", "refs"}, set(names) - {"index", "kirx.json"}
+        text += [_line(os.path.join(folder, name)) for name in names]
+    rc, refs, err = _look([*own, "for-each-ref", "--format=%(objectname)", "refs/worktree", "refs/bisect", "refs/rewritten"], "/")
+    if rc:
+        raise ValueError(f"Git could not list this worktree's own refs ({err}). Nothing was moved. Run git fsck, then try again")
+    text += [refs, _look([*own, "rev-list", "-g", "HEAD"], "/")[1], _look([*own, "rev-parse", "-q", "--verify", "HEAD"], "/")[1]]
     ids = sorted(set(re.findall(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])", "\n".join(text))))
     rc, out, err = _look([*own, "cat-file", "--batch-check=%(objectname) %(objecttype)"], "/", "\n".join(ids).encode() + b"\n")
     if rc:
@@ -249,7 +252,7 @@ def put_away(repo, name):
         _movable(folder)
         if tree.trashed:
             _settle(tree, folder)       # A file manager brought it back.
-        known = dict(name=tree.name, path=_from(repo, folder), was=folder, ino=os.lstat(folder).st_ino)
+        known = dict(path=_from(repo, folder), was=folder, ino=os.lstat(folder).st_ino)
         try:
             _keep(tree)
             _lock(tree)

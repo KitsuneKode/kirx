@@ -7,12 +7,10 @@ import shutil
 import sys
 import termios
 import threading
-import time
 import tty
 from types import SimpleNamespace
 
 import kittymux_agents as agents
-import kittymux_closeguard as guard
 import kittymux_copies as copies
 import kittymux_fanout as fanout
 import kittymux_forks as forks
@@ -26,7 +24,9 @@ import kittymux_worktrees as trees
 
 from . import CLI_PATH
 from .common import STATE
-from .sockets import _ls, _no_socket, _own_kitty_socket, _run, _socket_pid
+from .sockets import _ls, _no_socket, _own_kitty_socket, _run
+
+_SHELLS = {"bash", "zsh", "fish", "sh", "dash", "ksh", "nu"}
 
 
 def _ask(label):
@@ -129,51 +129,53 @@ def _progress(label):
         worker.join()
 
 
-def _inside(win, folder):
-    places = [win.get("cwd"), *(p.get("cwd") for p in win.get("foreground_processes") or [])]
-    return any(p and (os.path.realpath(p) + "/").startswith(folder + "/") for p in places)
+def _idle(argv):
+    """A shell nobody gave a script or a command."""
+    return bool(argv) and os.path.basename(argv[0]).lstrip("-") in _SHELLS and all(a.startswith("-") for a in argv[1:])
 
 
-def _agents(sock, tree, folder):
-    """{pane: may be closed without a question about work} for the panes kirX opened for this checkout and every agent working in it."""
+def _running(sock, tree, *folders):
+    """{(pane, its process, program): words} for every agent and program in this checkout, or in a pane kirX opened for it."""
     data = _ls(sock, fresh=True)
     if not data:
         raise ValueError("kirX cannot ask kitty which tabs are open. Try again in a moment")
-    seen, token = agents.load_panes(os.path.join(STATE, f"panes-{_socket_pid(sock)}.json")), tree.said.get("token")
-    found = []
+    found, token = {}, tree.said.get("token")
     for win in (ctx.window for ctx in workflows.contexts(data)):
-        said = win.get("user_vars") or {}
-        if token and said.get("kirx_worktree") == token or (agents.identify(win)[0] or said.get("kittymux_status")) and _inside(win, folder):
-            # Only a fresh look that says so means idle. Not seen, or not seen lately, means ask.
-            idle = agents.fresh_verdict(seen.get(str(win["id"])), time.monotonic()) in ("idle", "done") and said.get("kittymux_status") not in guard.BUSY
-            found.append((win, idle))
+        said, procs = win.get("user_vars") or {}, sorted(win.get("foreground_processes") or [{}], key=lambda p: p.get("pid") or 0)
+        places = [os.path.realpath(p["cwd"]) + "/" for p in (win, *procs) if p.get("cwd")]
+        here = token and said.get("kirx_worktree") == token or any(p.startswith(f + "/") for p in places for f in folders)
+        argvs = {p.get("pid"): p.get("cmdline") or [] for p in procs}
+        busy = [pid for pid, argv in argvs.items() if pid != os.getpid() and argv[-3:] != ["--to", sock, "ls"] and not _idle(argv)]     # Not this command itself.
+        if here and busy:
+            pid, agent = next(((pid, agent) for pid in busy if (agent := agents.agent_in(argvs[pid], said))), (busy[0], None))
+            what = agents.product_label(agent) if agent else next(iter(agents.program_names(argvs[pid])), "A program")
+            found[win["id"], win["pid"], pid] = launcher.clean_text(what, 80) + f' in pane {win["id"]}'
     return found
 
 
-def _may_close(panes, yes):
-    names = ", ".join(sorted({agents.product_label(agents.identify(win)[0] or "") or "a program" for win, _ in panes}))
-    sure = all(idle for _, idle in panes)
-    if yes and sure:
-        return True
-    question = f"Close the pane of {names}?" if sure else f"{names} may still be working there. Stop it and close its pane?"
-    if not sys.stdin.isatty():
-        raise ValueError(f"{question} " + ("Add --yes to agree" if sure else "Run this in a terminal to answer"))
-    return _ask(question + " Type yes, or Esc to keep everything as it is › ").strip().lower() in ("y", "yes")
+def _stop(look, yes, asked=()):
+    """What may be stopped: all that runs there, once a person said yes to it. Asks again while something new is there."""
+    while (now := look()).keys() - asked:
+        who = f"{', '.join(now.values())} {'is' if len(now) == 1 else 'are'} running there. "
+        if yes or not sys.stdin.isatty():
+            raise ValueError(who + "Close it yourself, or answer in a terminal without --yes")
+        if _ask(who + "Stop it and close the pane? Type yes, or Esc to leave it running › ").strip().lower() not in ("y", "yes"):
+            print("Left as it is")
+            raise KeyboardInterrupt         # As Esc does.
+        asked = now.keys()
+    return now
 
 
 def _put_away(sock, repo, name, yes):
     tree = trees.find(repo, name)
-    panes = []
-    if not tree.trashed:
+    folder, asked = tree.folder(), {}
+    if folder != tree.trashed:
         print(trees.summary(tree), flush=True)
-        panes = _agents(sock, tree, tree.folder())
-    if panes and not _may_close(panes, yes):
-        print("Nothing was moved")
-        return 1
+        asked = _stop(lambda: _running(sock, tree, folder), yes)
     tree = trees.put_away(repo, name)
     print(f"{tree.name} is in the Trash. Bring it back with: {trees._say('restore', tree.name)}", flush=True)
-    for win, _ in panes:
-        if _run(["kitty", "@", "--to", sock, "close-window", "--match", f'id:{win["id"]} and pid:{win["pid"]}'], 5)[0]:
+    for win, pid, _ in _stop(lambda: _running(sock, tree, folder, tree.trashed), yes, asked):
+        if _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{win} and pid:{pid}"], 5)[0]:
             raise ValueError("A pane may still be open. An agent there now works in the Trash, so close it yourself")
     return 0
 

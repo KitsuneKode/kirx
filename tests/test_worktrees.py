@@ -33,7 +33,8 @@ def _watch(event, args):
     if SEEN is None or threading.get_ident() != MINE:
         return
     if event in ("os.remove", "os.rmdir", "shutil.rmtree", "os.truncate"):
-        SEEN.append((event, os.fspath(args[0])))
+        at = f"/proc/self/fd/{args[1]}" if event == "os.remove" and args[1] != -1 else None
+        SEEN.append((event, os.path.join(os.readlink(at), args[0]) if at else os.fspath(args[0])))
     elif event == "os.rename" and os.path.lexists(args[1]):
         SEEN.append(("replace", os.fspath(args[1])))
     elif event == "open" and args[2] and args[2] & os.O_TRUNC and isinstance(args[0], (str, bytes)) and os.path.isfile(args[0]):
@@ -105,9 +106,13 @@ class Case(GitCase):
         def run(argv, *_):
             ran.append(argv)
             return 0, "7"
+        if seen and hasattr(projects, "agents"):        # What the scanner last saw. Only older copies of the code ask.
+            load = patch.object(projects.agents, "load_panes", return_value=seen)
+            load.start()
+            self.addCleanup(load.stop)
         with (patch.object(projects, "STATE", self.state), patch.object(projects, "_own_kitty_socket", return_value="mock-1"), patch.object(projects, "_ls", return_value=data),
-              patch.object(projects.agents, "load_panes", return_value=seen or {}), patch.object(projects, "_run", side_effect=run),
-              patch.object(projects, "_ask", return_value=answer) as ask, patch.object(projects.sys, "stdin", SimpleNamespace(isatty=lambda: tty)),
+              patch.object(projects, "_run", side_effect=run),
+              patch.object(projects, "_ask", **({"return_value": answer} if isinstance(answer, str) else {"side_effect": answer})) as ask, patch.object(projects.sys, "stdin", SimpleNamespace(isatty=lambda: tty)),
               patch.object(projects.shutil, "which", side_effect=lambda name: "/bin/" + name), patch.dict(os.environ, KITTY_WINDOW_ID="9"),
               patch.object(projects.os, "getcwd", return_value=str(cwd or self.repo)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):
             SEEN = []
@@ -195,7 +200,7 @@ class Case(GitCase):
 
 
 class Faults(Case):
-    """What the last check before landing found. Each of these fails on f8a4b56c."""
+    """What the checks before landing found. Each of these failed on the code it was found in."""
     guard = False
 
     def cut_short(self, name="lake"):
@@ -314,23 +319,124 @@ class Faults(Case):
         self.assertEqual(self.git(self.repo, "worktree", "list"), listed)
         self.assertEqual(self.git(other, "status", "--porcelain"), "")
 
-    def test_an_agent_is_asked_about_unless_it_is_known_to_be_idle(self):
+    def pane(self, cwd, *argv, pid=3, **more):
+        return dict(dict(id=pid - 1, pid=pid, cwd=str(cwd), user_vars={}, foreground_processes=[dict(pid=pid, cmdline=list(argv), cwd=str(cwd))]), **more)
+
+    def test_yes_never_stops_a_program(self):
         tree = self.make()
-        tagged = next(a for a in self.command("new", "other", "codex")[2][0] if a.startswith("--var=")).split("=")[2]
-        now, codex = time.monotonic(), [dict(pid=3, cmdline=["codex"], cwd=str(tree / "sub"))]
-        idle, old, working = (dict(state=state, ts_scan=at) for state, at in (("idle", now), ("idle", now - 999), ("working", now)))
-        mine = dict(id=2, pid=3, cwd="/", user_vars=dict(kirx_worktree=tagged), foreground_processes=[])
-        theirs = dict(id=2, pid=3, cwd="/", user_vars={}, foreground_processes=codex)
-        for win, name, seen in ((theirs, "lake", working), (theirs, "lake", old), (theirs, "lake", {}), (mine, "other", {}), (mine, "other", old),
-                                (dict(mine, user_vars=dict(kirx_worktree=tagged, kittymux_status="working")), "other", idle)):
-            with self.subTest(name=name, seen=seen):
-                code, out, ran, asked = self.command("put-away", name, "--yes", windows=[win], seen={"2": seen})
+        token = next(a for a in self.command("new", "other", "codex")[2][0] if a.startswith("--var=")).split("=")[2]
+        idle = {"2": dict(state="idle", ts_scan=time.monotonic())}
+        for name, win in (("lake", self.pane(tree / "sub", "codex")), ("lake", self.pane(tree, "node", "server.js")), ("lake", self.pane(tree, "bash", "build.sh")),
+                          ("other", self.pane("/", "codex", user_vars=dict(kirx_worktree=token))),
+                          ("other", dict(self.pane("/", "x", user_vars=dict(kirx_worktree=token)), foreground_processes=[]))):
+            with self.subTest(win=win):
+                for more in (dict(answer="yes"), dict(tty=False)):
+                    code, out, ran, asked = self.command("put-away", name, "--yes", windows=[win], seen=idle, **more)
+                    self.assertEqual((code, ran, asked), (1, [], []), out)
+                    self.assertRegex(out, "in pane 2 is running there. Close it yourself")
+                code, out, ran, asked = self.command("put-away", name, windows=[win], seen=idle, answer="no")
                 self.assertEqual((code, ran, len(asked)), (1, [], 1), out)
-                self.assertRegex(asked[0], "may still be working")
-                self.refused("Run this in a terminal", "put-away", name, "--yes", windows=[win], seen={"2": seen}, tty=False)
+        self.assertTrue(tree.exists() and (tree.parent / "other").exists())
+
+    def test_a_yes_is_for_what_runs_there_at_that_moment(self):
+        tree, real = self.make(), trees.put_away
+        codex, shell, late = self.pane(tree, "codex"), self.pane(tree, "-zsh", pid=7), []
+
+        def during(*args):
+            made = real(*args)
+            codex["cwd"] = made.said["trash"]        # kitty reads it from the running process, which went along.
+            late[0](codex["foreground_processes"], made.said["trash"])
+            return made
+
+        def another(procs, there):
+            procs[0].update(pid=99, cwd=there)
+        for change, answer, questions, closed in ((lambda *_: None, "yes", 1, ["id:2 and pid:3"]), (another, "yes", 2, ["id:2 and pid:3"]),
+                                                  (another, iter(["yes", "no"]), 2, []), (lambda procs, _: procs[0].update(cmdline=["bash"]), "yes", 1, [])):
+            codex["cwd"] = str(tree)
+            codex["foreground_processes"][0].update(pid=3, cwd=str(tree), cmdline=["codex"])
+            late[:] = [change]
+            with patch.object(trees, "put_away", side_effect=during):
+                code, out, ran, asked = self.command("put-away", "lake", windows=[codex, shell], answer=answer)
+            self.assertEqual((len(asked), [a[-1] for a in ran]), (questions, closed), out)
+            self.assertRegex(asked[0], "Codex in pane 2")
+            self.assertEqual(self.back(), tree)
+        late[:] = [lambda procs, there: procs[0].update(cmdline=["codex"], cwd=there)]
+        codex["cwd"] = str(tree)
+        codex["foreground_processes"][0].update(pid=3, cwd=str(tree), cmdline=["bash"])
+        with patch.object(trees, "put_away", side_effect=during):
+            code, out, ran, asked = self.command("put-away", "lake", "--yes", windows=[codex])
+        self.assertEqual((code, ran, asked), (1, [], []), out)
+        self.assertRegex(out, "in the Trash.*\n.*Codex in pane 2 is running there. Close it yourself")
+
+    def test_an_agent_is_seen_after_a_file_manager_restored_the_folder(self):
+        tree = self.make()
+        there = self.away()
+        os.rename(there, tree)
+        Path(trash.note(str(there))).unlink()
+        code, out, ran, asked = self.command("put-away", "lake", windows=[self.pane(tree, "codex")], answer="no")
+        self.assertEqual((code, ran, len(asked)), (1, [], 1), out)
+        self.assertIn("Put away lake:", out)
         self.assertTrue(tree.exists())
-        code, out, ran, asked = self.command("put-away", "lake", windows=[theirs], seen={"2": working}, answer="yes")
-        self.assertEqual((code, len(asked), ran[0][-1]), (0, 1, "id:2 and pid:3"), out)
+
+    def test_a_path_means_what_git_says_it_is(self):
+        desk, moved = Path(self.t, "desk"), Path(self.t, "moved")
+        self.git(self.repo, "worktree", "add", "-qb", "one", str(desk))
+        self.away(desk)
+        self.back(desk)
+        self.git(self.repo, "worktree", "move", str(desk), str(moved))
+        self.git(self.repo, "worktree", "add", "-qb", "two", str(desk))
+        self.away(desk)
+        self.assertEqual((desk.exists(), moved.exists()), (False, True))
+        self.assertEqual(self.back(desk), desk)
+        self.assertEqual(self.git(desk, "branch", "--show-current"), "two")
+        (self.admin(moved) / "gitdir").write_text(f"{desk}/.git\n")
+        self.refused("More than one worktree is called", "put-away", desk)
+
+    def test_private_refs_with_the_names_of_gits_own_files(self):
+        tree = self.make()
+        self.git(tree, "checkout", "-q", "--detach")
+        for name in ("index", "kirx.json", "modules/x", "HEAD"):
+            self.git(tree, "update-ref", "refs/worktree/" + name, self.commit(tree, name.replace("/", "-")))
+            self.git(tree, "reset", "-q", "--hard", "HEAD~1")
+        self.git(tree, "checkout", "-q", "-")
+        self.git(self.repo, "reflog", "expire", "--expire=now", "--all")
+        (self.admin(tree) / "logs/HEAD").write_text("")
+        ids = self.git(tree, "for-each-ref", "--format=%(objectname)", "refs/worktree").split()
+        self.round_trip(tree)
+        self.assertEqual((len(ids), self.missing(ids)), (4, []))
+
+    def test_a_lock_git_left_behind_is_named_first(self):
+        tree = self.make()
+        self.git(tree, "checkout", "-q", "--detach")
+        lock = Path(self.repo, ".git/refs/kirx/put-away/lake", self.commit(tree, "mine") + ".lock")
+        lock.parent.mkdir(parents=True)
+        lock.touch()
+        out = self.refused("could not keep this worktree's commits .fatal:.*Nothing was moved", "put-away", "lake")
+        self.assertIn(str(lock), out)
+        lock.unlink()
+        self.round_trip(tree)
+
+    def test_a_linked_note_folder_is_left_alone(self):
+        tree, outside = self.make(), Path(self.t, "outside")
+        self.away()
+        for text in ("", f"[Trash Info]\nPath={tree}\n"):
+            mine, info = self.write("lake.trashinfo", text, outside), self.files.parent / "info"
+            os.rename(info, Path(self.t, "info"))
+            info.symlink_to(outside)
+            self.assertEqual(self.back(), tree)
+            self.assertEqual(mine.read_text(), text)
+            info.unlink()
+            os.rename(Path(self.t, "info"), info)
+            (info / "lake.trashinfo").unlink()
+            self.away()
+
+        def swap(text):                 # Between reading the note and removing it.
+            os.rename(info, Path(self.t, "info"))
+            info.symlink_to(outside)
+            return os.fsencode(text)
+        with patch.object(trash, "unquote_to_bytes", side_effect=swap):
+            self.assertEqual(self.back(), tree)
+        self.assertTrue(mine.exists() and not Path(self.t, "info", "lake.trashinfo").exists())
 
     def test_a_project_that_moved(self):
         for relative in ("false", "true"):
@@ -788,8 +894,8 @@ class Worktrees(Case):
         self.git(self.repo, "remote", "add", "origin", self.repo)
         self.git(self.repo, "fetch", "-q", "origin")
         self.commit(tree, "ahead")
-        pane = dict(id=2, pid=3, cwd=str(tree), foreground_processes=[dict(pid=3, cmdline=["codex"])])
-        shell = dict(id=4, pid=5, cwd=str(tree), foreground_processes=[dict(pid=5, cmdline=["bash"])])
-        code, out, ran, asked = self.command("put-away", "lake", "--yes", windows=[pane, shell], seen={"2": dict(state="idle", ts_scan=time.monotonic())})
+        shell = dict(id=4, pid=5, cwd=str(tree), foreground_processes=[dict(pid=5, cmdline=["/bin/bash", "--posix"])])
+        mine = dict(shell, id=6, foreground_processes=[dict(pid=os.getpid(), cmdline=["python3", "kirx"]), dict(pid=8, cmdline=["kitten", "@", "--to", "mock-1", "ls"])])
+        code, out, ran, asked = self.command("put-away", "lake", "--yes", windows=[shell, mine])
         self.assertIn("1 commit not pushed", out)
-        self.assertEqual((code, asked, [a[-1] for a in ran]), (0, [], ["id:2 and pid:3"]))
+        self.assertEqual((code, asked, ran), (0, [], []))       # Neither an idle shell nor this command is a reason to ask.

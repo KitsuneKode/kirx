@@ -9,6 +9,7 @@ import re
 import stat
 import tempfile
 
+import kittymux_files as files
 import kittymux_launcher as launcher
 import kittymux_projects as projects
 
@@ -65,31 +66,25 @@ def _decode(raw):
 class Review:
     plan: dict
     receipt: Path
-    stamp: bytes
+    stamp: str
 
     @property
     def approved(self):
         try:
             with os.fdopen(os.open(self.receipt, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
-                return stat.S_ISREG(os.fstat(f.fileno()).st_mode) and f.read(65) == self.stamp
+                return stat.S_ISREG(os.fstat(f.fileno()).st_mode) and f.read(67) == json.dumps(self.stamp).encode()
         except OSError:
             return False
 
     def approve(self):
-        with tempfile.NamedTemporaryFile(dir=self.receipt.parent, delete=False) as tmp:
-            try:
-                tmp.write(self.stamp)
-                tmp.flush()
-                os.replace(tmp.name, self.receipt)
-            finally:
-                Path(tmp.name).unlink(missing_ok=True)
+        files.write_json(self.receipt, self.stamp)
 
 
 def _review(state, name, raw):
     if len(raw) > projects.MAX_BYTES:
         raise ValueError(f"This setup is over {projects.MAX_BYTES // 1024} KB. Shorten it, or save the tab again under another name")
     plan = _decode(raw)
-    stamp = hashlib.sha256(raw + b"\0" + json.dumps(plan).encode()).hexdigest().encode()
+    stamp = hashlib.sha256(raw + b"\0" + json.dumps(plan).encode()).hexdigest()
     return Review(plan, Path(state, "approved-setup-" + name), stamp)
 
 

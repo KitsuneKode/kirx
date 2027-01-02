@@ -50,7 +50,7 @@ If making one is interrupted, `kirx worktree list` shows it as unfinished. kirX 
 
 ## Put a worktree away
 
-`kirx worktree put-away BRANCH` moves the whole folder to your desktop's Trash, in one step. Nothing is copied or deleted, so uncommitted, untracked and ignored files all go along. A program that still runs in the folder keeps its files. The branch stays.
+`kirx worktree put-away BRANCH` moves the whole folder to your desktop's Trash, in one step. Nothing is copied or deleted, so uncommitted, untracked and ignored files all go along. The branch stays. If an agent still works there, kirX asks before it closes that pane.
 
 Bring it back with `kirx worktree restore BRANCH`, or restore it in your file manager and then run that command. It returns to its old place, or beside it with a number when something else is there. A rebase, merge or bisect you had started goes on where it stopped.
 

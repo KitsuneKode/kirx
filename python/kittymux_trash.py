@@ -1,5 +1,5 @@
 """The desktop's Trash, as the freedesktop.org Trash specification describes it. One rename each way: nothing here copies, empties or deletes."""
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import ctypes
 import errno
 from itertools import count
@@ -117,7 +117,7 @@ def send(path, before):
                 return there
             except FileExistsError as e:
                 if e.filename == there:     # Somebody's folder arrived without a note.
-                    os.unlink(note(there))
+                    forget(there, path, taken=True)
             except (OSError, ValueError) as e:
                 forget(there, path)
                 if getattr(e, "errno", None) != errno.EXDEV:
@@ -126,12 +126,12 @@ def send(path, before):
     raise ValueError(f"Nothing was moved: {why}. kirX only moves a folder in one step. Move {path} yourself with your file manager")
 
 
-def forget(there, path):
-    """Drop our own note once its folder has left (or never reached) the Trash. Never the folder, never a note about something else."""
-    try:
-        text = Path(note(there)).read_text()
+def forget(there, path, taken=False):
+    """Drop our own note once its folder has left the Trash, or never got there (`taken`: somebody's did). Never the folder, never another note."""
+    folder, name = os.path.split(note(there))
+    with suppress(OSError, ValueError, TypeError), opened(folder) as fd:
+        with open(name, opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW, dir_fd=fd)) as f:
+            text = f.read()
         said = os.fsdecode(unquote_to_bytes(re.search(r"^Path=(.*)$", text, re.M)[1])) if text else path      # Empty: killed before the first word.
-    except (OSError, ValueError, TypeError):
-        return
-    if not os.path.lexists(there) and (said == path or path.endswith("/" + said)):
-        os.unlink(note(there))
+        if (taken or not os.path.lexists(there)) and (said == path or path.endswith("/" + said)):
+            os.unlink(name, dir_fd=fd)

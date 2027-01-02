@@ -168,9 +168,12 @@ wait_for has "Stand-in fork $sid"
 cmp "$repo/.env" "$repo/.worktrees/trial/.env"
 printf 'new value\n' >>"$repo/.worktrees/trial/.env"
 if (cd "$repo" && cli worktree put-away trial </dev/null 2>"$T/asked"); then fail "closed an agent without asking"; fi
-grep -Fq "Close the pane of Codex? Add --yes to agree" "$T/asked" || fail "no question about the tab: $(cat "$T/asked")"
+grep -Eq "Codex in pane [0-9]+ is running there. Close it yourself" "$T/asked" || fail "it does not name the pane: $(cat "$T/asked")"
+if (cd "$repo" && cli worktree put-away trial --yes 2>"$T/asked"); then fail "--yes closed an agent"; fi
+grep -Eq "Codex in pane [0-9]+ is running there" "$T/asked" && [ -e "$repo/.worktrees/trial/.env" ] || fail "--yes moved something: $(cat "$T/asked")"
 wait_for counts 1 2 1
-(cd "$repo" && cli worktree put-away trial --yes)
+export -f cli; export ROOT SOCK LOCAL; declare -p private >"$T/private"
+(cd "$repo" && { for _ in {1..50}; do grep -q "Type yes" "$T/asked" && break; sleep .2; done; echo yes; } | script -qec "bash -c '. $T/private; cli worktree put-away trial'" /dev/null >"$T/asked") || fail "a typed yes was not enough: $(cat "$T/asked")"
 wait_for counts 1 2
 trashed="$HOME_TEST/.local/share/Trash"
 [ ! -e "$repo/.worktrees/trial" ] && grep -q new "$trashed/files/trial/.env" || fail "the folder is not in the private Trash"

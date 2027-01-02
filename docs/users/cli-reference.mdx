@@ -49,7 +49,7 @@ kirx worktree put-away fix-login        # move the folder to the Trash
 kirx worktree restore fix-login         # bring it back
 ```
 
-`put-away` prints one line first: the size and how many commits are not pushed. If an agent works in that folder in this kitty, it asks before closing its pane. `--yes` agrees to that only when kirX has just seen that the agent is idle. Otherwise it always asks.
+`put-away` prints one line first: the size and how many commits are not pushed. If an agent or another program runs in that folder in this kitty, it names the pane and asks before it stops anything. Only a typed `yes` does that. With `--yes`, or outside a terminal, it never asks and never stops a program: it moves nothing and tells you which pane to close. A shell that waits at its prompt stays open.
 
 To put away a worktree that kirX did not make, give its full path from `git worktree list`. `kirx projects put-away` and `kirx projects restore` do the same as the commands here.
 
