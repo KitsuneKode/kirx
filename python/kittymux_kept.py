@@ -455,13 +455,13 @@ def of(window) -> dict | None:
     return view
 
 
-def any_here() -> bool:
-    """Does this kitty show a kept pane?"""
+def here() -> tuple:
+    """The terminals this kitty shows. They change under the same windows when Rex starts again, and a saved layout names them."""
     try:
         from kitty.fast_data_types import get_boss
-        return any(of(w) is not None for w in list(getattr(get_boss(), "window_id_map", {}).values()))
+        return tuple(sorted(v["id"] for w in list(getattr(get_boss(), "window_id_map", {}).values()) if (v := of(w)) is not None))
     except Exception:
-        return False
+        return ()
 
 
 def _viewing(child) -> bool:

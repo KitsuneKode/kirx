@@ -1117,11 +1117,11 @@ def _install_quit_capture() -> None:
 def _maybe_autosave(now: float, window_ids) -> str:
     """Decide (and, when due, start) an autosave. Returns what it did (for tests/debugging)."""
     st = vars(_RT).setdefault("autosave", {"sig": None, "since": 0.0, "last": now, "pending": False})
-    sig = hash(tuple(sorted(window_ids)))
     import kittymux_kept
-    settle, gap = kittymux_kept.PACE if (kept := kittymux_kept.any_here()) else (AUTOSAVE_SETTLE, AUTOSAVE_MIN_GAP)
+    settle, gap = kittymux_kept.PACE if (kept := kittymux_kept.here()) else (AUTOSAVE_SETTLE, AUTOSAVE_MIN_GAP)
+    sig = hash((*sorted(window_ids), *kept))
     if st["sig"] is None:                                      # first look: a baseline, nothing has changed yet. A kitty that may be opened again is saved soon
-        st.update(sig=sig, last=now - gap if kept else now, since=now, pending=kept)
+        st.update(sig=sig, last=now - gap if kept else now, since=now, pending=bool(kept))
         return "baseline"
     if sig != st["sig"]:
         st["sig"], st["since"], st["pending"] = sig, now, True

@@ -327,6 +327,20 @@ class Closing(Folder):
             self.assertEqual([t for t in got if t.startswith("--env=") and K.WAS not in t], [])
 
 
+class Saving(unittest.TestCase):
+    def test_other_terminals_in_the_same_windows_are_saved_soon(self):
+        """Rex started again: the layout names terminals that are gone, and the next kitty would lose the splits."""
+        import kittymux_scan as KS
+        vars(KS._RT).pop("autosave", None)
+        self.addCleanup(vars(KS._RT).pop, "autosave", None)
+        with mock.patch.object(K, "here", create=True) as here, mock.patch.object(K, "any_here", create=True, return_value=True), mock.patch.object(KS, "_autosave_enabled", return_value=True):
+            did = []
+            for now, ids in ((0., (ONE,)), (3., (ONE,)), (60., (ONE,)), (70., (TWO,)), (73., (TWO,)), (90., (TWO,))):
+                here.return_value = ids
+                did.append(KS._maybe_autosave(now, [1]) != "idle")
+        self.assertEqual(did, [True, True, False, False, True, False])
+
+
 @unittest.skipUnless(shutil.which("kitty"), "needs kitty")
 class Opening(Folder):
     def test_a_pane_that_is_only_opening_says_what_it_will_run(self):

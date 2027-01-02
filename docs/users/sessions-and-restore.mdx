@@ -23,11 +23,13 @@ Logging out ends the server unless your account lingers (`kirx rex setup --linge
 
 The close question tells you what becomes of each program before you answer: it will be lost, its conversation can be resumed, or it keeps running. When everything in the window keeps running, kitty closes without asking, unless you gave `confirm_os_window_close` a number or set **Ask before closing** to Always.
 
-Search **Still running** in the palette or run `kirx left` for what runs without a window. Enter opens it. Delete ends it, and asks first if it is more than an empty shell. kirX never ends any of it for you. Empty shells come first in the list, and **End all idle** or `kirx left end idle` ends only those: shells at their prompt with no job. Anything that works, waits or has a background job stays.
+Search **Still running** in the palette or run `kirx left` for what runs without a window. Enter opens it. Delete ends it, and asks first. The oldest comes first, and kirX never ends any of it for you. After Rex itself restarts, it starts an empty shell for each program that ended. Those are in the palette's list too, until you end them.
+
+If Rex is slow to show a program, its pane says **Connecting…** and keeps trying. Press Enter to try now, or Ctrl+Q to close the pane. The program runs on either way.
 
 To turn this off, switch off **Keep tabs running**, or run `kirx rex mode off`. Open tabs stay what they are. One agent outside Rex: `kirx spawn claude --no-rex`.
 
-A few things differ inside such a tab. Programs that ask the terminal for its name hear Rex, not kitty. They cannot read the clipboard through kitty's own clipboard protocol, though copying works. In a tab that came back in a new kitty, `kitten @` from that shell still looks for the old one; `kirx` commands find the new one.
+A few things differ inside such a tab. Programs that ask the terminal for its name hear Rex, not kitty. They cannot read the clipboard through kitty's own clipboard protocol, though copying works. Pictures in the terminal do not come back after kitty reopens until the program draws them again. In a tab that came back in a new kitty, `kitten @` from that shell still looks for the old one; `kirx` commands find the new one.
 
 ## Projects
 
