@@ -542,10 +542,19 @@ def in_kitty(there, S):
     """Open, split, forward and come back, from a real kitty, 100 ms away."""
     import kittymux_ports
     import kittymux_rex
+    import kittymux_rexhost
     there.run("rex run --timeout 40s -s lab --label web --shell=none -- sh -c 'cd; echo from-there >page; exec python3 -m http.server 5173 --bind 127.0.0.1'")
     sh("rex", "new", "near", "--timeout", "40s", "--json", "--shell", "none", "--", "sleep", "600", check=True)
-    sh("rex", "hosts", "add", "studio", HOST, check=True)
-    host = kittymux_rex.Client.discover().hosts()[0][0]
+    sh("rex", "hosts", "add", "studio", "http://192.0.2.2:8010", check=True)
+    (host, _, usable), = kittymux_rex.Client.discover().hosts()
+    try:
+        fail("a plain address was taken", usable, kittymux_rexhost.address(host))
+    except kittymux_rexhost.Unavailable as why:
+        if usable or str(why) != "studio is saved with a plain address. Add it to Rex as ssh://HOST.":
+            fail("a plain address", usable, why)
+    sh("rex", "hosts", "edit", "studio", "--endpoint", HOST, check=True)          # what that sentence says to do
+    if kittymux_rex.Client.discover().hosts() != [(host, "studio", (HOST,))]:
+        fail("the same machine, now behind ssh", kittymux_rex.Client.discover().hosts())
     config, run = LAB + "/x/config", os.environ["XDG_RUNTIME_DIR"]
     os.mkdir(config)
     os.mkdir("/tmp/.X11-unix", 0o1777)
@@ -587,7 +596,7 @@ def in_kitty(there, S):
     until("the session", lambda: len(far()) == 2 and any("prompt>" in text(i) for i in far()), 30)
     print(f"        the tab after {said:.1f} s, the session after {time.monotonic() - start:.1f} s")
     until("the tab that connected stays open", lambda: len(panes()) == 3)
-    ok("a saved ssh:// machine opens from the palette's action, and the tab is there at once")
+    ok("a machine saved with a plain address is refused. Saved as ssh://, as kirX says, it opens from the palette's action, and the tab is there at once")
     pane = next(i for i in far() if "prompt>" in text(i))
     for action in (["split"], ["new-tab"]):
         before, start = set(far()), time.monotonic()

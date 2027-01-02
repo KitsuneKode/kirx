@@ -155,6 +155,21 @@ class Faults(Case):
                 self.assertEqual((code, ran, len(asked)), (1, [], 1), out)
         self.assertTrue(tree.exists() and (tree.parent / "other").exists())
 
+    def test_a_program_undo_still_keeps_is_asked_about_and_ends_the_way_undo_ends_it(self):
+        tree = self.make()
+        kept = self.pane(tree, "codex", closed="tab")
+        for more, why in ((dict(answer="yes"), "Codex in a tab you just closed is running there. Wait until"), (dict(closed=None), "cannot ask kitty")):
+            code, out, ran, asked = self.command("put-away", "lake", "--yes", **{"closed": [kept], **more})
+            self.assertEqual((code, ran, asked, self.ended), (1, [], [], []), out)
+            self.assertRegex(out, why)
+        code, out, ran, asked = self.command("put-away", "lake", closed=[kept], answer="no")
+        self.assertEqual((code, self.ended, tree.exists()), (1, [], True), out)
+        self.assertRegex(asked[0], "Stop it now. Undo cannot bring it back")
+        code, out, ran, asked = self.command("put-away", "lake", windows=[self.pane(tree, "make", pid=7)], closed=[kept], answer="yes")
+        self.assertEqual((code, len(asked), self.ended, [a[-1] for a in ran]), (0, 1, [(2, 3)], ["id:6 and pid:7", "id:2 and pid:3"]), out)
+        self.assertRegex(asked[0], "make in pane 6, Codex in a tab you just closed are running there. Stop it and close the pane")
+        self.assertFalse(tree.exists())
+
     def test_a_yes_is_for_what_runs_there_at_that_moment(self):
         tree, real = self.make(), trees.put_away
         codex, shell, late = self.pane(tree, "codex"), self.pane(tree, "-zsh", pid=7), []

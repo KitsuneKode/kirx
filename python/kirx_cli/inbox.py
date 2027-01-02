@@ -44,7 +44,7 @@ def inbox_jump(ev: dict) -> int:
         return 1
     # kitty focuses the window (and its tab), then the compositor gets THAT OS window: one kitty often has several, on
     # other workspaces, and `focuswindow pid:` took whichever Hyprland listed first (kittymux_wmfocus).
-    if not kittymux_wmfocus.focus(sock, ev["w"], ev.get("pid"), run=_wm_run):
+    if not kittymux_wmfocus.focus(sock, ev["w"], ev.get("pid"), run=_wm_run, reveal=True):
         print("kirx inbox: that window is gone, or its OS window could not be raised", file=sys.stderr)
         return 1
     kittymux_inbox.ack(kittymux_layout.state_dir(), time.time(), window=ev["w"], pid=ev.get("pid"))

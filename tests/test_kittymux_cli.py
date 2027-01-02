@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -14,7 +15,7 @@ from unittest.mock import patch
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, os.path.join(ROOT, "python"))
-from kirx_cli import demo, dispatch, hooks, panes, uninstall  # noqa: E402
+from kirx_cli import agentfile, demo, dispatch, hooks, panes, uninstall  # noqa: E402
 
 
 class PurgeGuardTests(unittest.TestCase):
@@ -211,6 +212,14 @@ class HooksTests(unittest.TestCase):
     def setUpClass(cls):
         cls.m = hooks
 
+    def setUp(self):                                      # never this machine's agents or state
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, True)
+        env = mock.patch.dict(os.environ, {"HOME": self.home, "KITTYMUX_STATE": self.home + "/state", "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": ""})
+        env.start()
+        self.addCleanup(env.stop)
+        os.mkdir(self.home + "/state", 0o700)
+
     def test_adds_every_event_to_empty(self):
         merged, added = self.m.merge_hooks({})
         self.assertEqual(sorted(added), ["Notification", "PostToolUse", "SessionEnd", "Stop", "UserPromptSubmit"])
@@ -218,8 +227,8 @@ class HooksTests(unittest.TestCase):
         merged, added = self.m.merge_hooks({}, ask=True)
         self.assertIn("PermissionRequest", added)
         ask = merged["hooks"]["PermissionRequest"][0]["hooks"][0]
-        self.assertTrue(ask["command"].endswith("bin/mux-ask claude"))
-        self.assertGreater(ask["timeout"], 45)        # longer than mux-ask's own wait
+        self.assertTrue(ask["command"].endswith("bin/mux-ask claude 570"))
+        self.assertGreater(ask["timeout"], 570)       # longer than mux-ask's own wait
         self.assertTrue(merged["hooks"]["PostToolUse"][0]["hooks"][0]["command"].endswith("bin/mux-status working"))
         self.assertTrue(merged["hooks"]["SessionEnd"][0]["hooks"][0]["command"].endswith("bin/mux-status idle"))
         cmd = merged["hooks"]["Notification"][0]["hooks"][0]["command"]
@@ -282,13 +291,26 @@ class HooksTests(unittest.TestCase):
         self.assertEqual(sorted(gone), ["Notification", "PermissionRequest", "PostToolUse", "SessionEnd", "Stop", "UserPromptSubmit"])
         self.assertEqual(pruned, cur)
 
-    def test_remove_takes_our_scripts_by_name_only(self):
-        mine = {"hooks": {"PermissionRequest": [{"hooks": [{"command": "/usr/local/bin/tmux-ask claude"}]}],
-                          "Stop": [{"hooks": [{"command": "~/bin/my-mux-status-logger"}]}]}}
-        self.assertEqual(self.m.remove_hooks(mine), (mine, []))
+    def other_kirx(self):
+        """Another copy of kirX, where an earlier install could be."""
+        for name in ("bin/kittymux", "python/kittymux_state.py"):
+            os.makedirs(os.path.dirname(f"{self.home}/old/{name}"), exist_ok=True)
+            open(f"{self.home}/old/{name}", "w").close()
+        return self.home + "/old"
+
+    def test_a_hook_of_yours_with_our_programs_name_is_neither_replaced_nor_removed(self):
+        ours = os.path.join(self.m.HOME_DIR, "bin")
+        for command in ("/usr/local/bin/tmux-ask claude", "/home/me/bin/mux-ask claude", "/home/me/bin/mux-ask --mine", "mux-ask claude", f"{ours}/mux-ask claude 570 | tee /tmp/log"):
+            mine = {"hooks": {"PermissionRequest": [{"hooks": [{"command": command, "timeout": 9}]}], "Stop": [{"hooks": [{"command": "/home/me/bin/mux-status done"}]}]}}
+            merged, _ = self.m.merge_hooks(mine, ask=True)
+            self.assertIn(mine["hooks"]["PermissionRequest"][0], merged["hooks"]["PermissionRequest"], command)
+            self.assertEqual(len(merged["hooks"]["PermissionRequest"]), 1 if ours in command else 2)          # around ours: it runs already
+            self.assertEqual(len(merged["hooks"]["Stop"]), 2)
+            self.assertEqual(self.m.remove_hooks(merged), (mine, [e for e in merged["hooks"] if merged["hooks"][e] != mine["hooks"].get(e)]))
+            self.assertEqual(self.m.remove_hooks(mine), (mine, []))
 
     def test_codex_remove_takes_only_the_ask_hook(self):
-        cur = {"hooks": {"Stop": [{"hooks": [{"command": "/opt/kittymux/bin/mux-status done"}]}]}}      # added by hand
+        cur = {"hooks": {"Stop": [{"hooks": [{"command": self.other_kirx() + "/bin/mux-status done"}]}]}}      # added by hand
         merged, _ = self.m.merge_hooks(cur, "codex", status=False, ask=True)
         pruned, gone = self.m.remove_hooks(merged, ("mux-ask",))
         self.assertEqual((pruned, gone), (cur, ["PermissionRequest"]))
@@ -307,13 +329,342 @@ class HooksTests(unittest.TestCase):
         self.assertNotIn("mux-status", out)
         self.assertNotIn("mux-ask claude", out)
 
+    def test_devin_installs_only_the_blocking_permission_hook(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, HOME=d):
+            path = Path(d, ".config/devin/config.json")
+            self.assertEqual(self.m.hooks(["--devin", "--install"]), 0)
+            self.assertEqual(self.m.hooks(["--devin", "--install"]), 0)
+            settings = json.loads(path.read_text())
+            self.assertEqual(set(settings["hooks"]), {"PermissionRequest"})
+            group, = settings["hooks"]["PermissionRequest"]
+            self.assertTrue(group["hooks"][0]["command"].endswith("mux-ask devin 570"))
+            self.assertEqual(self.m.hooks(["--devin", "--remove"]), 0)
+            self.assertFalse(path.exists())                       # there was none before
+
+    # every form: (the file, whether hooks can be added to it)
+    FORMS = {"two spaces": (b'{\n  "model": "opus"\n}\n', True), "four spaces, no last newline": (b'{\n    "model": "opus"\n}', True), "tabs": (b'{\n\t"model": "opus"\n}\n', True),
+             "windows lines": (b'{\r\n  "a": 1\r\n}\r\n', True), "other letters": ('{\n  "env": {"A": "\u00e9"}\n}\n'.encode(), True), "one line": (b'{"model":"opus"}', True),
+             "null": (b'{"hooks":null}\n', True), "an empty list": (b'{"hooks":[]}\n', True), "an empty event": (b'{"hooks":{"PermissionRequest":[]}}\n', True),
+             "a null event": (b'{"hooks":{"Stop":null}}\n', True), "someone else's hook": (b'{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","command":"mine"}]}]}}', True),
+             "an empty file": (b"", False), "cut off": (b'{"a":', False), "comments": (b'{\n  // mine\n  "a": 1\n}\n', False), "a list": (b"[]\n", False), "zero": (b'{"hooks":0}', False),
+             "a list of hooks": (b'{"hooks":["x"]}\n', False), "an event that is an object": (b'{"hooks":{"PermissionRequest":{}}}\n', False), "a group that is a word": (b'{"hooks":{"PermissionRequest":["x"]}}\n', False),
+             "a byte order mark": (b'\xef\xbb\xbf{"a":1}\n', False), "not UTF-8": (b'{"a":"\xff"}\n', False)}
+
+    def quiet(self, *argv):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            return self.m.hooks(list(argv)), out.getvalue() + err.getvalue()
+
+    def test_every_form_of_settings_is_added_to_and_given_back_to_the_byte_or_left_alone(self):
+        from pathlib import Path
+        for flags in (["--ask"], ["--codex"]):
+            for name, (raw, can) in self.FORMS.items():
+                with self.subTest(name, flags=flags), tempfile.TemporaryDirectory() as d:
+                    path = Path(d, "settings.json")
+                    path.write_bytes(raw)
+                    rc, said = self.quiet(*flags, "--settings", str(path), "--install")
+                    self.assertEqual((rc, path.read_bytes() != raw), (0, True) if can else (1, False), said)
+                    self.assertEqual("mux-ask" in path.read_text(errors="replace"), can)
+                    if can:
+                        self.assertEqual(path.read_text().endswith("\n"), raw.endswith(b"\n"))
+                        self.assertEqual(self.quiet(*flags, "--settings", str(path), "--remove")[0], 0)
+                    self.assertEqual(path.read_bytes(), raw)
+
+    def test_a_file_we_made_goes_and_one_with_other_changes_since_keeps_them(self):
+        path = self.home + "/made.json"
+        self.assertEqual(self.quiet("--settings", path, "--install")[0], 0)
+        self.assertEqual(self.quiet("--ask", "--settings", path, "--install")[0], 0)          # a second step leaves a backup of our own file
+        self.assertEqual(self.quiet("--settings", path, "--remove")[0], 0)
+        self.assertFalse(os.path.exists(path))
+        with open(path, "w") as f:
+            f.write('{\n    "a": 1\n}\n')
+        self.quiet("--settings", path, "--install")
+        with open(path) as f:
+            now = json.load(f)
+        now["theme"] = "dark"                                                                   # the agent's own change after we came
+        with open(path, "w") as f:
+            json.dump(now, f, indent=4)
+        self.quiet("--settings", path, "--remove")
+        with open(path) as f:
+            self.assertEqual(f.read(), '{\n    "a": 1,\n    "theme": "dark"\n}')
+
+    def test_a_change_the_agent_makes_meanwhile_is_kept(self):
+        from kirx_cli import agentfile
+        path = self.home + "/settings.json"
+        for argv, other in ((["--ask", "--install"], '{"a": 1, "added": true}'), (["--remove"], None)):
+            if other is None:
+                with open(path) as f:
+                    other = json.dumps(dict(json.load(f), added_again=True))
+            else:
+                with open(path, "w") as f:
+                    f.write('{"a": 1}')
+            real, calls = agentfile._dump, []
+
+            def dump(data, like, other=other):
+                calls.append(1)
+                if len(calls) == 1:
+                    with open(path, "w") as f:
+                        f.write(other)
+                return real(data, like)
+            with mock.patch.object(agentfile, "_dump", dump), mock.patch.object(agentfile, "_original", return_value=None):
+                self.assertEqual(self.quiet(*argv, "--settings", path)[0], 0)
+            with open(path) as f:
+                now = json.load(f)
+            self.assertTrue(now["added"])
+            self.assertEqual("mux-ask" in json.dumps(now), "--install" in argv)
+        self.assertTrue(now["added_again"])
+
+    def test_a_file_that_is_written_all_the_time_is_left_alone(self):
+        from kirx_cli import agentfile
+        path, n = self.home + "/settings.json", [0]
+        with open(path, "w") as f:
+            f.write("{}")
+
+        def read(name, real=agentfile._read):
+            n[0] += 1
+            with open(path, "w") as f:
+                f.write('{"n": %d}' % n[0])
+            return real(name)
+        with mock.patch.object(agentfile, "_read", read):
+            rc, said = self.quiet("--settings", path, "--install")
+        self.assertEqual((rc, "writing it" in said), (1, True))
+        with open(path) as f:
+            self.assertNotIn("mux-status", f.read())
+        self.assertEqual([x for x in os.listdir(self.home) if x != "state"], ["settings.json"])
+
+    def test_existing_temporary_symlink_cannot_redirect_hook_settings(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "settings.json")
+            victim = Path(d, "unrelated")
+            victim.write_text("original")
+            Path(str(path) + ".tmp-kittymux").symlink_to(victim)
+            self.assertEqual(self.m.hooks(["--install", "--settings", str(path)]), 0)
+            self.assertEqual(victim.read_text(), "original")
+            self.assertFalse(path.is_symlink())
+
     def test_codex_gets_only_the_ask_hook(self):
         merged, added = self.m.merge_hooks({"hooks": {"SessionStart": [{"hooks": [{"command": "x"}]}]}}, "codex", status=False, ask=True)
         self.assertEqual(added, ["PermissionRequest"])
-        self.assertTrue(merged["hooks"]["PermissionRequest"][0]["hooks"][0]["command"].endswith("bin/mux-ask codex"))
+        self.assertTrue(merged["hooks"]["PermissionRequest"][0]["hooks"][0]["command"].endswith("bin/mux-ask codex 570"))
         self.assertEqual(merged["hooks"]["SessionStart"], [{"hooks": [{"command": "x"}]}])
         again, added2 = self.m.merge_hooks(merged, "codex", status=False, ask=True)
         self.assertEqual((again, added2), (merged, []))
+
+    def test_asking_again_brings_an_older_permission_hook_up_to_date_and_leaves_others(self):
+        old = {"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": [{"type": "command", "command": self.other_kirx() + "/bin/mux-ask claude", "timeout": 60}, {"command": "echo mine"}]}]}}
+        merged, added = self.m.merge_hooks(old, status=False, ask=True)
+        group, = merged["hooks"]["PermissionRequest"]
+        self.assertEqual((added, group["matcher"], group["hooks"][1]), (["PermissionRequest"], "Bash", {"command": "echo mine"}))
+        self.assertEqual((group["hooks"][0]["timeout"], group["hooks"][0]["command"].split()[1:]), (600, ["claude", "570"]))
+
+    def test_a_linked_settings_file_stays_a_link_and_the_file_it_names_changes(self):
+        real, link = self.home + "/dotfiles.json", self.home + "/settings.json"
+        with open(real, "w") as f:
+            f.write('{"theme": "dark"}')
+        os.symlink(real, link)
+        self.assertEqual(self.m.hooks(["--install", "--ask", "--settings", link]), 0)
+        self.assertTrue(os.path.islink(link))
+        with open(real) as f:
+            self.assertIn("PermissionRequest", json.load(f)["hooks"])
+
+    def test_a_change_made_just_before_the_replace_is_never_lost(self):
+        """The agent writes its settings between our last look and our replace: its words win, and ours are added to them."""
+        path, late = self.home + "/settings.json", []
+        for undo in (False, True):
+            for swap in (agentfile._exchange, lambda a, b: False):                       # the second: a disk that cannot, where the words could be lost
+                with open(path, "w") as f:
+                    f.write('{"theme": "dark"}')
+                if undo:
+                    self.m._install_ask("claude", path)
+                late.clear()
+
+                def write(*names):
+                    if not late and path in names:
+                        late.append(1)
+                        with open(path) as f:
+                            now = json.load(f)
+                        with open(path + ".agent", "w") as f:
+                            json.dump({**now, "theme": "light"}, f)
+                        real(path + ".agent", path)
+                real = os.replace
+                if swap is agentfile._exchange:
+                    with mock.patch.object(agentfile, "_exchange", lambda a, b: (write(a, b), swap(a, b))[1]), mock.patch.object(os, "replace", lambda a, b, **k: (write(a, b), real(a, b, **k))[1]):
+                        agentfile.edit(path, self.m.remove_hooks if undo else lambda s: self.m.merge_hooks(s, status=False, ask=True), undo=undo)
+                    self.assertTrue(late)
+                    with open(path) as f:
+                        now = json.load(f)
+                    self.assertEqual((now["theme"], "hooks" in now), ("light", not undo))
+                else:
+                    with open(path) as f:
+                        before, backups = f.read(), sorted(os.listdir(self.home))
+                    with mock.patch.object(agentfile, "_exchange", swap), self.assertRaises(agentfile.Unchanged):
+                        agentfile.edit(path, self.m.remove_hooks if undo else lambda s: self.m.merge_hooks(s, status=False, ask=True), undo=undo)
+                    with open(path) as f:
+                        self.assertEqual((f.read(), sorted(os.listdir(self.home))), (before, backups))
+                self.assertEqual([n for n in os.listdir(self.home) if n.startswith(".settings-")], [])
+                for name in os.listdir(self.home):
+                    if ".bak-" in name:
+                        os.unlink(os.path.join(self.home, name))
+
+    def test_the_newest_of_several_writes_in_a_row_wins_and_none_is_dropped_unseen(self):
+        """The agent replaces its file before every one of our swaps, `n` times: whatever `n`, what it wrote last is what ours is added to."""
+        path, swap = self.home + "/settings.json", agentfile._exchange
+        for n in range(1, 7):
+            with open(path, "w") as f:
+                f.write('{"n": 0}')
+            left = list(range(1, n + 1))
+
+            def between(a, b):
+                if left:
+                    with open(path + ".agent", "w") as f:
+                        json.dump({"n": left.pop(0)}, f)
+                    os.replace(path + ".agent", path)
+                return swap(a, b)
+            with mock.patch.object(agentfile, "_exchange", between):
+                agentfile.edit(path, lambda s: self.m.merge_hooks(s, status=False, ask=True))
+            with open(path) as f:
+                now = json.load(f)
+            self.assertEqual((now["n"], "hooks" in now, left), (n, True, []))
+            self.assertEqual([x for x in os.listdir(self.home) if x.startswith(".settings-")], [])
+
+    def test_where_files_cannot_be_swapped_the_lines_to_add_are_shown(self):
+        import contextlib
+        path = self.home + "/settings.json"
+        with open(path, "w") as f:
+            f.write('{"theme": "dark"}')
+        plan = self.m.ask_plan("claude", path)
+        for argv, rc in ((["--install", "--ask", "--settings", path], 1), (["--for", "w1.2", "--install"], 5), (["--for", "w1.2", "--install", "--json"], 5), (["--remove", "--settings", path], 0)):
+            out = io.StringIO()
+            with mock.patch.object(agentfile, "_exchange", lambda a, b: False), mock.patch.object(self.m, "_pane_plan", lambda key: dict(plan)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                self.assertEqual(self.m.hooks(argv), rc, out.getvalue())
+            if rc:
+                text = json.loads(out.getvalue().splitlines()[-1])["lines"] if "--json" in argv else out.getvalue()
+                self.assertIn("mux-ask claude 570", text)
+                self.assertEqual(json.loads(text[text.index("{"):])["hooks"]["PermissionRequest"], [self.m.ask_group("claude")])
+            with open(path) as f:
+                self.assertEqual(f.read(), '{"theme": "dark"}')
+        self.assertTrue(os.path.isdir(os.path.join(self.m.kittymux_layout.state_dir(), "asks")))          # the lines work from the moment they are in
+
+    def test_a_yes_holds_for_the_file_and_the_bytes_it_was_given_for(self):
+        for name in ("one", "two"):
+            with open(f"{self.home}/{name}.json", "w") as f:
+                f.write("{}")
+        link = self.home + "/settings.json"
+        os.symlink(self.home + "/one.json", link)
+        plan = self.m.ask_plan("claude", link)
+        seen = (plan["file"], plan["was"])
+        os.unlink(link)
+        os.symlink(self.home + "/two.json", link)                                # the same words, in another file
+        with self.assertRaises(agentfile.Unchanged):
+            self.m._install_ask("claude", link, seen)
+        os.unlink(link)
+        os.symlink(self.home + "/one.json", link)
+        with open(self.home + "/one.json", "w") as f:
+            f.write('{"theme": "dark"}')                                          # the same file, other words
+        with self.assertRaises(agentfile.Unchanged):
+            self.m._install_ask("claude", link, seen)
+        for name, text in (("one", '{"theme": "dark"}'), ("two", "{}")):
+            with open(f"{self.home}/{name}.json") as f:
+                self.assertEqual(f.read(), text)
+        plan = self.m.ask_plan("claude", link)
+        self.assertEqual(self.m._install_ask("claude", link, (plan["file"], plan["was"]))[1], ["PermissionRequest"])
+
+    def test_a_read_only_file_or_folder_is_not_changed(self):
+        os.mkdir(self.home + "/shut")
+        for path, lock in ((self.home + "/settings.json", self.home + "/settings.json"), (self.home + "/shut/settings.json", self.home + "/shut")):
+            with open(path, "w") as f:
+                f.write("{}")
+            os.chmod(lock, os.stat(lock).st_mode & 0o555)
+            plan = self.m.ask_plan("claude", path)
+            self.assertEqual((plan["state"], plan["why"]), ("blocked", "it is read-only"))
+            with self.assertRaises(agentfile.Unchanged):
+                self.m._install_ask("claude", path)
+            with open(path) as f:
+                self.assertEqual(f.read(), "{}")
+            os.chmod(lock, 0o700)
+
+    def pane(self, *argv, config="", agent="claude", before=()):
+        """`kirx hooks --for w<pid>.7 …` with an agent in that pane whose own environment names its config folder."""
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from kirx_cli import sockets
+        child = subprocess.Popen(["sleep", "60"], env={"HOME": self.home, **({"CLAUDE_CONFIG_DIR": config} if config else {})})
+        self.addCleanup(lambda: (child.kill(), child.wait()))
+        for _ in range(100):                              # until exec: before it /proc shows this process's environment
+            with open(f"/proc/{child.pid}/comm") as f:
+                if f.read().strip() == "sleep":
+                    break
+            time.sleep(0.01)
+        with open(self.home + "/state/agents.json", "w") as f:
+            json.dump({"agents": [{"key": "w4242.7", "agent": agent, "state": "waiting", "published_at": time.time()}]}, f)
+        listing = [{"tabs": [{"windows": [{"id": 7, "foreground_processes": [*before, {"pid": child.pid, "cmdline": [agent]}]}]}]}]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sockets, "_inbox_socket", return_value="unix:/nonexistent"), mock.patch.object(sockets, "_ls", return_value=listing), \
+             redirect_stdout(out), redirect_stderr(err):
+            rc = self.m.hooks(["--for", "w4242.7", *argv])
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_answers_for_one_pane_change_nothing_until_asked_then_that_agents_own_file(self):
+        config = self.home + "/work-claude"
+        os.mkdir(config)
+        path = config + "/settings.json"
+        with open(path, "w") as f:
+            f.write('{"theme": "dark"}')
+        rc, out, _ = self.pane("--json", config=config)
+        plan = json.loads(out)
+        self.assertEqual((rc, plan["state"], plan["path"], plan["exists"], plan["declined"]), (0, "off", path, True, False))
+        self.assertIn("No restart", plan["starts"])
+        with open(path) as f:
+            self.assertEqual(f.read(), '{"theme": "dark"}')
+        rc, out, _ = self.pane("--install", "--json", config=config)
+        done = json.loads(out)
+        with open(path) as f:
+            now = json.load(f)
+        self.assertEqual((rc, done["state"], done["changed"], list(now["hooks"]), now["theme"]), (0, "on", True, ["PermissionRequest"], "dark"))
+        with open(done["backup"]) as f:
+            self.assertEqual(f.read(), '{"theme": "dark"}')
+        self.assertTrue(os.path.isdir(self.home + "/state/asks"))           # so the sidebar starts saying which pane you look at
+        self.assertFalse(os.path.exists(self.home + "/.claude"))            # not the default account
+
+    def test_the_file_comes_from_the_agents_own_process_not_from_a_shell_around_it(self):
+        config = self.home + "/work-claude"
+        shell = {"pid": os.getpid(), "cmdline": ["sh", "-c", "run it"]}
+        self.assertEqual(json.loads(self.pane("--json", config=config, before=[shell])[1])["path"], config + "/settings.json")
+        unreadable = {"pid": 2 ** 22 + 7, "cmdline": ["claude"]}                     # the agent ended: nobody else's environment stands in for it
+        self.assertEqual(self.pane("--json", config=config, before=[unreadable])[0], 1)
+
+    def test_a_missing_value_is_a_usage_error_and_nothing_is_looked_up(self):
+        for argv in (["--for"], ["--for", "--install"], ["--for", "w4242.7", "--install", "--seen"], ["--for", "w4242.7", "--install", "--seen", "new"],
+                     ["--for", "w4242.7", "--seen", "new", "--install"]):
+            with mock.patch.object(self.m, "_pane_plan", side_effect=AssertionError(argv)), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(dispatch.main(["hooks", *argv]), 2, argv)
+            self.assertIn("needs a value", err.getvalue())
+
+    def test_a_no_is_remembered_per_file_until_you_turn_it_on(self):
+        self.assertEqual(self.pane("--no")[0], 0)
+        self.assertTrue(json.loads(self.pane("--json")[1])["declined"])
+        self.assertFalse(os.path.exists(self.home + "/.claude/settings.json"))
+        self.assertEqual(self.pane("--install")[0], 0)
+        self.assertEqual(self.m.declined(), [])
+
+    def test_a_file_that_cannot_be_merged_is_named_and_left_alone(self):
+        os.mkdir(self.home + "/.claude")
+        path = self.home + "/.claude/settings.json"
+        for text, why in (("{// mine\n}", "plain JSON"), ('{"disableAllHooks": true}', "switched off"), ('{"hooks": ["x"]}', "not in a form")):
+            with open(path, "w") as f:
+                f.write(text)
+            rc, _out, err = self.pane("--install")
+            self.assertEqual(rc, 1)
+            self.assertIn(why, err)
+            with open(path) as f:
+                self.assertEqual(f.read(), text)
+
+    def test_an_agent_without_such_a_hook_is_not_offered_one(self):
+        self.assertEqual(self.pane("--json", agent="opencode")[0], 1)
 
     def test_remove_from_empty_or_foreign_is_noop(self):
         for cur in ({}, {"hooks": {}}, {"hooks": {"Stop": [{"hooks": [{"command": "echo x"}]}]}}, {"hooks": "junk"}):
@@ -322,7 +673,7 @@ class HooksTests(unittest.TestCase):
             self.assertEqual(pruned, cur)
 
     def test_remove_keeps_a_group_that_mixes_ours_and_theirs(self):
-        cur = {"hooks": {"Stop": [{"matcher": "x", "hooks": [{"command": "/a/bin/mux-status done"},
+        cur = {"hooks": {"Stop": [{"matcher": "x", "hooks": [{"command": self.other_kirx() + "/bin/mux-status done"},
                                                               {"command": "echo mine"}]}]}}
         pruned, gone = self.m.remove_hooks(cur)
         self.assertEqual(gone, ["Stop"])
@@ -565,153 +916,3 @@ class DanglingValueTests(unittest.TestCase):
         code, err = self.run_cmd(["spawn", "claude", "--cwd", "--tab"])
         self.assertEqual(code, 2)
         self.assertIn("--cwd needs a value", err)
-
-
-class MuxAskTests(unittest.TestCase):
-    """bin/mux-ask: a PermissionRequest hook answered by a desktop shell (asks/<pane>.answer)."""
-    BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "mux-ask")
-
-    def run_ask(self, payload, env_extra, answer=None, wait="3", focused_pid=999, heartbeat=True, hypr=True):
-        """bin/mux-ask, run from a temp bin beside a stub mux-status and a stub hyprctl: it must never reach a real kitty (the
-        real mux-status writes to the terminal or to KITTY_LISTEN_ON) nor depend on the compositor running the tests."""
-        import shutil, tempfile, threading, time
-        with tempfile.TemporaryDirectory() as root:
-            bindir, state = os.path.join(root, "bin"), os.path.join(root, "state")
-            os.makedirs(bindir)
-            shutil.copy(self.BIN, os.path.join(bindir, "mux-ask"))
-            os.symlink(os.path.join(os.path.dirname(self.BIN), "..", "lib"), os.path.join(root, "lib"))
-            calls = os.path.join(root, "mux-status.calls")
-            for name, body in (("mux-status", f'printf "%s\\n" "$*" >> {shlex.quote(calls)}\n'),
-                               ("hyprctl", f'printf \'{{"pid": %s}}\\n\' "$(cat {shlex.quote(os.path.join(root, "focused"))} 2>/dev/null || echo 0)"\n')):
-                with open(os.path.join(bindir, name), "w") as f:
-                    f.write("#!/usr/bin/env bash\n" + body)
-                os.chmod(os.path.join(bindir, name), 0o755)
-            with open(os.path.join(root, "focused"), "w") as f:
-                f.write(str(focused_pid))
-            env = {k: v for k, v in os.environ.items()
-                   if k not in ("KITTY_WINDOW_ID", "KITTY_PID", "KITTY_LISTEN_ON", "KITTYMUX_STATE", "XDG_STATE_HOME")}
-            env.update({"KITTYMUX_STATE": state, "MUX_ASK_WAIT": wait, "PATH": bindir + ":/usr/bin:/bin"}, **env_extra)
-            asks = os.path.join(state, "asks")
-            if heartbeat:
-                os.makedirs(asks)
-                beat = os.path.join(asks, ".answerer")
-                open(beat, "w").close()
-                if heartbeat == "stale":
-                    os.utime(beat, (1, 1))
-            if not hypr:
-                os.unlink(os.path.join(bindir, "hyprctl"))
-                for tool in "bash dirname readlink python3 timeout head stat date mkdir chmod od tr mv grep rm sleep".split():
-                    os.symlink(shutil.which(tool), os.path.join(bindir, tool))
-                env["PATH"] = bindir
-            self.asks_root = root
-
-            def answer_it():
-                for _ in range(50):
-                    reqs = [f for f in os.listdir(asks)] if os.path.isdir(asks) else []
-                    reqs = [f for f in reqs if f.endswith(".json")]
-                    if reqs:
-                        with open(os.path.join(asks, reqs[0])) as f:
-                            req = json.load(f)
-                        if callable(answer) and getattr(answer, "focus_after", False):
-                            with open(os.path.join(root, "focused"), "w") as f:
-                                f.write(env_extra.get("KITTY_PID", "0"))
-                            return
-                        with open(os.path.join(asks, reqs[0][:-5] + ".answer"), "w") as f:
-                            f.write(answer(req) if callable(answer) else f"{answer} {req['id']}")
-                        return
-                    time.sleep(0.05)
-            t = threading.Thread(target=answer_it)
-            if answer:
-                t.start()
-            r = subprocess.run([os.path.join(bindir, "mux-ask"), "claude"], input=json.dumps(payload), capture_output=True,
-                               text=True, env=env, timeout=20, start_new_session=True)
-            if answer:
-                t.join()
-            left = sorted(set(os.listdir(asks)) - {".answerer"}) if os.path.isdir(asks) else []
-            self.status_calls = []
-            if os.path.exists(calls):
-                with open(calls) as handle:
-                    self.status_calls = handle.read().splitlines()
-            return r, left
-
-    def test_missing_or_stale_answerer_and_unknown_focus_pass_through(self):
-        import time
-        for opts in (dict(heartbeat=False), dict(heartbeat="stale"), dict(hypr=False), dict(focused_pid=0)):
-            start = time.monotonic()
-            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}},
-                                   {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, wait="4", **opts)
-            self.assertEqual((r.returncode, r.stdout, left, self.status_calls), (0, "", [], []), opts)
-            self.assertLess(time.monotonic() - start, 2)
-
-    def test_outside_kitty_says_nothing(self):
-        r, _ = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {})
-        self.assertEqual((r.returncode, r.stdout), (0, ""))
-
-    def test_allow_and_deny_come_back_as_the_decision(self):
-        for choice in ("allow", "deny"):
-            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "rm -rf node_modules"}},
-                                   {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=choice)
-            self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["decision"]["behavior"], choice)
-            self.assertEqual(self.status_calls[-1], "working")
-            self.assertEqual(left, [])                     # request and answer cleaned up
-
-    def test_an_answer_without_this_requests_id_is_ignored(self):
-        for stale, kept in (("allow", []), ("allowx", []), ("allow 0123456789abcdef", ["w1.7.answer"])):
-            # a malformed answer is dropped; one naming another id is left for that request (the next one clears it)
-            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}},
-                                   {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=lambda req, s=stale: s, wait="2")
-            self.assertEqual((r.returncode, r.stdout, left), (0, "", kept), stale)        # wait 2: whole seconds, at least one of looking
-
-    def test_it_never_reaches_a_real_kitty_or_the_compositor(self):
-        r, _ = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"},
-                            answer="allow")
-        self.assertEqual(self.status_calls, ["--msg Allow? Run: ls waiting", "working"])      # the stub, not the real mux-status
-
-    def test_the_focused_kitty_shows_its_own_prompt_at_once_and_when_you_come_back(self):
-        r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "4242"},
-                               focused_pid=4242)
-        self.assertEqual((r.stdout, left, self.status_calls), ("", [], []))
-        import time
-
-        def come_back(req):
-            return ""
-        come_back.focus_after = True
-        t0 = time.monotonic()
-        r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "4242"},
-                               answer=come_back, wait="10")
-        self.assertEqual((r.stdout, left), ("", []))
-        self.assertLess(time.monotonic() - t0, 5, "coming back to the pane must release the hook, not wait out MUX_ASK_WAIT")
-
-    def test_control_characters_or_odd_ids_are_not_offered(self):
-        for payload in ({"tool_name": "Bash", "tool_input": {"command": "echo a\recho b"}},
-                        {"tool_name": "Bash", "tool_input": {"command": "echo \x1b[2Jhidden"}},
-                        {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/a\nb"}}):
-            r, left = self.run_ask(payload, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"})
-            self.assertEqual((r.stdout, left), ("", []), payload)
-        r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "../x", "KITTY_PID": "1"})
-        self.assertEqual((r.stdout, left), ("", []))
-
-    def test_a_notebook_edit_names_its_notebook(self):
-        seen = {}
-        self.run_ask({"tool_name": "NotebookEdit", "tool_input": {"notebook_path": "/tmp/calm-otter.ipynb"}},
-                     {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=lambda req: (seen.update(req), "deny " + req["id"])[1])
-        self.assertEqual(seen.get("what"), "NotebookEdit: /tmp/calm-otter.ipynb")
-
-    def test_the_request_names_the_command_and_a_random_id(self):
-        seen = {}
-
-        def grab(req):
-            seen.update(req)
-            return "deny " + req["id"]
-        self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls -la"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=grab)
-        self.assertEqual(seen["what"], "Run: ls -la")
-        self.assertRegex(seen["id"], r"^[0-9a-f]{16}$")
-
-    def test_what_cannot_be_read_whole_is_not_offered(self):
-        for cmd in ("echo " + "x" * 300, "echo a\necho b"):
-            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": cmd}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"})
-            self.assertEqual((r.stdout, left), ("", []))
-
-    def test_no_answer_falls_back_to_the_agents_prompt(self):
-        r, left = self.run_ask({"tool_name": "Edit", "tool_input": {"file_path": "/tmp/x"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, wait="1")
-        self.assertEqual((r.returncode, r.stdout, left), (0, "", []))

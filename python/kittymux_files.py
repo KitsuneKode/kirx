@@ -1,11 +1,25 @@
 """Bounded JSON boundary reads. Existing file formats and unknown keys stay compatible."""
 import json
 import os
+import stat
 import tempfile
+
+
+def open_state(path):
+    """Only open regular files. A symlink or FIFO in the state directory is not a snapshot."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("Expected a regular state file")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
 
 def read_json(path, default=None, limit=2 * 1024 * 1024, root=dict):
     try:
-        with open(path, 'rb') as f:
+        with open_state(path) as f:
             raw = f.read(limit + 1)
         if len(raw) > limit:
             return default
@@ -17,7 +31,7 @@ def read_json(path, default=None, limit=2 * 1024 * 1024, root=dict):
 def read_text(path, limit):
     """The file's text, or None when it cannot be read or holds more than `limit` bytes."""
     try:
-        with open(path, 'rb') as f:
+        with open_state(path) as f:
             raw = f.read(limit + 1)
     except OSError:
         return None

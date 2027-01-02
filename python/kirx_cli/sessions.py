@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 import kittymux_cliargs
@@ -15,6 +16,7 @@ import kittymux_resume
 
 from . import HOME_DIR
 from .agents import _resume_agents, probe_agent, prompt_wrapper
+from .history import start_again
 from .common import BAD, OK, WARN, c
 from .sockets import _focused_socket, _no_socket, _run, _socket_pid, _target_socket
 
@@ -446,19 +448,15 @@ def sessions_recover(argv: list[str]) -> int:
     if not TEMPLATE_NAME.match(name):
         print("kirx sessions: a session name is letters, digits, . _ - (up to 60)", file=sys.stderr)
         return 2
-    agents = _resume_agents()
     now = time.time()
     todo = kittymux_journal.recoverable(kittymux_journal.entries(kittymux_journal.load(kittymux_layout.state_dir()), now, span))
     lines, shown = [f"# kittymux: recovered agent sessions, {time.strftime('%Y-%m-%d %H:%M')}", ""], []
     for e in todo:
         if not os.path.isdir(e.get("cwd", "")) or not isinstance(e.get("argv"), list):
             continue
-        hit = kittymux_resume.agent_of(agents, e["argv"])
-        mode = "exact" if e.get("sid") else "latest"
-        new = hit and kittymux_resume.resume_argv(agents[hit[0]], e["argv"], e.get("sid") or None, mode, hit[1])
-        if not new:
+        launch = start_again(e)
+        if not launch:
             continue
-        launch = prompt_wrapper() + ["--info", kittymux_resume.prompt_info(hit[0], mode, e.get("sid"), e["argv"], new)]
         title = re.sub(r"[\r\n]+", " ", e.get("tab") or e["agent"])[:40]
         lines += [f"new_tab {title}", f"cd {shlex.quote(e['cwd'])}", "launch --title " + shlex.quote(e["agent"]) + " " + shlex.join(launch), ""]
         shown.append(e)
@@ -468,12 +466,19 @@ def sessions_recover(argv: list[str]) -> int:
     sdir = _sessions_dir()
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     path = os.path.join(sdir, name + ".kitty-session")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\nfocus_tab 0\n")
+    fd, tmp = tempfile.mkstemp(dir=sdir, prefix=".recover-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\nfocus_tab 0\n")
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
     print(f"{OK} {path}")
     for e in shown:
         print(f"    {e['agent']:<13} {(e.get('cwd') or '').replace(os.path.expanduser('~'), '~')}  (last active {kittymux_journal.human_span(now - e.get('last', now))} ago)")
+        if kittymux_journal.start_note(e):
+            print(f"      {kittymux_journal.start_note(e)}")
     print(f"  open it with: kirx sessions restore {name}")
     return 0
 

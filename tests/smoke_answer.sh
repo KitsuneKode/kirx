@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# `kittymux answer` in a real kitty: a fake Claude draws its permission menu and reads one key. The answer types into THAT pane
-# only while the same prompt is on screen: a different --expect is refused, and so is any answer once the prompt has gone.
+# A fake Claude reads one raw key. Only the rig's final positive control may deliver it.
 #   bash tests/smoke_answer.sh          # expect: PASS
 # Its own Xvfb, kitty, socket and state dir; it ends by checking that no other kitty was touched. Needs Xvfb, kitty, python3.
 set -u
@@ -15,9 +14,10 @@ others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty*; 
 OTHERS_BEFORE=$(others)
 tripwire() { [ "$(others)" = "$OTHERS_BEFORE" ] || { echo "FAIL: this rig changed the windows of ANOTHER kitty on this machine (before: $OTHERS_BEFORE after: $(others))"; return 1; }; }
 fail() { echo "FAIL: $*"; tripwire; exit 1; }
-for n in $(seq 281 319); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
-Xvfb "$DISP" -screen 0 1300x820x24 >/dev/null 2>&1 & XPID=$!
-sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
+bash "$HOME_DIR/tests/xvfb.sh" -screen 0 1300x820x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+for _ in {1..100}; do [ -s "$T/display" ] && break; sleep .05; done
+DISP=:$(cat "$T/display")
+[[ $DISP =~ ^:[1-9][0-9]{3}$ ]] || fail "no high test display"
 # the fake Claude: its real permission menu (once the rig says the scanner has seen it), then one key read raw; it prints what it got and draws a plain screen
 cat > "$BIN/claude" <<'S'
 #!/usr/bin/env bash
@@ -34,7 +34,7 @@ printf 'allow_remote_control socket-only\nlisten_on unix:%s/mykitty\ninclude %s/
 printf 'new_tab claude\nlaunch %s/claude\nnew_tab shell\nlaunch\nfocus_tab 2\n' "$BIN" > "$T/session"   # you are elsewhere: the prompt is an Inbox event
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
   KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_SOCKET_DIRS=$T KITTYMUX_NOTIFY=0 \
-  kitty -o linux_display_server=x11 --class kmx-answer --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
+  kitty -o linux_display_server=x11 -o remember_window_size=no -o initial_window_width=1240 -o initial_window_height=780 --class kmx-answer --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 SOCK=""; for _ in $(seq 240); do SOCK=$(ls "$T"/mykitty-* 2>/dev/null | head -1); [ -S "$SOCK" ] && break; sleep 0.25; done
 [ -S "$SOCK" ] || fail "kitty never opened its control socket"
 SOCK="unix:$SOCK"
@@ -68,38 +68,34 @@ PYTHONPATH="$HOME_DIR/python" python3 -c "import kittymux_inbox as I, sys
 e = next(e for e in I.load('$STATE') if e.get('kind') == 'permission' and str(e.get('w')) == '$WID' and e.get('prompt_fp'))
 sys.exit(0 if '$LONG' in [r.strip() for r in e['body'].split(chr(10))] else 1)" || fail "the card did not keep the wrapped row whole"
 echo "  ok   a row the pane wrapped is one row in kitty's text and on the card"
-out=$(ans "$KEY" allow --prompt-id "$PIN" --dry-run); rc=$?
-[ $rc = 0 ] && printf '%s' "$out" | grep -q "would type '1'" || fail "the scanner's pin $PIN did not match the live pane (rc $rc: $out)"
-out=$(ans "$KEY" allow --prompt-id "${PIN%%:*}:$(( ${PIN##*:} + 1 ))"); rc=$?
-[ $rc = 3 ] && printf '%s' "$out" | grep -q "resized" || fail "a pin made at another width was not refused as a resize (rc $rc: $out)"
-out=$(ans "$KEY" allow --prompt-id "0123456789abcdef:${PIN##*:}"); rc=$?
-[ $rc = 3 ] && printf '%s' "$out" | grep -q "prompt changed" || fail "a pin for another request was not refused (rc $rc: $out)"
+fp() { PYTHONPATH="$HOME_DIR/python" python3 -c "import sys, kittymux_inbox as I, kittymux_state as S
+print(I.prompt_fp(S.request_text(sys.stdin.read())))"; }
+[ "$(pane | fp)" = "${PIN%%:*}" ] || fail "the scanner's fingerprint $PIN is not that of the live pane"
 # the request is read exactly as drawn: the two spaces the fake Claude drew before its line break are there, a line with nothing drawn
 # after it has no padding, and a pin made for the same request with ONE space there is another request
 pane | grep -q 'rm -rf "build  $' || fail "kitty did not keep the spaces drawn at a line's end ($(pane | grep -n build | cat -A))"
 pane | grep -q '^ Bash command$' || fail "kitty padded a line past what was drawn ($(pane | grep -n Bash | cat -A))"
-ONE=$(pane | PYTHONPATH="$HOME_DIR/python" python3 -c "import sys, kittymux_inbox as I, kittymux_state as S
-print(I.prompt_fp(S.request_text(sys.stdin.read().replace('build  \n', 'build \n'))))")
-out=$(ans "$KEY" allow --prompt-id "$ONE:${PIN##*:}"); rc=$?
-[ $rc = 3 ] && printf '%s' "$out" | grep -q "prompt changed" || fail "one space less at a line's end was not refused (rc $rc: $out)"
-pane | grep -q "GOT:" && fail "a refused bound answer still typed into the pane"
-echo "  ok   the Inbox's pin ($PIN) matches the live pane; another width, request or line-end space is refused and nothing is typed"
+[ "$(pane | sed 's/"build  $/"build /' | fp)" != "${PIN%%:*}" ] || fail "one space less at a line's end reads as the same request"
+echo "  ok   the Inbox's fingerprint is that of the live pane, to the space at a line's end"
 out=$(ans "$KEY" allow --expect "Delete the database?"); rc=$?
 [ $rc = 3 ] || fail "a different question was not refused (rc $rc: $out)"
 pane | grep -q "GOT:" && fail "a refused answer still typed into the pane"
 echo "  ok   a changed question is refused and nothing is typed"
-out=$(ans "$KEY" allow --expect "Do you want to proceed?" --dry-run); rc=$?
-[ $rc = 0 ] && printf '%s' "$out" | grep -q "would type '1'" || fail "--dry-run did not say what it would type (rc $rc: $out)"
-sleep 0.3; pane | grep -q "GOT:" && fail "--dry-run typed into the pane"
-echo "  ok   --dry-run checks the prompt and types nothing"
-out=$(ans "$KEY" allow --expect "Do you want to proceed?"); rc=$?
-[ $rc = 0 ] || fail "allow on the same prompt failed (rc $rc: $out)"
-for _ in $(seq 40); do pane | grep -q "GOT:1" && break; sleep 0.125; done
-pane | grep -q "GOT:1" || fail "allow did not type 1 into the pane ($(pane | head -3))"
-echo "  ok   allow typed 1 into that pane"
+for action in allow deny "text go on"; do
+    # shellcheck disable=SC2086  # the words of a reply are arguments of their own
+    out=$(ans "$KEY" $action --prompt-id "$PIN"); rc=$?
+    [ "$rc" = 3 ] && echo "$out" | grep -q "Its pane is open" || fail "$action did not redirect to the pane ($out)"
+    pane | grep -q "GOT:" && fail "$action typed into a screen prompt"
+done
+kitty @ --to "$SOCK" ls | python3 -c "import json,sys
+assert any(t['is_active'] and w['is_active'] and w['id']==$WID for o in json.load(sys.stdin) for t in o['tabs'] for w in t['windows'])" || fail "did not focus the prompt"
+# Positive control. If the fake agent stopped reading, this test could never detect unsafe typing.
+kitty @ --to "$SOCK" send-text --match "id:$WID" z
+for _ in $(seq 40); do pane | grep -q 'GOT:z' && break; sleep 0.125; done
+pane | grep -q 'GOT:z' || fail "the fake prompt did not receive the control key"
 out=$(ans "$KEY" allow); rc=$?
 [ $rc = 3 ] || [ $rc = 1 ] || fail "an answer with no prompt on screen was not refused (rc $rc: $out)"
 echo "  ok   with the prompt gone, an answer is refused"
 tripwire || exit 1
 echo "  ok   no other kitty on this machine was touched"
-echo "PASS: kittymux answer types into the one pane, and only while that prompt is on screen"
+echo "PASS: a screen answer opens its pane without sending any keys"

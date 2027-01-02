@@ -106,7 +106,7 @@ impl Endpoint {
                 .is_ok_and(|ip| ip.to_canonical().is_loopback())
         {
             return Err(Error::Protocol(
-                "For remote Rex, use an SSH or TLS tunnel to a loopback port.",
+                "For Rex on another machine, use ssh://HOST, or the local end of an SSH or TLS tunnel.",
             ));
         }
         Ok(Self::Tcp(

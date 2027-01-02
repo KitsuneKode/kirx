@@ -4,6 +4,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -144,6 +145,24 @@ class ClientTests(unittest.TestCase):
         run.return_value = subprocess.CompletedProcess([], 0, json.dumps({"hosts": [{"host": record}]}), "")
         self.assertEqual(R.Client("/fake/rex").hosts(), [(host_id, "studio", (address, "ssh://remote.invalid"))])
         self.assertEqual(run.call_args.args[0][-2:], ["hosts", "--json"])
+
+    @patch("kittymux_rex.subprocess.run")
+    def test_a_host_saved_only_with_a_plain_address_stays_listed_with_what_to_do_and_is_never_dialled(self, run):
+        import types
+        hosts = [{"id": f"host:0a1b2c3d-0000-4000-8000-00000000000{n}", "label": label, "endpoints": [address]}
+                 for n, (label, address) in enumerate((("studio", "http://192.0.2.2:8010"), ("workbox", "workbox:8010"), ("attic", "tailnet://attic"), ("other", "gopher://x")))]
+        run.return_value = subprocess.CompletedProcess([], 0, json.dumps({"hosts": [{"host": h} for h in hosts]}), "")
+        client = R.Client("/fake/rex")
+        self.assertEqual([(label, at) for _id, label, at in client.hosts()], [("studio", ()), ("workbox", ()), ("attic", ())])
+        run.reset_mock()
+        follower = types.SimpleNamespace(host_id=hosts[0]["id"], label="studio", addresses=(), host=None, stop=threading.Event(), notify=lambda: None, client=None)
+        follower._publish = lambda host: setattr(follower, "host", host)
+        R.Follower._follow(follower)
+        self.assertEqual((follower.host.offline, follower.host.why), (True, "studio is saved with a plain address. Add it to Rex as ssh://HOST."))
+        import kittymux_palette as P
+        row, = P.from_rex((follower.host,))
+        self.assertEqual((row["title"], row["action"]), ("Add it to Rex as ssh://HOST", {}))
+        run.assert_not_called()
 
     @patch.dict("os.environ", {"XDG_RUNTIME_DIR": "/tmp/synthetic-runtime", "REX_AUTOSTART": "1"}, clear=True)
     def test_cli_runtime_is_scoped_to_the_current_xdg_runtime(self):

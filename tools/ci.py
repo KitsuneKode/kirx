@@ -43,6 +43,7 @@ PR = {
     "reload": 14,        # repeated reload of stale helpers (upgrade)
     "upgrade": 13,       # whole old release, existing CLI link (reload)
     "answer": 7,         # reject changed permission before typing (inbox)
+    "answers": 40,       # card allow, deny, reply, hook consent by effect (answer)
     "board": 4,          # one panel, one paste without Enter, and every agent in a saved session
     "palette": 28,       # search, activation, hostile payloads (above)
     "projects": 11,      # save, reuse and rebuild splits (resume)

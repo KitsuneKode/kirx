@@ -19,7 +19,7 @@ class Dispatch(unittest.TestCase):
             link.symlink_to(launch)
             client = base / "native/target/release/kirx-rex-attach"
             client.parent.mkdir(parents=True)
-            for mode in ("missing", "unexecutable", "broken", "forced"):
+            for mode in ("missing", "unexecutable", "broken", "forced", "older"):
                 if mode == "unexecutable":
                     client.write_bytes(b"broken")
                 if mode == "broken":
@@ -27,10 +27,30 @@ class Dispatch(unittest.TestCase):
                 if mode == "forced":
                     client.unlink()
                     client.symlink_to("/bin/false")
+                if mode == "older":                       # it would still take a remote address without encryption: it is never run with one
+                    client.unlink()
+                    source = base / "old.c"
+                    source.write_text("int main(int c,char**v){return c>3?0:2;}")
+                    if not shutil.which("cc") or subprocess.run(["cc", "-o", client, source]).returncode:
+                        client.symlink_to("/bin/echo")    # also a real program; it does not know the question either
                 env = dict(os.environ, KIRX_REX_ATTACH="python" if mode == "forced" else "")
                 cmd = [link, "rex", "attach", "-S", "/test/lab", "--", "calm-otter"]
                 with self.subTest(mode=mode):
                     self.assertEqual(subprocess.check_output(cmd, env=env, text=True).strip(), " ".join(cmd[1:]))
+
+    def test_a_client_that_knows_the_rules_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "bin").mkdir()
+            launch, client = base / "bin/kirx", base / "native/target/release/kirx-rex-attach"
+            shutil.copy(Path(__file__).resolve().parents[1] / "bin/kirx", launch)
+            (base / "bin/kittymux").write_text("print('python')\n")
+            client.parent.mkdir(parents=True)
+            for version, runs in (("rex-attach-3", "native"), ("rex-attach-2", "python"), ("", "python")):
+                client.write_text(f"#!/bin/sh\n[ \"$1\" = --kirx-abi ] && {{ echo {version}; exit; }}\necho native\n")
+                client.chmod(0o700)
+                out = subprocess.check_output([launch, "rex", "attach", "calm-otter"], env=dict(os.environ, KIRX_REX_ATTACH=""), text=True)
+                self.assertEqual(out.strip(), runs, version)
 
 
 class PaneDispatch(unittest.TestCase):

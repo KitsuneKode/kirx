@@ -91,6 +91,32 @@ class Keeping(unittest.TestCase):
             self.assertFalse(U.undo(self.boss, entry.number))
             show.assert_not_called()
 
+    def test_one_pane_of_a_closed_tab_can_end_and_the_rest_come_back(self):
+        for w, pid in zip((*self.a, *self.b), (21, 22, 23)):
+            w.as_dict = lambda w=w, pid=pid: dict(id=w.id, pid=pid, cwd="/srv", user_vars={}, foreground_processes=[], env={"HOME": "/srv"}, title="x")
+        self.tm.tabs.append(Tab(self.tm, Window(9)))
+        U.close_tab(self.boss, self.a)
+        self.assertEqual(U.panes(), [dict(id=i, pid=i + 20, cwd="/srv", user_vars={}, foreground_processes=[], closed="tab") for i in (1, 2)])
+        with patch("kittymux_closerule.ideas", lambda w: w.id == 1):
+            self.assertEqual([p["id"] for p in U.panes()], [2], "Ideas loses nothing when it ends")
+        self.assertFalse(U.end(self.boss, 1, 99), "another program has that pane's place")
+        self.assertFalse(U.end(self.boss, 3, 23), "an open pane is not ours to end")
+        self.assertEqual(self.boss.closed, [])
+        self.assertTrue(U.end(self.boss, 1, 21))
+        self.assertEqual((self.boss.closed, len(U.kept())), ([1], 1))
+        entry, = U.kept()
+        with patch.object(U, "_show_tab") as show:
+            self.assertFalse(U.undo(self.boss), "kitty has not let go of the pane that ends: it would come back and close again")
+            show.assert_not_called()
+        self.assertEqual(U.kept(), [entry])
+        entry.windows = entry.windows[1:]                       # kitty let go of it
+        with patch.object(U, "_show_tab") as show:
+            self.assertTrue(U.undo(self.boss), "the other pane can come back")
+            show.assert_called_once()
+        U._RT.kept.append(entry)
+        self.assertTrue(U.end(self.boss, 2, 22))
+        self.assertEqual((self.boss.closed, U.kept()), ([1, 2], []))
+
     def test_cli_needs_confirmation_for_this_specific_undo(self):
         from kirx_cli import undo
         with patch.object(undo, "kept", return_value=[]), patch.object(undo, "_run", return_value=(0, "")):
