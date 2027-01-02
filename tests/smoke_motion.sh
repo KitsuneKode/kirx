@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(kitty --version 2>/dev/null) == *"kitty 0.51.1"* ]] || { echo 'SKIP: pane cards need kitty 0.51.1'; exit 0; }
 for dep in Xvfb xdotool git import python3 gcc cargo slangc; do command -v "$dep" >/dev/null || { echo "SKIP: $dep not installed"; exit 0; }; done
-cargo build -q --locked --release --manifest-path native/cards-encode/Cargo.toml
+cargo build -q --locked --release --manifest-path native/Cargo.toml -p kirx-paint
 out=${1:-$(mktemp -d)}; mkdir -p "$out"
 frames=$(mktemp)
 cleanup() { rm -f "$frames" "$out/record-frames"; if [[ -z ${1:-} ]]; then rm -rf "$out"; fi; }

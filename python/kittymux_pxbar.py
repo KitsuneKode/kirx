@@ -29,6 +29,13 @@ if not hasattr(_S, "view"):
     _S.view = {}                          # os window id → {"start", "user", "active"}: where the picture is scrolled to; dropped by clear()
 
 
+_no_painter = ""                          # why nothing here can draw, once that is known; a reload, which may bring a library, asks again
+
+
+def can_draw() -> bool:
+    return not _no_painter
+
+
 def rex_hosts() -> tuple:
     feed = getattr(_S, "rex_feed", None)
     if feed is not None and not getattr(feed, "window_rows", False):
@@ -323,6 +330,13 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         peek = sys.modules.get("kittymux_peek")
         if peek and os_window_id in peek._RT.windows:
             peek.settle(peek._RT.windows[os_window_id])
+        return False
+    try:
+        import kittymux_paint  # noqa: F401
+    except (ImportError, ValueError) as e:       # not an error: the sidebar is text, and `kirx doctor` says why
+        global _no_painter
+        _no_painter = str(e) or "no painter"
+        clear(os_window_id)
         return False
     import kittymux_barpx as bp
     t0 = time.perf_counter()

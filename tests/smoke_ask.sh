@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 for dep in Xvfb xdotool git import python3 gcc cargo slangc; do
     command -v "$dep" >/dev/null || { echo "SKIP: $dep not installed"; exit 0; }
 done
-cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml
+cargo build --locked --release --manifest-path native/Cargo.toml -p kirx-paint
 out=${1:-$(mktemp -d)}
 frames=$(mktemp)
 trap 'rm -f "$frames" "$out/record-frames"' EXIT  # look.sh runs the shared tripwire

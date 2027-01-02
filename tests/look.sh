@@ -11,7 +11,7 @@ set -u
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SW=${KMX_SIZE:-1240x800}; SH=${SW#*x} SW=${SW%x*}
 TREE=${KMX_TREE:-$REPO}; THEME=${1:-dark}; OUT=${2:-look}; shift $(($# < 2 ? $# : 2))
-SCENES=${*:-"eight eight-26 eight-38 by-activity rail one empty two four palette palette-typed activity request usage settings keys themes goto palette-cells"}
+SCENES=${*:-"eight eight-26 eight-38 by-activity rail one empty two four menu close palette palette-typed activity request usage settings keys themes goto palette-cells"}
 for dep in Xvfb xdotool kitty git import python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/kl.XXXXXX"); CFG=$T/cfg SOCK="" STATE=$T/world/state W=$T/home/code
@@ -304,7 +304,7 @@ fi
 env -i KMX_RAIL_BENCH="${KMX_RAIL_BENCH:-}" KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" KMX_SHIFT="${KMX_SHIFT:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_READY_S="${KMX_ABOVE:+30}" KITTYMUX_PROFILE="${KMX_CPU:+1}" \
-  KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
+  KITTYMUX_PAINTER="${KITTYMUX_PAINTER:-}" KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
   kitty -o linux_display_server=x11 --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 SOCK=unix:$T/run/mykitty-$KPID
 for _ in $(seq 200); do [ -S "${SOCK#unix:}" ] && break; sleep 0.1; done
@@ -370,6 +370,25 @@ page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, p
   for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.1; done; sleep "${LOOK_WAIT:-1.8}"; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
   [ -n "${4:-}" ] && { local -a keys; read -ra keys <<< "$4"; X key "${keys[@]}"; sleep 0.8; }
   snap "$1"; X key Escape; for _ in $(seq 30); do K ls | grep -q kittymux_modal || break; sleep 0.1; done;
+}
+look() { DISPLAY=$DISP import -window root rgb:- | sha256sum; }
+quiet() {   # the look of the window once two in a row agree
+  local now last=""
+  for _ in {1..60}; do now=$(look); [ "$now" = "$last" ] && { echo "$now"; return; }; last=$now; sleep 0.1; done
+  return 1
+}
+opened() {   # opened BEFORE WHAT: wait until a card is there, the window no longer looks like BEFORE and two looks agree
+  local now last=""
+  for _ in {1..100}; do
+    if K ls | grep -q kittymux_modal; then now=$(look); [ "$now" != "$1" ] && [ "$now" = "$last" ] && return; last=$now; fi
+    sleep 0.1
+  done
+  fail "$2 never came"
+}
+left() {   # left WHAT: Escape, and wait until the card is gone
+  X key Escape
+  for _ in {1..60}; do K ls | grep -q kittymux_modal || return 0; sleep 0.1; done
+  fail "$1 stayed"
 }
 card() {   # card RIGHT X Y: the pointer to a row of the rail, then wait until what is right of the bar has changed and two pictures in a row agree
   local now last="" rest; rest=$(DISPLAY=$DISP import -window root -crop "320x$SH+$1+0" rgb:- | sha256sum); X mousemove "$2" "$3"
@@ -584,6 +603,11 @@ PYTHON
       fi ;;
     rail) cols rail; snap "$s" ;;
     palette-typed) cols 30; page "$s" palette "pane" ;;
+    menu) cols 30; X mousemove $((110 * ${KMX_DPI:-96} / 96)) $((210 * ${KMX_DPI:-96} / 96))
+      before=$(quiet) || fail "the window never came to rest"; X click 3; opened "$before" "the menu"; snap "$s"; left "the menu" ;;
+    close) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8      # a busy agent's tab asks on its row
+      before=$(quiet) || fail "the window never came to rest"; X key ctrl+shift+q; opened "$before" "the question"; snap "$s"; left "the question"
+      rm "$STATE/bar-activity"; K load-config; sleep 0.8 ;;
     request) cols 30; page "$s" activity "" Tab ;;
     eight-cells) cols 30; : > "$STATE/pxbar-off"; K load-config; sleep 1; snap "$s"; rm "$STATE/pxbar-off"; K load-config; sleep 1 ;;
     *-cells) cols 30; : > "$STATE/pxbar-off"; page "$s" "${s%-cells}"; rm "$STATE/pxbar-off" ;;
@@ -592,4 +616,8 @@ PYTHON
 done
 [ -s "$STATE/tab_bar-error.log" ] && { echo "the bar raised:"; tail -15 "$STATE/tab_bar-error.log"; }
 kill -0 "$KPID" 2>/dev/null || fail "kitty died"
+# a run asked to use the native painter must not have passed with Cairo's (plain and own draw no picture at all)
+[[ ${KITTYMUX_PAINTER:-} != rust || ${KMX_KEYS:-} == plain || ${KMX_KEYS:-} == own ]] || {
+  K kitten "$REPO/tests/probe_painter.py" "$T/painter.json" && python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["painter"] != "rust")' "$T/painter.json"
+} || fail "kitty did not draw with the native painter"
 exit 0

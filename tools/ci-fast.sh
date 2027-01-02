@@ -12,7 +12,8 @@ case "$1" in
     ;;
   rust)
     cargo test --locked --manifest-path native/Cargo.toml
-    cargo build --locked --release --manifest-path native/Cargo.toml -p kirx-hooks
+    python3 tools/licences.py --check
+    cargo build --locked --release --manifest-path native/Cargo.toml -p kirx-paint -p kirx-hooks
     cargo build --locked --release --manifest-path native/Cargo.toml -p kirx-state --example write_fixture
     python3 tests/conformance_hooks.py
     KIRX_NATIVE_HOOKS=python bash tests/test_mux_status.sh

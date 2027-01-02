@@ -886,7 +886,7 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
 @_per_pass
 def _pxbar_on() -> bool:
     try:
-        return kittymux_switches.enabled("pxbar")
+        return kittymux_switches.enabled("pxbar") and kittymux_pxbar.can_draw()
     except Exception:
         return False
 
@@ -1011,7 +1011,7 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
             _log_exception(tab, index)
             _MEMO[("px_failed", osw)] = True              # this pass draws the cell bar: never a blank bar behind a bug
             kittymux_pxbar.clear(osw)
-    if _MEMO.get(("px_failed", osw)):
+    if _MEMO.get(("px_failed", osw)) or not kittymux_pxbar.can_draw():
         return _draw_vertical(draw_data, screen, tab, index, extra_data, pal)
     screen.cursor.bg = 0                                  # the default background: the picture shows through
     screen.cursor.fg = 0

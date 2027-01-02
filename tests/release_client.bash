@@ -68,6 +68,8 @@ comm -13 "$HOME/before" "$HOME/after" | paste -sd ' ' -
 test "$(readlink "$data/current")" = v1.0.0
 test "$(kirx --version)" = 1.0.0
 helpers=$data/current/native/target/release
+test -s "$data/current/native/paint/THIRD-PARTY.txt"
+KITTYMUX_PAINTER=rust kitty +runpy 'import sys; sys.path.insert(0, sys.argv[1]); import kittymux_paint as p, kittymux_cards as c; assert p.PAINTER == "rust" and c.available()' "$data/current/python"
 if [[ -x $helpers/kirx-read ]]; then
     for helper in "$helpers/kirx-read" "$helpers/kirx-status"; do
         "$helper" --kirx-abi "$data/current" | cmp - "$helper.manifest"

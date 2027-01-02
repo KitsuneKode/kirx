@@ -13,11 +13,11 @@ done
 leader=
 for arg in "$@"; do
     case "$arg" in
-        --cards) ;; # retained for older checkout instructions
+        --cards|--painter) ;; # retained for older checkout instructions
         --leader) leader=ctrl+space ;;
         --leader=*) leader=${arg#*=}
             [[ $leader =~ ^[A-Za-z0-9+_.,-]+$ ]] || { echo "Invalid leader key" >&2; exit 2; } ;;
-        -h|--help) echo 'install.sh [--leader[=KEY]] [--cards]'; exit 0 ;;
+        -h|--help) echo 'install.sh [--leader[=KEY]] [--cards] [--painter]'; exit 0 ;;
         *) echo "install.sh: unknown option $arg" >&2; exit 2 ;;
     esac
 done

@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ $(kitty --version 2>/dev/null) != *"kitty 0.51.1"* ]]; then echo "SKIP: cards needs kitty 0.51.1"; exit 0; fi
 for dep in Xvfb xdotool git import python3 gcc cargo; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
-cargo build -q --locked --release --manifest-path native/cards-encode/Cargo.toml
+cargo build -q --locked --release --manifest-path native/Cargo.toml -p kirx-paint
 out=${1:-$(mktemp -d)}
 mkdir -p "$out"
 KMX_KEYS=1 bash tests/look.sh dark "$out/shader" cards-1 | tee "$out/shader.log"
