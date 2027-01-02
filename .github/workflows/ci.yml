@@ -48,7 +48,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             native/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/Cargo.lock') }}-${{ hashFiles('native/*/src/**') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/Cargo.lock') }}-${{ hashFiles('native/*/src/**', 'native/*/build.rs', 'assets/icons/*.svg', 'assets/logos/*.svg') }}
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/Cargo.lock') }}-
       - if: matrix.check != 'rust' && matrix.check != 'lint'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
@@ -57,16 +57,26 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             native/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/Cargo.lock') }}-${{ hashFiles('native/*/src/**') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/Cargo.lock') }}-${{ hashFiles('native/*/src/**', 'native/*/build.rs', 'assets/icons/*.svg', 'assets/logos/*.svg') }}
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/Cargo.lock') }}-
       - if: matrix.check == 'rust' || matrix.check == 'lint'
         run: bash tools/ci-fast.sh ${{ matrix.check }}
       - if: matrix.check != 'rust' && matrix.check != 'lint'
         run: |
-          bash tools/ci-apt.sh python3-fonttools python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0
-          # The picture, status and kept-tab tests skip without these helpers, and a skip reads as a pass. The cache can hold older ones.
-          cargo build --locked --release --manifest-path native/Cargo.toml -p cards-encode -p kirx-hooks -p kirx-rex-attach
-          /usr/bin/python3 tools/ci.py unit ${{ matrix.check }}
+          bash tools/ci-apt.sh python3-fonttools python3-gi python3-gi-cairo python3-cairo python3-pil python3-numpy gir1.2-pango-1.0 gir1.2-rsvg-2.0 \
+            fonts-noto-core fonts-noto-color-emoji fonts-vlgothic fonts-nanum
+          # The picture, status and kept-tab tests skip without these helpers. The cache can hold older builds.
+          cargo build --locked --release --manifest-path native/Cargo.toml -p kirx-paint -p kirx-hooks -p kirx-rex-attach
+          KITTYMUX_PICTURES="$RUNNER_TEMP/pictures" /usr/bin/python3 tools/ci.py unit ${{ matrix.check }}
+      # The scenes the two painters drew differently, side by side. Every one is made-up.
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: painters-${{ matrix.check }}
+          path: ${{ runner.temp }}/pictures/*.png
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: ignore
 
   plan:
     runs-on: ubuntu-24.04
@@ -143,7 +153,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             native/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/Cargo.lock') }}-${{ hashFiles('native/*/src/**') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/Cargo.lock') }}-${{ hashFiles('native/*/src/**', 'native/*/build.rs', 'assets/icons/*.svg', 'assets/logos/*.svg') }}
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/Cargo.lock') }}-
       - if: matrix.agents
         run: |

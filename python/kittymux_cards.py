@@ -10,11 +10,10 @@ from pathlib import Path
 
 import kittymux_atlas as atlas
 import kittymux_kept
+import kittymux_sharedlib
 
 ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "native/target/release/libcards_encode.so"
-if not LIB.is_file():  # Pre-workspace install.
-    LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
+LIB = kittymux_sharedlib.LIB
 PIPE = str(ROOT / "assets/shaders/kittymux-pxbar-cards.pipeline")
 ACTIONS = ("right", "down", "float", "zoom", "close")
 
@@ -46,20 +45,14 @@ def targets(rect, scale, active, name_width):
     return (l, t, buttons[0][1][0] if buttons else r, bottom), buttons
 
 
-_held = globals().get("_held", {})      # file → the descriptor it was loaded through; a module reload keeps it
+_held = globals().get("_held", {})      # what was said once; a module reload keeps it
 
 
 @lru_cache(maxsize=1)
 def encoder():
     """The PNG encoder, or None when this build cannot draw cards. Remembered either way until the next reload."""
-    # The loader knows a library by its path, so after an upgrade it hands a running kitty the OLD one again. A descriptor that
-    # stays open is a name nothing else has had; a file that did not change is still mapped only once.
     try:
-        st = os.stat(LIB)
-        key = st.st_dev, st.st_ino, st.st_mtime_ns
-        if key not in _held:
-            _held[key] = os.open(LIB, os.O_RDONLY | os.O_CLOEXEC)
-        fn = ct.CDLL(f"/proc/self/fd/{_held[key]}").encode
+        fn = kittymux_sharedlib.load(LIB).encode
     except (OSError, AttributeError):
         return None
     fn.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_size_t, ct.c_void_p, ct.c_size_t]
@@ -559,7 +552,7 @@ def glyphs(cr, scale, y, color):
 
 
 def encode(side, scene, pal, resources, height, bar_scale, hits):
-    from kittymux_paint import Painter, cairo, rgb
+    from kittymux_paint import Canvas, Coverage, Painter, rgb
     from kittymux_theme import pane_lines
     from kittymux_barpx import _faded, _mark
 
@@ -567,11 +560,11 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     panes = sorted(panes, key=lambda p: p[1])        # the row map counts them from the left
     width, h = side.get_width(), round(36 * scale)
     strip, title = packing.strip, packing.title
-    titles = cairo.ImageSurface(cairo.FORMAT_A8, title, max(1, len(panes)) * strip)
-    ink = cairo.Context(titles)
+    titles = Coverage(title, max(1, len(panes)) * strip)
+    ink = Canvas(titles)
     pt = Painter(ink, scale, pal, resources)
-    buttons = cairo.ImageSurface(cairo.FORMAT_A8, packing.buttons, strip)
-    glyphs(cairo.Context(buttons), scale, -((h - strip) // 2), pal.muted)
+    buttons = Coverage(packing.buttons, strip)
+    glyphs(Canvas(buttons), scale, -((h - strip) // 2), pal.muted)
 
     # 2872 marks this layout of the picture: change it with the layout, so that a
     # shader never reads a picture from before an upgrade.
@@ -601,7 +594,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         paths.append(transition)
 
     fields += [0] * (40 - len(fields)) + [title, strip, packing.buttons] + paths
-    cr = cairo.Context(side)
+    cr = Canvas(side)
 
     def pixel(index):
         row, x = divmod(index - 4, width - 4)

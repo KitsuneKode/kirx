@@ -30,7 +30,7 @@ A setting held by an environment variable says so and cannot be changed in the c
 
 | Setting | On, it does this | Default |
 | --- | --- | --- |
-| `pxbar` | Draws the sidebar and the card as pictures. Off, or without cairo: text. | On |
+| `pxbar` | Draws the sidebar and the card as pictures. Off, or with no [painter](#the-painter): text. | On |
 | `cards` | Experimental rounded panes with pixel headers in both left sidebar widths. | Off |
 | `card-focus-color` | Use kitty’s `active_border_color` for the focused pane card. | Off |
 | `panetitle` | Each pane of a split has a quiet line with its name (kitty 0.49.2 and later). | On |
@@ -48,6 +48,24 @@ A setting held by an environment variable says so and cannot be changed in the c
 kirX had more looks to choose from before. Now it has one, so `hue`, `collide`, `folder`, `motion`, `deckpx`, `pxcover`, `pxcard`, `card-padding`, `sheet` and `hover` do nothing. The commands still answer and say what took their place. Your old settings files stay where they are.
 
 While the sidebar is a picture, it takes the place of your own `background_image` and gives it back when you turn it off. The hover and the close cross need kitty's custom shaders. kirX gives the terminal at least `window_padding_width 6 8 6 8` then, and never lowers a larger padding you set.
+
+## The painter
+
+Two libraries can draw the sidebar and the card. They look the same.
+
+- **Cairo**, with Pango and librsvg, from your system's packages for Python.
+- **kirX's own painter**, one file built with Rust. It needs only fontconfig, which every Linux desktop has. It works in the official kitty builds, whose Python has no cairo.
+
+kirX uses cairo where kitty's Python has it and its own painter where it has not. To choose yourself:
+
+```sh
+kirx settings painter          # what is set now
+kirx settings painter rust     # kirX's own, with cairo behind it
+kirx settings painter cairo    # only cairo, and text without it
+kirx settings painter auto     # the default
+```
+
+`kirx doctor` names the painter. Run `kirx doctor --full` for details if pictures are missing. Release archives include the Rust painter and pane card encoder in one library. From a checkout, `install.sh` builds it when Cargo is available. Open windows change over when the setting is saved or after `kirx upgrade`.
 
 ## Pane cards
 
@@ -84,6 +102,7 @@ Every colour comes from your live kitty theme. To pin the accent, set `KITTYMUX_
 | `KITTYMUX_CHANGES=0`           | `changes-off`                    | Do not track what agents changed.                                   |
 | `KITTYMUX_SETTLE_DAYS=N`       |                                  | Days before a closed conversation settles, 1 to 365. The default is 3. |
 | `KITTYMUX_PXBAR`, `_PANETITLE`, `_TITLES` | `<name>-off`, `<name>-on` | The first three settings above.  |
+| `KITTYMUX_PAINTER=rust`        | `painter` (holds the word)       | What draws the pictures: `auto`, `rust` or `cairo`.                 |
 | `KITTYMUX_ACCENT=#rrggbb`      |                                  | Pin the accent colour.                                              |
 | `KITTYMUX_ROFI_THEME=user`     |                                  | Leave your own rofi theme in charge of `pick`.                      |
 | `KITTYMUX_PROJECTS`            |                                  | The root the project picker lists.                                  |

@@ -116,6 +116,8 @@ def launch(boss, origin, kit, words, pointer):
 
 
 class Layer:
+    floats = True  # False once the card is text in its overlay
+
     def __init__(self, boss, origin, overlay, view, pointer):
         from kittymux_barsize import _hook
         self.boss, self.origin, self.overlay = boss, origin, overlay
@@ -131,7 +133,8 @@ class Layer:
 
         def geometry(original):
             def apply(g):
-                overlay.show_title_bar = False
+                if self.floats:
+                    overlay.show_title_bar = False
                 original(g)
                 self.paint()
             return apply
@@ -151,7 +154,7 @@ class Layer:
     def focus(self, overlay, focused):
         from kitty.fast_data_types import redirect_mouse_handling
         boss = self.boss
-        if focused and not boss.current_visual_select and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler):
+        if focused and self.floats and not boss.current_visual_select and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler):
             self.previous = boss.mouse_handler
             boss.mouse_handler = self.mouse
             redirect_mouse_handling(True)
@@ -183,6 +186,22 @@ class Layer:
             overlay.kitten_result = None  # geometry is never an action
             self.size = data
             self.paint()
+        elif data == "text":
+            overlay.kitten_result = None
+            self.text()
+
+    def text(self):
+        """The card has no picture, so it goes on in text, as an ordinary overlay on its own pane."""
+        from kitty.fast_data_types import update_window_visibility
+        a, w = self.overlay, self.origin
+        self.focus(a, False)
+        self.floats, self.size, self.place, a._kirx_above = False, None, None, False
+        if not w.destroyed:
+            update_window_visibility(w.os_window_id, w.tab_id, w.id, w.is_visible_in_layout)
+        update_window_visibility(a.os_window_id, a.tab_id, a.id, a.is_visible_in_layout)
+        a.update_effective_padding()
+        if tab := a.tabref():
+            tab.relayout()
 
     def moved(self):
         """The window around the card changed: its reader draws for the new one."""
@@ -192,7 +211,7 @@ class Layer:
         from kitty.fast_data_types import (set_window_padding, set_window_render_data,
                                           set_window_title_bar_render_data, update_window_visibility)
         a, w = self.overlay, self.origin
-        if a.destroyed or w.destroyed or not a.is_visible_in_layout:
+        if not self.floats or a.destroyed or w.destroyed or not a.is_visible_in_layout:
             return
         ids = a.os_window_id, a.tab_id, a.id
         if getattr(a, "_kirx_title", None):

@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-import cairo
-
 import kittymux_barpx as B
 import kittymux_cardpx as CP
 import kittymux_paint as dp
@@ -49,8 +47,8 @@ def render(title: str, line: str, yes: str, no: str, pal, room_w: float, scale: 
         each, step = room, BUTTON_H + BUTTON_GAP
         extra += step
     w, h = max(1, round(width * s)), max(1, round((HEIGHT + extra) * s))
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
-    pt = dp.Painter(cairo.Context(surf), s, pal, resources)
+    surf = dp.Surface(w, h)
+    pt = dp.Painter(dp.Canvas(surf), s, pal, resources)
     base = CP.surface(pt, width, HEIGHT + extra)
     B._faded(pt, PAD, TITLE_Y, title, T_TITLE, pal.text, room, family=B.UI, weight=B.MEDIUM)
     for i, text in enumerate(lines):

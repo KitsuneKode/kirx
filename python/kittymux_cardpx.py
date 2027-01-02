@@ -1,12 +1,10 @@
 """The palette's card as a picture: the sidebar's system (kittymux_barpx: one step, one radius, one ink, one accent) on a
-surface a little above the pane. Pure: no kitty imports; needs cairo, pango and rsvg. The items and their order are
-kittymux_palette's; without cairo the same items are drawn as text cells."""
+surface a little above the pane. Pure: no kitty imports; draws through kittymux_paint. The items and their order are
+kittymux_palette's; without a painter the same items are drawn as text cells."""
 from __future__ import annotations
 
 import math
 from typing import NamedTuple
-
-import cairo
 
 import kittymux_barpx as B
 import kittymux_logos as L
@@ -253,7 +251,7 @@ def _action_icon(pt, name: str, cx: float, cy: float, color: int, row_bg: int) -
         cr.close_path()
         cr.set_source_rgba(*dp.rgb(color))
         cr.set_line_width(ICON_STROKE * s)
-        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_join(dp.ROUND_JOIN)
         cr.stroke()
         pt.dot(cx, cy + hh, ICON_BELL_CLAP, color)
     elif name == "gear":
@@ -369,8 +367,8 @@ def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> 
 
 def menu_width(items, scale, pal, resources):
     """Fit the label and key on the longest row. Reserve the same check column whether on or off."""
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
-    pt = dp.Painter(cairo.Context(surface), scale, pal, resources)
+    surface = dp.Surface(1, 1)
+    pt = dp.Painter(dp.Canvas(surface), scale, pal, resources)
     width = MIN_CARD_W
     for it in items:
         label = pt.text_w(it["title"], B.T_TITLE, family=B.UI)
@@ -611,8 +609,8 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     body = used_h if visible else min(row_h, max_body)
     height = head_h + body + body_pad + foot
     W, H = max(1, int(round(width * s))), max(1, int(round(height * s)))
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
-    cr = cairo.Context(surf)
+    surf = dp.Surface(W, H)
+    cr = dp.Canvas(surf)
     pt = dp.Painter(cr, s, pal, resources)
     base = surface(pt, width, height)
     left, right, cy = pad, width - pad, head_h / 2

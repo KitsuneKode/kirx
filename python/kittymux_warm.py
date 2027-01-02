@@ -5,7 +5,7 @@ the overlay's terminal and it forks: a copy that is that card, and ends with it.
 as the first, and nothing is left over from the card before. (A second copy waiting with its fonts loaded was measured too: 10 MB more, and no
 quicker on screen.)
 
-Kitties with the same code, settings folder and language share one parent: its socket's name says what it loaded (`name`), and it is given
+Kitties with the same code, painter, settings folder and language share one parent: its socket's name says what it loaded (`name`), and it is given
 nothing else (`shared`). Theme, size, folder, terminal and environment are asked for or handed over card by card, after the fork: the parent
 never sees them. An upgrade makes another name, so a card never meets old code. Both ends check that the other is the same user (`mine`). Without one ready, the card starts the ordinary way. kitty waits for one answer, the copy's pid,
 for at most ANSWER_S.
@@ -24,6 +24,9 @@ import sys
 import time
 import types
 
+from kittymux_sharedlib import LIB
+import kittymux_switches
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 KIT = os.path.join(HERE, "palette-kit.py")
 IDLE_S = 300.0
@@ -32,7 +35,7 @@ LOAD_S = 10.0
 ANSWER_S = .1
 AFTER_START = 2.0                # seconds after the sidebar's first load: the window comes first
 AFTER_CARD = 0.6                 # and after a card that had to start the ordinary way: it draws first
-ENV = ("KITTYMUX_STATE", "KITTYMUX_READY_S", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
+ENV = ("KITTYMUX_STATE", "KITTYMUX_PAINTER", "KITTYMUX_READY_S", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
        "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "HOME", "SHELL", "LANG", "LANGUAGE",
        "FONTCONFIG_FILE", "FONTCONFIG_PATH", "PYTHONPYCACHEPREFIX", "PYTHONPATH", "PYTHONHOME", "GI_TYPELIB_PATH", "LD_LIBRARY_PATH")
 MODULES = ("kittymux_cardpx", "kittymux_above", "kittymux_tabsnap", "kittymux_pick", "kittymux_sockets", "kittymux_projectcard", "kittymux_setups", "kittymux_forks",
@@ -42,21 +45,29 @@ _RT = sys.modules.setdefault("_kittymux_warm_rt", types.SimpleNamespace(conn=Non
 
 # ── inside kitty ──────────────────────────────────────────────────────────────
 def stamp() -> tuple:
-    """What the running code was: any change to a kirX python file makes another one."""
+    """What the running code was: any change to a kirX python file or to its painter makes another one."""
+    files = []
     with os.scandir(HERE) as entries:
-        files = []
         for entry in entries:
             if entry.name.endswith(".py"):
-                st = entry.stat()
-                files.append((entry.name, st.st_dev, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size))
-        return tuple(sorted(files))
+                files.append((entry.name, *_version(entry.stat())))
+    try:
+        files.append((LIB.name, *_version(os.stat(LIB))))
+    except OSError:
+        pass                                     # not built: Cairo draws
+    return tuple(sorted(files))
+
+
+def _version(st) -> tuple:
+    return st.st_dev, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size
 
 
 def name() -> str:
     """The parent's address: everything that must be equal for two kitties to share one."""
     import hashlib
     from kitty.constants import config_dir, kitty_exe, version
-    key = HERE, stamp(), config_dir, kitty_exe(), tuple(version), sorted(shared().items())
+    env = shared()
+    key = HERE, stamp(), kittymux_switches.painter(env=env)[0], config_dir, kitty_exe(), tuple(version), sorted(env.items())
     return address(os.environ.get("XDG_RUNTIME_DIR", ""), hashlib.sha256(repr(key).encode()).hexdigest()[:24])
 
 

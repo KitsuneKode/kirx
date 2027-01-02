@@ -45,7 +45,7 @@ printf 'new_tab Fix the sync test\ncd %s\nlaunch claude\nnew_tab notes\ncd %s\nl
 bash "$HOME_DIR/tests/xvfb.sh" -noreset -screen 0 "${SIZE}x24" 3>"$T/display" >/dev/null 2>&1 & XPID=$!
 for _ in {1..100}; do [ -s "$T/display" ] && break; sleep .05; done
 DISP=:$(cat "$T/display"); [[ $DISP =~ ^:[1-9][0-9]{3}$ ]] || { echo "FAIL: no high test display"; exit 1; }
-E=(env -i PATH="$T/bin:$PATH" HOME="$H" USER=me SHELL=/bin/sh LANG=C.UTF-8 XDG_RUNTIME_DIR="$RUN" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_CONFIG_HOME="$T/xcfg"
+E=(env -i KITTYMUX_PAINTER="${KITTYMUX_PAINTER:-}" PATH="$T/bin:$PATH" HOME="$H" USER=me SHELL=/bin/sh LANG=C.UTF-8 XDG_RUNTIME_DIR="$RUN" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_CONFIG_HOME="$T/xcfg"
    KITTYMUX_STATE="$STATE" KITTYMUX_SOCKET_DIRS="$RUN" KITTYMUX_NOTIFY=0 KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" FAKE_DIR="$T/fake")
 "${E[@]}" TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 KITTY_CONFIG_DIRECTORY="$CFG" \
   kitty -o linux_display_server=x11 --class kmx-ans --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
