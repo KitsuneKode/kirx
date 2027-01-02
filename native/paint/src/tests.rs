@@ -259,6 +259,41 @@ fn a_character_no_font_has_is_a_box() {
 }
 
 #[test]
+fn a_box_takes_no_room_from_the_words_beside_it() {
+    let _one = locked(&ONE_AT_A_TIME);
+    let end = |text: &str| {
+        Text::set(text, [13.0, 400.0, -1.0, 0.0, 0.0, 0.0])
+            .unwrap()
+            .1
+    };
+    let l = Text::plain(&format!("{NOBODYS} x"));
+    let boxed = l.glyphs()[1].x; // where the space starts
+    assert_eq!(boxed.fract(), 0.0, "a box is whole pixels wide");
+    let (gap, plain) = (l.glyphs()[2].x - boxed, Text::plain("x x"));
+    let own = plain.glyphs()[2].x - plain.glyphs()[1].x;
+    assert!(
+        (gap - own).abs() < 0.01,
+        "the font's own space: {gap} {own}"
+    );
+    // Six digits are wider than four, and a box stands no higher or lower than the line around it asks for.
+    assert!(end("\u{EFFFF}") > end(&NOBODYS.to_string()));
+    for size in [1.0, 5.0, 13.0, 40.0, 200.0] {
+        let p = Picture::new(300, 300);
+        let one = Text::set("\u{EFFFF}", [size, 400.0, -1.0, 0.0, 0.0, 0.0]).unwrap();
+        assert!(p.text(&one, 1.0, 1.0, &[]) && p.inked() > 0, "{size}");
+    }
+}
+
+#[test]
+fn every_script_of_a_line_stands_on_one_baseline() {
+    let _one = locked(&ONE_AT_A_TIME);
+    for text in ["3   青空の下", "a 青空の下", "日本語 v2", "3 안녕 v2"] {
+        let l = Text::plain(text);
+        assert!(l.glyphs().iter().all(|g| g.y == 0), "{text}");
+    }
+}
+
+#[test]
 fn a_bracket_closes_in_the_font_it_opened_in() {
     let _one = locked(&ONE_AT_A_TIME);
     let l = Text::plain("שלום (v2)");
