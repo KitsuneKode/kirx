@@ -91,6 +91,10 @@ impl Client {
             ("session.attach", session)
         };
         let far = matches!(self.endpoint, Endpoint::Link(..));
+        // Opening the SSH session can take longer than all the requests after the upgrade.
+        if far && self.data.is_none() && self.hold.is_none() {
+            self.open_ahead()?;
+        }
         let (ws, said) = match ws {
             Some(ws) => (ws, false),
             None if far => {
@@ -112,9 +116,6 @@ impl Client {
                 .push((format!("{} {}", first.0, first.1), "1".into()));
         } else {
             ctrl.ws.send(1, hello.as_bytes())?;
-        }
-        if far && self.data.is_none() && self.hold.is_none() {
-            self.open_ahead()?;
         }
         let msg = match self.receive(&mut ctrl.ws) {
             Err(Error::Closed(1008)) => return Err(told(&ctrl.ws.reason)),
@@ -142,6 +143,10 @@ impl Client {
                 return Err(Error::Protocol("invalid terminal target"));
             }
             self.target = json!({"session_id":sid,"block_id":bid});
+        } else if self.target["block_id"] == "" {
+            let sid = self.target["session_id"].clone();
+            let (_, bid) = self.focused(&sid)?;
+            self.target["block_id"] = bid;
         } else {
             self.call(first.0, first.1)?;
         }
@@ -208,6 +213,32 @@ impl Client {
         }
     }
 
+    fn focused(&mut self, sid: &Value) -> Result<(Value, Value)> {
+        let result = self.call("session.attach", json!({"session_id":sid}))?;
+        let view = &result["view"];
+        let windows = rows(&view["windows"]);
+        let focus = windows
+            .iter()
+            .find(|w| w["window_id"] == view["active_window_id"])
+            .map(|w| &w["focused_block_id"]);
+        let blocks: Vec<_> = windows
+            .iter()
+            .flat_map(|w| rows(&w["layers"]))
+            .flat_map(|l| rows(&l["blocks"]))
+            .filter(|b| b["creator_name"] == TERM)
+            .map(|b| &b["block_id"])
+            .collect();
+        if let Some(id) = focus.filter(|id| blocks.contains(id)) {
+            return Ok((sid.clone(), id.clone()));
+        }
+        if blocks.len() == 1 {
+            return Ok((sid.clone(), blocks[0].clone()));
+        }
+        Err(Error::Protocol(
+            "Rex session has no focused terminal. Use a terminal block ID.",
+        ))
+    }
+
     fn resolve(&mut self, query: &str) -> Result<(Value, Value)> {
         let list = self.call("session.list", json!({}))?;
         let sessions = rows(&list["sessions"]);
@@ -218,30 +249,7 @@ impl Client {
                     "Rex session name is ambiguous. Use its full session ID.",
                 ));
             }
-            let sid = &session["session_id"];
-            let result = self.call("session.attach", json!({"session_id":sid}))?;
-            let view = &result["view"];
-            let windows = rows(&view["windows"]);
-            let focus = windows
-                .iter()
-                .find(|w| w["window_id"] == view["active_window_id"])
-                .map(|w| &w["focused_block_id"]);
-            let blocks: Vec<_> = windows
-                .iter()
-                .flat_map(|w| rows(&w["layers"]))
-                .flat_map(|l| rows(&l["blocks"]))
-                .filter(|b| b["creator_name"] == TERM)
-                .map(|b| &b["block_id"])
-                .collect();
-            if let Some(id) = focus.filter(|id| blocks.contains(id)) {
-                return Ok((sid.clone(), id.clone()));
-            }
-            if blocks.len() == 1 {
-                return Ok((sid.clone(), blocks[0].clone()));
-            }
-            return Err(Error::Protocol(
-                "Rex session has no focused terminal. Use a terminal block ID.",
-            ));
+            return self.focused(&session["session_id"]);
         }
         self.call("session.attach_all", json!({"event_scope":"session"}))?;
         let mut target = None;

@@ -308,9 +308,8 @@ class TerminalStream:
 
 class RexControl:
     def __init__(self, endpoint, reconnect_token=None, ws=None, *, attach=None, early=False):
-        """A link's commands share its connection. `attach`: a pane needs its own, for this session if it is known, because the server
-        keeps a terminal's size and owner per connection. `early`: say hello together with the upgrade, which saves a far machine one answer.
-        A pane on a link also asks its first question then."""
+        """Send the keeper's attach_all or the pane's first request with the upgrade and hello.
+        Each pane needs its own connection for terminal size and ownership."""
         self.shared = False
         self.request_id = 0
         self.sent, self.answers = {}, {}     # requests sent before anybody waits for the answer, and answers nobody has taken yet
@@ -325,10 +324,12 @@ class RexControl:
             first = []
             if endpoint.link or early:
                 first, hello = [hello], None
-                if endpoint.link:
-                    method, self.request_id = "session.attach" if attach else "session.list", 1
-                    self.sent[method, json.dumps(attach)] = "1"
-                    first.append({"type": "request", "id": "1", "method": method, "payload": attach})
+                method = "session.attach" if attach else "session.list"
+                if early:
+                    method, attach = "session.attach_all", {"event_scope": "all"}
+                self.request_id = 1
+                self.sent[method, json.dumps(attach)] = "1"
+                first.append({"type": "request", "id": "1", "method": method, "payload": attach})
             ws = WebSocket.open(endpoint, "/api/control", CONTROL, [json.dumps(m).encode() for m in first])
         self.ws = ws
         try:
@@ -424,8 +425,8 @@ def match_id(item, key, query):
     return query in (identifier, identifier.partition(":")[2], item.get("label"))
 
 
-def resolve_block(control, query):
-    sessions = control.call("session.list", {}).get("sessions") or []
+def resolve_block(control, query, known=None):
+    sessions = [known] if known else control.call("session.list", {}).get("sessions") or []
     matches = [row for row in sessions if match_id(row, "session_id", query)]
     if len(matches) > 1:
         raise ProtocolError("Rex session name is ambiguous. Use its full session ID.")
@@ -633,8 +634,8 @@ class Attachment:
         self.control = RexControl(self.endpoint, self.control_token, ws, attach=session)
         self.control_token = self.control.token
         try:
-            if self.target is None:
-                sid, bid = resolve_block(self.control, query)
+            if not self.target or not self.target.get("block_id"):
+                sid, bid = resolve_block(self.control, session.get("session_id", query), session)
                 self.target = {"session_id": sid, "block_id": bid}
             else:
                 self.control.call("session.attach", session)
@@ -942,7 +943,7 @@ def attach(endpoint, query):
         rexssh.open_link(endpoint.link, ask=True)       # before the keys are ours: ssh may have a question
         in_use = rexssh.use(endpoint.link)              # noqa: F841 (held until this process ends)
     attachment = Attachment(endpoint, stdin, stdout)
-    attachment.target = rexssh.find(endpoint.link, query) or None if endpoint.link else None
+    attachment.target = rexssh.find(endpoint.link, query, partial=True) or None if endpoint.link else None
     winch = signal.signal(signal.SIGWINCH, attachment.winch)
     try:
         with raw_terminal(stdin):
