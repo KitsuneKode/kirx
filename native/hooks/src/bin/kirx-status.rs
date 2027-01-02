@@ -1,4 +1,4 @@
-use kirx_json::{from_slice, Value};
+use kirx_json::{Deserializer, Value};
 use std::{
     io::{self, IsTerminal, Read, Write},
     os::unix::ffi::OsStringExt,
@@ -50,6 +50,14 @@ fn field(doc: &Value, names: [&str; 2]) -> String {
     String::new()
 }
 
+/// An agent inside the turn ended, not the turn: its parent still works.
+fn child(doc: &Value) -> bool {
+    doc["hook_event_name"] == "SubagentStop"
+        || ["agent_id", "parent_session_id"]
+            .iter()
+            .any(|k| !matches!(&doc[*k], Value::Null | Value::Bool(false)) && doc[*k] != "")
+}
+
 fn clean(msg: &[u8]) -> Vec<u8> {
     let mut text: Vec<u8> = msg
         .iter()
@@ -92,7 +100,7 @@ fn main() -> ExitCode {
         .map(OsStringExt::into_vec)
         .peekable();
     if args.peek().is_some_and(|s| s == b"--kirx-abi") {
-        println!("status-1");
+        println!("status-3");
         return ExitCode::SUCCESS;
     }
     if args.peek().is_some_and(|s| s == b"--run") {
@@ -108,11 +116,12 @@ fn main() -> ExitCode {
             Some(b"idle") => break "idle",
             Some(b"waiting") => break "waiting",
             Some(b"done") => break "done",
+            Some(b"error") => break "error",
             _ => return ExitCode::from(2),
         }
     };
     let mut msg = Vec::new();
-    if matches!(state, "waiting" | "done") {
+    if matches!(state, "waiting" | "done" | "error") {
         if let Some(text) = explicit {
             msg = text;
         } else {
@@ -120,9 +129,22 @@ fn main() -> ExitCode {
                 .last()
                 .filter(|s| s.starts_with(b"{"))
                 .unwrap_or_else(stdin_payload);
-            if let Ok(doc) = from_slice::<Value>(&payload) {
-                msg = field(&doc, ["message", "last-assistant-message"]).into_bytes();
-                msg.truncate(msg.iter().position(|&b| b == b'\n').unwrap_or(msg.len()));
+            let bytes = payload.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&payload);
+            if let Some(Ok(doc)) = Deserializer::from_slice(bytes).into_iter::<Value>().next() {
+                if state == "done" && child(&doc) {
+                    return ExitCode::SUCCESS;
+                }
+                if state == "done" {
+                    state = match field(&doc, ["status", "stop_reason"]).as_str() {
+                        "cancelled" | "canceled" | "interrupted" | "aborted" => "idle",
+                        "error" | "failed" => "error",
+                        _ => "done",
+                    };
+                }
+                if state != "idle" {
+                    msg = field(&doc, ["message", "last-assistant-message"]).into_bytes();
+                    msg.truncate(msg.iter().position(|&b| b == b'\n').unwrap_or(msg.len()));
+                }
                 if state == "done" {
                     let reply = field(&doc, ["last_assistant_message", "last-assistant-message"]);
                     if let Some(q) = question::closing(&reply) {

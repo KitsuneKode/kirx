@@ -170,6 +170,42 @@ class OpenCodePluginTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_how_a_turn_ended(self):
+        """A stand-in mux-status writes down what the plugin reports for one event list each."""
+        def error(name, sid="ses_1"):
+            return {"type": "session.error", "properties": {**({"sessionID": sid} if sid else {}), "error": {"name": name, "data": {"message": "key rejected"}}}}
+        idle = {"type": "session.idle", "properties": {"sessionID": "ses_1"}}
+        def status(what, sid="ses_1"):
+            return {"type": "session.status", "properties": {"sessionID": sid, "status": {"type": what}}}
+        busy, done = status("busy"), [status("idle"), idle]
+        child = {"type": "session.created", "properties": {"info": {"id": "ses_2", "parentID": "ses_1"}}}
+        failed = ["working", "--msg key rejected error"]
+        for name, events, want in (
+                ("a failure, then idle", [error("ProviderAuthError"), idle], failed),
+                ("a failure without a session id", [error("APIError", None), idle], failed),
+                ("your abort", [error("MessageAbortedError"), *done], ["working", "idle"]),
+                ("a full context it compacted", [busy, error("ContextOverflowError"), busy, busy, *done], [*failed, "working", "done"]),
+                ("a failure while a child works", [child, error("APIError"), status("busy", "ses_2"), *done], failed),
+                ("a child that failed", [child, error("APIError", "ses_2"), idle], ["working", "done"]),
+                ("a plain end", [idle], ["working", "done"])):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                stub, log, plugin = (os.path.join(tmp, n) for n in ("mux-status", "log", "plugin.mjs"))
+                with open(stub, "w") as f:
+                    f.write(f'#!/bin/sh\necho "$@" >> {shlex.quote(log)}\n')
+                os.chmod(stub, 0o700)
+                with open(os.path.join(self.m.HOME_DIR, "integrations/opencode/kittymux-agent-state.js")) as src, open(plugin, "w") as f:
+                    f.write(src.read().replace("@KITTYMUX_HOME@/bin/mux-status", stub))
+                script = ("const [plugin, events] = process.argv.slice(1); const wait = () => new Promise(r => setTimeout(r, 60));"
+                          "const h = await (await import(plugin)).KittymuxAgentStatePlugin();"
+                          "await h['chat.message']({sessionID: 'ses_1'}); await wait();"
+                          "for (const event of JSON.parse(events)) { await h.event({event}); await wait(); }")
+                subprocess.run(["node", "--input-type=module", "-e", script, plugin, json.dumps(events)], check=True, timeout=20,
+                               env=dict(os.environ, KITTY_WINDOW_ID="1"))
+                with open(log) as f:
+                    self.assertEqual(f.read().splitlines(), want)
+
+
 class HooksTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -543,6 +579,7 @@ class MuxAskTests(unittest.TestCase):
             bindir, state = os.path.join(root, "bin"), os.path.join(root, "state")
             os.makedirs(bindir)
             shutil.copy(self.BIN, os.path.join(bindir, "mux-ask"))
+            os.symlink(os.path.join(os.path.dirname(self.BIN), "..", "lib"), os.path.join(root, "lib"))
             calls = os.path.join(root, "mux-status.calls")
             for name, body in (("mux-status", f'printf "%s\\n" "$*" >> {shlex.quote(calls)}\n'),
                                ("hyprctl", f'printf \'{{"pid": %s}}\\n\' "$(cat {shlex.quote(os.path.join(root, "focused"))} 2>/dev/null || echo 0)"\n')):
@@ -563,7 +600,7 @@ class MuxAskTests(unittest.TestCase):
                     os.utime(beat, (1, 1))
             if not hypr:
                 os.unlink(os.path.join(bindir, "hyprctl"))
-                for tool in "bash dirname readlink jq timeout head stat date mkdir chmod od tr mv grep rm sleep".split():
+                for tool in "bash dirname readlink python3 timeout head stat date mkdir chmod od tr mv grep rm sleep".split():
                     os.symlink(shutil.which(tool), os.path.join(bindir, tool))
                 env["PATH"] = bindir
             self.asks_root = root
@@ -615,6 +652,7 @@ class MuxAskTests(unittest.TestCase):
             r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "rm -rf node_modules"}},
                                    {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=choice)
             self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["decision"]["behavior"], choice)
+            self.assertEqual(self.status_calls[-1], "working")
             self.assertEqual(left, [])                     # request and answer cleaned up
 
     def test_an_answer_without_this_requests_id_is_ignored(self):

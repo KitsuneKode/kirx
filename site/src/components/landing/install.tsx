@@ -7,9 +7,9 @@ export const INSTALL_CMD = 'git clone https://github.com/KitsuneKode/kirx ~/kirx
 
 const ROWS = [
   { step: '01', file: 'try-trial.sh', title: 'Try it without installing', cmd: TRY_CMD, note: 'Opens an isolated kitty with its own config and state. Your setup is never touched, and the trial folder is removed on close.' },
-  { step: '02', file: 'install.sh', title: 'Install in 30 seconds', cmd: '~/kirx/install.sh', note: 'Checks dependencies, backs up kitty.conf, adds include lines and links kirx (plus kittymux). Never overwrites your keys.' },
+  { step: '02', file: 'install.sh', title: 'Install from the checkout', cmd: '~/kirx/install.sh', note: 'Checks dependencies, backs up kitty.conf, adds include lines and links kirx (plus kittymux). Never overwrites your keys.' },
   { step: '03', file: 'preset kirx', title: 'Get the screenshot look', cmd: 'kirx settings preset kirx', note: 'Turns on the pixel sidebar, card beside the rail, cursor trail and split focus. Split focus needs shader-slang.' },
-  { step: '04', file: 'doctor', title: 'Verify your setup', cmd: 'kirx doctor', note: 'Checks kitty version, socket path, key conflicts with Hyprland and agent hooks, and says how to fix anything off.' },
+  { step: '04', file: 'doctor', title: 'Verify your setup', cmd: 'kirx doctor', note: 'Shows what works and one next step. Run kirx doctor --full for key conflicts and agent hooks.' },
 ] as const;
 
 /** A compact 2x2 terminal command deck: every command is visible in static HTML and copyable in one click. */
@@ -18,7 +18,7 @@ export function Install() {
     <section id="try" aria-labelledby="install-title" className="mx-auto w-full max-w-[1220px] scroll-mt-8 px-5 py-16 md:px-8 lg:py-22">
       <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
         <h2 id="install-title" className="t-h2 max-w-[20ch]">Try it, then install it</h2>
-        <p className="t-body max-w-[48ch] text-mute">Thirty seconds each. Linux, kitty 0.48 or newer, with <code className="t-mono rounded bg-card-hi px-1.5 py-0.5 text-xs text-ink">jq</code>, <code className="t-mono rounded bg-card-hi px-1.5 py-0.5 text-xs text-ink">python3</code>, <code className="t-mono rounded bg-card-hi px-1.5 py-0.5 text-xs text-ink">fzf</code> and <code className="t-mono rounded bg-card-hi px-1.5 py-0.5 text-xs text-ink">git</code>.</p>
+        <p className="t-body max-w-[48ch] text-mute">Linux, kitty 0.48 or newer and Python 3. Use Git for the checkout and fzf for terminal pickers.</p>
       </div>
 
       <ol className="mt-10 grid gap-4 md:grid-cols-2">

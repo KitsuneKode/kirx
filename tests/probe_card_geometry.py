@@ -14,15 +14,26 @@ def handle_result(args, answer, wid, boss):
     from kitty.fast_data_types import viewport_for_window
     from kitty.shaders.slang import load_shader_programs
 
+    if args[1:] == ["encoder-version"]:
+        import ctypes
+        import kittymux_cards
+        from pathlib import Path
+
+        address = ctypes.cast(kittymux_cards.encoder(), ctypes.c_void_p).value
+        for line in Path("/proc/self/maps").read_text().splitlines():
+            bounds, *_, path = line.split(maxsplit=5)
+            lo, hi = (int(x, 16) for x in bounds.split("-"))
+            if lo <= address < hi and path.endswith("libcards_encode.so"):
+                return Path(path).parents[3].name
+        return "unmapped"
     if args[1:] == ["fail-shader"]:
         from kitty.fast_data_types import get_options
 
         get_options().custom_shaders = ("kirx-nonexistent-test-pipeline",)
         load_shader_programs.recompile_if_needed()
     if args[1:] == ["close-state"]:
-        import kittymux_closeguard as guard
-        return json.dumps({w.id: [guard.asking(w.id), guard.text() if guard.asking(w.id) else ""]
-                           for w in boss.active_tab})
+        card = getattr(boss.active_window, "_kirx_small", None)
+        return json.dumps(card and dict(said=getattr(card, "said", None), place=card.place, size=card.size[:2], over=card.origin.id))
     rt = sys.modules["_kittymux_pxbar_rt"]
     data = []
     for osw, tm in boss.os_window_map.items():

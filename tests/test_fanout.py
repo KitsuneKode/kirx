@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 import kittymux_fanout as F  # noqa: E402
@@ -60,6 +61,11 @@ class PromptFormTests(unittest.TestCase):
 
 class GitCase(unittest.TestCase):
     def setUp(self):
+        clean = patch.dict(os.environ)          # A hook or a rebase sets GIT_DIR, and every git here would work on that repository.
+        clean.start()
+        self.addCleanup(clean.stop)
+        for name in [n for n in os.environ if n.startswith("GIT_")]:
+            del os.environ[name]
         self.t = tempfile.mkdtemp()
         self.repo, self.state = os.path.join(self.t, "r"), os.path.join(self.t, "state")
         os.makedirs(self.repo)
@@ -138,6 +144,21 @@ class CreateTests(GitCase):
 
 
 class CompareAndCleanTests(GitCase):
+    def test_a_sha256_repository_is_compared_too(self):
+        repo = os.path.join(self.t, "long")
+        sh(["git", "init", "-q", "-b", "main", "--object-format=sha256", repo], self.t)
+        sh(GIT + ["commit", "-qm", "init", "--allow-empty"], repo)
+        base = F.resolve_base(repo, None)
+        made, err = F.create(repo, "fix", base, ["claude"])
+        self.assertIsNone(err)
+        with open(os.path.join(made[0]["path"], "new.txt"), "w") as f:
+            f.write("text\n")
+        row, = F.compare(self.state, dict(base=base, agents=made))
+        self.assertEqual((row["summary"]["files"], row["summary"]["add"]), (1, 1))
+        top = made[0]["path"]
+        trees = dict(base_tree=F.C._tree_of(top, base, self.state), current_tree=F.C.snapshot(top, self.state)["tree"], top=top)
+        self.assertIn("+text", F.C.patch(trees, self.state)["text"])
+
     def test_compare_reports_each_agents_work_committed_or_not_relative_to_the_base(self):
         made, _ = F.create(self.repo, "fix", self.base, ["claude", "codex", "devin"])
         F.save(self.state, "fix", self.repo, self.base, "do the thing", made)

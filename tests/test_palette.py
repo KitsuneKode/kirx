@@ -371,16 +371,24 @@ class ValidateTests(unittest.TestCase):
                 self.assertIsNone(P.validate_action(dict(a, port=bad), in_kitty=True))
 
     def test_anything_else_is_refused(self):
-        bad = [{"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},
+        bad = [{"op": "setup", "name": "../x"}, {"op": "setup", "name": "lake", "approved": True},
+               {"op": "save-setup", "argv": ["id"]}, {"op": "fork", "tree": True, "stamp": "bad"},
+               {"op": "fork", "stamp": "a"*64, "tree": False, "argv": ["id"]},
+               {"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},
                {"op": "project", "path": "/", "do": "save", "argv": ["sh"]}, {"op": "project", "path": "/", "do": "away"},
                None, 5, "x", [], {}, {"op": "rm"}, {"op": "focus-tab"}, {"op": "focus-tab", "tab": -1}, {"op": "focus-tab", "tab": True},
                {"op": "focus-tab", "tab": "7"}, {"op": "focus-tab", "tab": 2 ** 41}, {"op": "jump", "pid": 1, "w": "x"}, {"op": "jump", "w": 5},
                {"op": "reopen", "key": "../../etc"}, {"op": "reopen", "key": "a b"}, {"op": "reopen", "key": "claude:a..b"}, {"op": "reopen", "key": "/etc/passwd"}, {"op": "reopen", "key": "nocolon"}, {"op": "reopen", "key": 5}, {"op": "reopen", "key": "x" * 500},
                {"op": "spawn", "agent": "Claude;rm", "where": "tab"}, {"op": "spawn", "agent": "claude", "where": "elsewhere"},
                {"op": "spawn", "agent": "--help", "where": "tab"}, {"op": "run", "id": "rm -rf"}, {"op": "run"}, {"op": "run", "id": ["join"]},
-               {"op": "kitty", "id": "evil"}, {"op": "kitty"}]
+               {"op": "kitty", "id": "evil"}, {"op": "kitty"}, {"op": "undo-close"}, {"op": "left-end"}, {"op": "left-end", "pid": 7}, {"op": "left-end", "start": 7},
+               *({"op": "undo-close", "id": v} for v in (0, -1, True, "4", 1.5, None, [4], 2 ** 41)),
+               *({"op": "left-end", "pid": v, "start": 5} for v in (1, 0, -1, True, "7", 1.5, None, 2 ** 41)),
+               *({"op": "left-end", "pid": 7, "start": v} for v in (-1, True, "5", 1.5, None, [5], 2 ** 41))]
         for obj in bad:
             self.assertIsNone(P.validate_action(obj), obj)
+        for good in ({"op": "undo-close", "id": 1}, {"op": "left-end", "pid": 2, "start": 0}):
+            self.assertEqual(P.validate_action({**good, "argv": ["id"]}), good)
 
     def test_spawn_only_starts_agents_that_are_installed(self):
         a = {"op": "spawn", "agent": "gemini", "where": "tab"}
@@ -396,7 +404,7 @@ class ValidateTests(unittest.TestCase):
         self.assertNotIn("ack", P.validate_action({"op": "jump", "pid": 1, "w": 2, "ack": "no spaces; allowed"}))
 
     def test_every_fixed_action_has_a_kittymux_argv_that_is_a_known_verb(self):
-        verbs = {"find", "join", "notify", "sessions", "settings", "headers", "modal", "focus", "float", "quick", "rex"}
+        verbs = {"board", "find", "join", "notify", "sessions", "settings", "headers", "modal", "focus", "float", "quick", "rex"}
         self.assertEqual(P.ACTIONS["newsession"][2], ["sessions", "start"])
         # the look switches (Rex keeps every setting in its palette) may only flip a switch, never turn on one with a risk
         self.assertEqual(P.ACTIONS["trail"][2], ["settings", "toggle", "trail"])

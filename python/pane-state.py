@@ -7,7 +7,7 @@
 #   { "<wid>": {title, ts_title, ts_cmd, cmd, running, focused, at_prompt,
 #                status, ts_status, msg} }
 #
-# `status` (working|waiting|done|idle) comes from the `kittymux_status` window user
+# `status` (working|waiting|done|error|idle) comes from the `kittymux_status` window user
 # variable, set by bin/mux-status from agent hooks (see README). It is one INPUT to the
 # resolver in kittymux_scan.py / kittymux_state.py, which combines it with what is actually
 # on the pane's screen and publishes the verdict in scan-<pid>.json for every consumer.
@@ -221,6 +221,7 @@ def on_set_user_var(boss, window, data) -> None:
 def on_focus_change(boss, window, data) -> None:
     e = _entry(window)
     e["focused"] = bool(data.get("focused"))
+    e["ts_focus"] = time.monotonic()               # came or went: what ends after this, in a hidden tab, was not seen (kittymux_closerule)
     if e["focused"] and e.get("status") == "done":
         e["status"] = "idle"   # you looked at it: no longer unread
         _mark_tab_bar_dirty(window)
