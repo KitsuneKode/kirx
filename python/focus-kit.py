@@ -29,8 +29,10 @@ def handle_result(args, answer, target_window_id, boss):
     _paths()
     if what == "undo":
         import kittymux_undo
-        kittymux_undo.undo(boss, int(args[2]) if args[2:] and args[2].isdigit() else 0)
-        return
+        if args[2:] and (not args[2].isdigit() or int(args[2]) <= 0):
+            return ""
+        number = int(args[2]) if args[2:] else 0
+        return str(number) if kittymux_undo.undo(boss, number) else ""
     import kittymux_focushist as F
     F.install()                                  # a kitty whose scanner has not run yet still gets the watchers
     if what == "reopen":

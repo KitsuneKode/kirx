@@ -56,6 +56,9 @@ class Win:
 
 
 class Tab(list):
+    def tab_manager_ref(self):
+        return None  # no undo storage in this fixture
+
     id = 7
 
     @property
@@ -132,6 +135,21 @@ class Busy(unittest.TestCase):
         with patch.object(Q, "question", return_value=card) as shown, patch("kittymux_cards.foreground", lambda child: (child, "")):
             shows = Q.busy(boss, boss.tab, boss.tab[1], 7, states, ids, "ctrl+shift+q", lambda: done.append(1))
         return shows, shown.call_args.args, done
+
+    def test_busy_job_says_when_it_will_end(self):
+        boss = Boss()
+        boss.tab.tab_manager_ref = lambda: types.SimpleNamespace(tabs=[boss.tab, Tab()])
+        boss.tab[1].tabref = lambda: boss.tab
+        with patch.object(Q, "question") as shown, patch("kittymux_cards.foreground", lambda child: (child, "")):
+            for seconds, expected in ((30, "30 seconds"), (60, "1 minute"), (300, "5 minutes"), (0, "")):
+                with patch("kittymux_undo.seconds", return_value=seconds):
+                    Q.busy(boss, boss.tab, boss.tab[1], 7, {"2": ("running", "nvim")}, [2], "", lambda: None)
+                line = shown.call_args.args[3]
+                self.assertIn("nvim is still running.", line)
+                if expected:
+                    self.assertIn("Ends after " + expected, line)
+                else:
+                    self.assertNotIn("Ends after", line)
 
     def test_it_says_why(self):
         for state, line in (("working", "Claude Code is working."), ("waiting", "Claude Code needs you."), ("limited", "Claude Code hit a limit."),

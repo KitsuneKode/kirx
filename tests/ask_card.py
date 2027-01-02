@@ -64,6 +64,18 @@ def watched(act, quiet=.3):
     return [p for t, p in seen if t < at], [p for t, p in seen if t >= at], at
 
 
+def strip(label, pictures, bounds):
+    """One crop per swap, including the last settled frame before input."""
+    l, t, r, b = bounds
+    crop = (max(0, l-16), max(0, t-16), min(W, r+16), min(H, b+16))
+    w, h = crop[2]-crop[0], crop[3]-crop[1]
+    cols = min(len(pictures), 4)
+    sheet = Image.new("RGB", (cols*w, ((len(pictures)+cols-1)//cols)*h))
+    for i, pic in enumerate(pictures):
+        sheet.paste(pic.crop(crop), (i % cols*w, i // cols*h))
+    sheet.save(out / f"{theme}-{label}-strip.png")
+
+
 def new_tab(command=("bash", "-c", "printf '\\033[?25l'; exec -a tail sleep 600")):
     """A tab with one program that is not a shell and no agent: what kitty asks about. Its cursor is off: a pane's cursor leaves while any card has the keyboard."""
     wid = int(kitty("launch", "--type=tab", "--tab-title", "logs", "--cwd", "/", *command))
@@ -95,7 +107,8 @@ where = box(rest, shown)
 assert where, "no question came"                      # narrower than 296 only in a window without room for it beside the sidebar
 width, height = where[2] - where[0], where[3] - where[1]
 print("question", where, flush=True)
-assert 180 * scale <= width <= 296 * scale + 2 and abs(height - 108 * scale) <= 2, f"the question is {width} x {height}, not the small card"
+assert 180 * scale <= width <= 296 * scale + 2 and abs(height - 127 * scale) <= 2, f"the question is {width} x {height}, not the small card"
+strip("open", [rest, *during], where)
 side = B["at"]["right"]                                          # the sidebar's width: the pane is what is left of the window
 if side + width < W - side:                                      # a narrow window keeps the card clear of the sidebar's edge
     assert abs(where[0] + where[2] - side - W) <= 8 * scale, "not in the middle of the pane"
@@ -108,6 +121,9 @@ for name, act in (("n", lambda: key("n")), ("Escape", lambda: key("Escape")), ("
                   ("click Cancel", lambda: (move(*button(where, "no")), click())[1]), ("click outside", lambda: click())):
     until("the question is not open", lambda: active() != wid)
     _, after, _ = watched(act, .25)
+    if name == "Escape":
+        strip("close", [shown, *after], where)
+        assert all(same(p, shown) or same(p, rest) for p in after), "flash on Escape"
     until(f"{name}: the focus did not come back", lambda: active() == wid)
     assert tab in tabs(), f"{name} closed the tab"
     move(*REST)
@@ -211,7 +227,7 @@ front = active()
 move(*cross()), time.sleep(.25), click()
 until("no question about what ended unseen", lambda: active() != front)
 settle(.2)
-assert said()[1] == "make ended, and you have not looked.", said()
+assert said()[1].splitlines()[0] == "make ended, and you have not looked.", said()
 subprocess.run(["import", "-window", "root", out / f"{theme}-ask-ended.png"], check=True)
 key("Escape")
 until("Escape did not put it away", lambda: active() == front)
@@ -230,7 +246,7 @@ for door, act in (("the menu", by_menu), ("a middle click", lambda: (move(*middl
     act()
     until(f"compact, {door}: no question", lambda: active() != wid)
     settle(.2)
-    assert said() == ["Close Claude Code?", "Claude Code is working."], (door, said())
+    assert said() == ["Close Claude Code?", "Claude Code is working.\nEnds after 30 seconds unless undone."], (door, said())
     under_row(f"compact, {door}")
     subprocess.run(["import", "-window", "root", out / f"{theme}-ask-compact.png"], check=True)
     move(*button(card(), "no")), time.sleep(.1), click()

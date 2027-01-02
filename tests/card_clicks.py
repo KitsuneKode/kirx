@@ -46,7 +46,7 @@ def question(wid):
         return False
     _l, _t, right, bottom = dict(geometry()["cards"][str(wid)][2])["close"]
     (x, y), (w, _h) = card["place"], card["size"]
-    assert card["said"] == ["Close Claude Code?", "Claude Code is working."], card
+    assert card["said"] == ["Close Claude Code?", "Claude Code is working.\nEnds after 30 seconds unless undone."], card
     assert x + w == right and 0 < y - bottom <= 8, (card, right, bottom)
     return True
 

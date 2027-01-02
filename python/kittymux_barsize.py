@@ -44,7 +44,7 @@ _DEFAULTS = dict(
     pal_key=None,           # cache of the theme palette the native divider is coloured from
     pal=None,
     tap=None,               # the left press on a tab awaiting its release: (tab id, x, y, monotonic time) — see _tap_before
-    tap_middle=0,           # the tab under a middle press whose program is an agent: its release asks
+    tap_middle=0,           # the tab under a middle press, checked again on release
     tap_drag=False,         # a tab drag had already started when the release arrived
 )
 _S = sys.modules.setdefault("_kittymux_barsize_rt", types.SimpleNamespace(**_DEFAULTS))
@@ -696,8 +696,7 @@ def _tab_has_agent(tm, tab_id: int) -> bool:
 
 def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
     """Called before kitty's own tab-bar mouse handler. Records the left press / whether a drag already started. Returns True when the event
-    must be swallowed: a middle-click on a tab running an agent. kitty closes the tab on a middle-click, with no confirmation, and a touchpad
-    two-finger tap or a stray wheel-click is enough to lose a running agent, so an agent's tab always asks."""
+    must be swallowed. Middle clicks use our close rule even when kitty's own threshold is off."""
     from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_PRESS, GLFW_RELEASE, get_boss, get_tab_being_dragged
     if button == GLFW_MOUSE_BUTTON_LEFT and action == GLFW_PRESS:
         tid = tm.tab_bar.tab_id_at(int(x), int(y))
@@ -707,15 +706,15 @@ def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
         _S.tap_drag = bool(get_tab_being_dragged()[1])
     elif button == GLFW_MOUSE_BUTTON_MIDDLE:
         import kittymux_pxbar
-        if getattr(kittymux_pxbar.band_at(tm.os_window_id, x, y), "pane", 0):
-            return True  # never feed kitty a tab close for a pane row, even before the first verdict
-        tid = tm.tab_bar.tab_id_at(int(x), int(y))
-        if tid > 0 and _tab_has_agent(tm, tid):
-            if action == GLFW_RELEASE and _S.tap_middle == tid:
-                import kittymux_ask
-                kittymux_ask.ask_close(get_boss(), [tid], always=True)
-            _S.tap_middle = tid if action == GLFW_PRESS else 0
-            return True
+        band = kittymux_pxbar.band_at(tm.os_window_id, x, y)
+        tid = 0 if getattr(band, "pane", 0) else tm.tab_bar.tab_id_at(int(x), int(y))
+        target = (tm.os_window_id, tid) if tid > 0 else None
+        down = getattr(_S, "tap_middle", None)
+        _S.tap_middle = target if action == GLFW_PRESS else None
+        if action == GLFW_RELEASE and target and down == target:
+            import kittymux_ask
+            kittymux_ask.ask_close(get_boss(), [tid], always=_tab_has_agent(tm, tid), again="middle-click")
+        return True
     return False
 
 

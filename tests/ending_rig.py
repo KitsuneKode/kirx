@@ -40,7 +40,7 @@ def start(name, kirx, conf_more="", env_more=()):
             (cfg / f.name).symlink_to(f)
         conf += f"include {ROOT}/kittymux.conf\nwatcher {ROOT}/python/pane-state.py\ngeninclude {ROOT}/python/kittymux_layout.py\n{conf_more}"
     (cfg / "kitty.conf").write_text(conf)
-    env = {**os.environ, "XDG_RUNTIME_DIR": str(run), "KITTY_CONFIG_DIRECTORY": str(cfg), "KITTYMUX_STATE": str(state), "KITTYMUX_NOTIFY": "0",
+    env = {**os.environ, "HOME": str(home / name), "KITTY_CACHE_DIRECTORY": str(home / name / "cache"), "XDG_RUNTIME_DIR": str(run), "KITTY_CONFIG_DIRECTORY": str(cfg), "KITTYMUX_STATE": str(state), "KITTYMUX_NOTIFY": "0",
            "KITTYMUX_SOCKET_DIRS": str(run), **dict(env_more)}
     sock = f"unix:{run}/mykitty"
     p = subprocess.Popen(["kitty", "-o", "linux_display_server=x11", "--listen-on", sock, "sh"], env=env, stderr=open(home / name / "log", "w"))
@@ -100,6 +100,11 @@ def gone(at, pids, label, limit):
     return time.monotonic() - at
 
 
+def clean_exit(proc):
+    status = proc.wait(10)
+    assert status == 0, f"kitty died by {signal.Signals(-status).name}" if status < 0 else f"kitty exited {status}"
+
+
 def main():
     k, stock = start("kirx", True), start("stock", False)
     time.sleep(1)
@@ -152,7 +157,7 @@ def main():
     _wid, still_open = tab(k, f"{STUBBORN} & say a $!")
     at = close(k, wid)
     k["proc"].send_signal(signal.SIGTERM)
-    k["proc"].wait(10)
+    clean_exit(k["proc"])
     took = gone(at, [*names.values(), *still_open.values()], "kitty quit in the grace second", 6)
     print(f"ok  {mode}: kitty quits in the middle: the closed pane and the open one gone after {took:.2f} s", flush=True)
 
@@ -175,10 +180,13 @@ def run_all(main):
         for p in kitties:
             if p.poll() is None:
                 p.terminate()
-                p.wait(10)
-        for pid in mine:
-            if runs(pid):
-                os.kill(pid, signal.SIGKILL)
+        try:
+            for p in kitties:
+                clean_exit(p)
+        finally:
+            for pid in mine:
+                if runs(pid):
+                    os.kill(pid, signal.SIGKILL)
 
 
 if __name__ == "__main__":

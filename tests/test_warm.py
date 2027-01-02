@@ -323,6 +323,39 @@ class Kitty(unittest.TestCase):
         self.assertIsNone(self.rt.conn)
         self.assertEqual(self.theirs.recv(1), b"", "the old parent would wait for ever")
 
+    def test_a_stuck_startup_is_released(self):
+        self.rt.deadline = time.monotonic() - 1
+        self.assertFalse(W.ready())
+        self.assertIsNone(self.rt.conn)
+        self.assertEqual(self.theirs.recv(1), b"")
+
+    def test_truncated_pid_is_not_a_child(self):
+        self.theirs.send(W.READY + bytes([7]))
+        self.theirs.shutdown(socket.SHUT_WR)
+        fd = W.fork(self.child)
+        if fd is not None:
+            for part in (fd, self.child.child_fd, self.child.terminal_ready_fd):
+                os.close(part)
+        self.assertIsNone(fd)
+        self.assertIsNone(self.rt.conn)
+
+    def test_only_load_time_settings_go_to_the_waiting_program(self):
+        with patch.object(W, "_env", lambda: {"REX_TOKEN": "private", "KITTYMUX_TARGET": "unix:/one", "KITTYMUX_STATE": "/state",
+                                             "KIRX_SECRET": "private", "HOME_EXTRA": "private", "LANG": "C"}):
+            self.assertEqual(W.shared(), {"KITTYMUX_STATE": "/state", "LANG": "C"})
+
+    def test_an_upgrade_preserving_size_and_mtime_changes_the_parent(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(W, "HERE", folder):
+            name = os.path.join(folder, "one.py")
+            with open(name, "w") as f:
+                f.write("1")
+            old, when = W.stamp(), os.stat(name).st_mtime_ns
+            os.rename(name, name + ".old")
+            with open(name, "w") as f:
+                f.write("2")
+            os.utime(name, ns=(when, when))
+            self.assertNotEqual(W.stamp(), old)
+
     def test_the_answer_makes_it_kittys_child(self):
         self.theirs.send(W.READY + (4321).to_bytes(4, "little"))
         tell = W.fork(self.child)

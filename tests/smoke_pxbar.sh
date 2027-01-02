@@ -12,18 +12,23 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-pxbar.XXXXXX"); CFG=$T/cfg STATE=$T/state SOC
 export KITTY_CACHE_DIRECTORY=$T/cache    # not ~/.cache/kitty: a size remembered there (18860 px tall) broke the pixel bar
 mkdir -p "$CFG" "$STATE" "$T/work" && chmod 700 "$STATE"
 XPID="" KPID=""
-cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
+# shellcheck source=tests/others.sh
+source "$HOME_DIR/tests/others.sh"
+others_before
+cleanup() {
+  local status=$?
+  if [ -n "$KPID" ]; then stop_test_kitty "$KPID" || status=1; fi
+  [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+  rm -rf "$T"
+  others_same || status=1
+  exit "$status"
+}
 trap cleanup EXIT
-# tripwire: every OTHER kitty's window count, taken before this rig's kitty exists; checked on PASS and on FAIL alike
-others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty*; do [ -S "$s" ] && [ "$s" != "${SOCK#unix:}" ] && kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json
-try: print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))
-except Exception: print("?")'; done | tr '\n' ' '; }
-OTHERS_BEFORE=$(others)
-tripwire() { [ "$(others)" = "$OTHERS_BEFORE" ] || { echo "FAIL: this rig changed the windows of ANOTHER kitty on this machine (before: $OTHERS_BEFORE after: $(others))"; return 1; }; }
-fail() { echo "FAIL: $*"; [ -s "$STATE/tab_bar-error.log" ] && tail -20 "$STATE/tab_bar-error.log"; tripwire; exit 1; }
-for n in $(seq 201 239); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
-Xvfb "$DISP" -screen 0 1400x900x24 >/dev/null 2>&1 & XPID=$!
-sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
+fail() { echo "FAIL: $*"; [ -s "$STATE/tab_bar-error.log" ] && tail -20 "$STATE/tab_bar-error.log"; exit 1; }
+bash "$HOME_DIR/tests/xvfb.sh" -noreset -screen 0 1400x900x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep .1; done
+[ -s "$T/display" ] || { echo "SKIP: Xvfb would not start"; exit 0; }
+DISP=:$(cat "$T/display")
 for f in "$HOME_DIR"/python/tab_bar.py "$HOME_DIR"/python/kittymux_*.py; do ln -s "$f" "$CFG/$(basename "$f")"; done
 printf 'window_padding_width 10\nconfirm_os_window_close 0\nallow_remote_control socket-only\ninclude %s/kittymux.conf\nwatcher %s/python/pane-state.py\ntab_bar_edge left\ntab_bar_min_tabs 1\ngeninclude %s/python/kittymux_layout.py\n' \
   "$HOME_DIR" "$HOME_DIR" "$HOME_DIR" > "$CFG/kitty.conf"
@@ -45,7 +50,7 @@ cd $T/work
 launch sh
 focus_tab 0
 S
-env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
+env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 HOME=$T KITTY_CACHE_DIRECTORY=$T/cache DISPLAY=$DISP \
   KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_SOCKET_DIRS=$T KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=on \
   kitty -o linux_display_server=x11 --class kmx-pxbar --listen-on "$SOCK" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 240); do [ -S "$T/sock" ] && break; sleep 0.25; done
@@ -212,6 +217,5 @@ wait "$KPID" 2>/dev/null; rc=$?; KPID=""
 grep -q "cairo-hash\|Assertion" "$T/k.log" && fail "kitty aborted on quit ($(grep -m1 Assertion "$T/k.log"))"
 [ "$rc" -lt 128 ] || fail "kitty died on quit with signal $((rc - 128))"
 echo "  ok   kitty quits cleanly (no cairo assertion, exit $rc)"
-tripwire || exit 1
 echo "  ok   no other kitty on this machine was touched"
 echo "PASS: the pixel tab bar maps clicks to the rows it draws, its close cross closes (busy agents ask first), and kitty quits cleanly"

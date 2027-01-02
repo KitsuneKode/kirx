@@ -19,7 +19,8 @@ XPID="" KPID="" GPID=""
 cleanup() {
   local status=$?
   if [ -n "${OTHERS_BEFORE+x}" ]; then others_same || status=1; fi
-  for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
+  if [ -n "$KPID" ]; then stop_test_kitty "$KPID" || status=1; fi
+  for p in $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
   # What kitty started may outlive it for a moment and still write into $T (bytecode, state): wait for those, then stop a stuck one.
   for n in $(seq 50); do
     local left; left=$(grep -lzsF "PYTHONPYCACHEPREFIX=$T/" /proc/[0-9]*/environ | cut -d/ -f3)
@@ -267,7 +268,7 @@ SOCK=unix:$T/run/mykitty-$KPID
 for _ in $(seq 200); do [ -S "${SOCK#unix:}" ] && break; sleep 0.1; done
 [ -S "${SOCK#unix:}" ] || fail "kitty never opened its socket"
 }
-stop() { kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; KPID=""; }
+stop() { local pid=$KPID; KPID=""; stop_test_kitty "$pid" || exit 1; }
 X() { DISPLAY=$DISP xdotool "$@"; }
 K() { kitty @ --to "$SOCK" "$@"; }
 win() { X search --class kl-look 2>/dev/null | head -1; }

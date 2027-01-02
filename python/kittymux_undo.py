@@ -196,7 +196,7 @@ def undo(boss, number: int = 0, tm=None) -> bool:
     every = kept()
     here = [e for e in every if tm is not None and e.os_window == tm.os_window_id]
     entry = next((e for e in every if e.number == number), None) if number else next(iter(here + every), None)
-    if entry is None:
+    if entry is None or entry.until <= time.monotonic():
         return False
     tm = boss.os_window_map.get(entry.os_window)
     if tm is None:
@@ -274,6 +274,8 @@ def _alive(entry):
 # ── ending ────────────────────────────────────────────────────────────────────
 def expire(timer_id=None) -> None:
     from kitty.fast_data_types import get_boss
+    if timer_id is not None and timer_id != _RT.timer:
+        return
     _RT.timer = None
     boss, now = get_boss(), time.monotonic()
     for entry in [e for e in _RT.kept if not e.ending and e.until <= now + .05]:
@@ -301,14 +303,23 @@ def leaving(boss, os_window_id: int = 0) -> list:
                 w.os_window_id = 0               # or kitty forgets it with the others of that OS window, and nobody hears of its end
             if not e.ending:
                 _end(boss, e)
-        _changed(boss)
+        # on_os_window_closed runs after GLFW freed the native handle, before kitty
+        # removes its manager. Even one bar refresh here can call glfwGetWindowSize.
+        _changed(None)
     return [w for e in gone for w in e.windows]
 
 
 def _watch(windows, on: bool) -> None:
     """Hear of the end of a program out of sight (`Window.actions_on_removal`; kitty itself finds no tab to take it out of)."""
+    import kittymux_scan as scan
     for w in windows:
+        w._kirx_closed = on
         w.actions_on_removal[:] = [a for a in w.actions_on_removal if getattr(a, "__name__", "") != "_gone"] + ([_gone] if on else [])
+        wid = str(w.id)
+        if on and (wid in scan._RT.verdicts or wid in getattr(scan._RT, "unread", ())):
+            scan._ack_window(wid, auto=True)
+            for name in ("unread", "unread_here"):
+                getattr(scan._RT, name, set()).discard(wid)
 
 
 def _gone(window) -> None:
@@ -334,7 +345,7 @@ def _let_go(boss, entry, window) -> None:
         attach_window(osw, passing, window.id)
         remove_window(osw, passing, window.id)
         remove_tab(osw, passing)
-    if not [w for w in entry.windows if not getattr(w, "_kirx_above", False)]:
+    if not any(getattr(w, "overlay_parent", None) is None for w in entry.windows):
         for w in entry.windows:
             boss.mark_window_for_close(w)
         entry.ending = True
@@ -354,6 +365,8 @@ def _changed(boss) -> None:
     if rows:
         _RT.timer = kittymux_timers.add(__name__, "expire", max(.05, min(e.until for e in rows) - time.monotonic()), False)
     _write(rows)
+    if boss is None:
+        return
     try:
         import kittymux_scan
         for tm in boss.os_window_map.values():
@@ -399,7 +412,7 @@ def _write(rows) -> None:
         off = time.time() - time.monotonic()
         os.makedirs(sdir, mode=0o700, exist_ok=True)
         with os.fdopen(os.open(name + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
-            json.dump({"v": 1, "closed": [{"id": e.number, "what": e.what, "name": e.name, "agent": e.agent, "until": round(e.until + off)} for e in rows]}, f)
+            json.dump({"v": 1, "closed": [{"id": e.number, "what": e.what, "name": e.name, "agent": e.agent, "until": e.until + off} for e in rows]}, f)
         os.replace(name + ".new", name)
     except FileNotFoundError:
         pass

@@ -44,6 +44,8 @@ def reopen(argv: list[str]) -> int:
         if bring_back(own, closed["id"]):
             print(f"{OK} {closed['name']} is back")
             return 0
+        print("kirx reopen: that pane is no longer available to undo", file=sys.stderr)
+        return 1
     rows = _reopenable(now)
     target = next((e for e in rows if e["key"] == keys[0]), None) if keys else (rows[0] if rows else None)
     if target is None:

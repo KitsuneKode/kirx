@@ -20,5 +20,5 @@ for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep .1; done
 DISP=:$(cat "$T/display")
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa \
   LIBGL_ALWAYS_SOFTWARE=1 DISPLAY="$DISP" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent python3 "$HOME_DIR/tests/undo_rig.py" tree "$T" \
-  || { grep -v glfw "$T/kirx/log" | tail -25; echo "FAIL: what was closed did not come back as it was, or did not end when it should"; exit 1; }
+  || { grep -Eh "Fatal Python|File .*\.py|Segmentation|Traceback|Error:" "$T"/*/log | tail -45; echo "FAIL: what was closed did not come back as it was, or did not end when it should"; exit 1; }
 echo "PASS: undo close brings the same program back to the same place, and ends what nobody wants back"

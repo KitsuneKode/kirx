@@ -21,17 +21,20 @@ import json
 import os
 import socket
 import sys
+import time
 import types
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 KIT = os.path.join(HERE, "palette-kit.py")
 IDLE_S = 300.0
 READY, ASK = b"r", b"c"
+LOAD_S = 10.0
 ANSWER_S = .1
 AFTER_START = 2.0                # seconds after the sidebar's first load: the window comes first
 AFTER_CARD = 0.6                 # and after a card that had to start the ordinary way: it draws first
-ENV = ("KITTYMUX_", "KIRX_", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "REX_", "XDG_CONFIG_", "XDG_DATA_", "XDG_STATE_", "XDG_CACHE_", "XDG_RUNTIME_DIR",
-       "HOME", "SHELL", "LANG", "LC_", "FONTCONFIG_", "PYTHON", "PYGI_", "GI_", "LD_LIBRARY_PATH")       # what a module may read while it is loaded
+ENV = ("KITTYMUX_STATE", "KITTYMUX_READY_S", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
+       "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "HOME", "SHELL", "LANG", "LANGUAGE",
+       "FONTCONFIG_FILE", "FONTCONFIG_PATH", "PYTHONPYCACHEPREFIX", "PYTHONPATH", "PYTHONHOME", "GI_TYPELIB_PATH", "LD_LIBRARY_PATH")
 MODULES = ("kittymux_cardpx", "kittymux_above", "kittymux_tabsnap", "kittymux_pick", "kittymux_sockets", "kittymux_ports", "kittymux_away")
 _RT = sys.modules.setdefault("_kittymux_warm_rt", types.SimpleNamespace(conn=None, name="", ready=False, timer=None, code=None))
 
@@ -40,7 +43,12 @@ _RT = sys.modules.setdefault("_kittymux_warm_rt", types.SimpleNamespace(conn=Non
 def stamp() -> tuple:
     """What the running code was: any change to a kirX python file makes another one."""
     with os.scandir(HERE) as entries:
-        return tuple(sorted((e.name, e.stat().st_mtime_ns, e.stat().st_size) for e in entries if e.name.endswith(".py")))
+        files = []
+        for entry in entries:
+            if entry.name.endswith(".py"):
+                st = entry.stat()
+                files.append((entry.name, st.st_dev, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size))
+        return tuple(sorted(files))
 
 
 def name() -> str:
@@ -52,7 +60,7 @@ def name() -> str:
 
 def shared() -> dict:
     """The parent's whole environment: nothing of one kitty reaches another's card that is not the same in both, for all of it is in the name."""
-    return {k: v for k, v in _env().items() if k.startswith(ENV)}
+    return {k: v for k, v in _env().items() if k in ENV or k.startswith("LC_")}
 
 
 def _env() -> dict:
@@ -77,6 +85,8 @@ def keep(delay: float = AFTER_START) -> None:
 
 def _start(timer_id=None) -> None:
     """Connect to the parent another kitty started, or start it. A connection is also what keeps it alive."""
+    if timer_id is not None and timer_id != _RT.timer:
+        return
     _RT.timer = None
     if _RT.conn is not None or not wanted():
         return
@@ -91,6 +101,7 @@ def _start(timer_id=None) -> None:
         conn.close()
         conn = _spawn(_RT.name)
     _RT.conn = conn
+    _RT.deadline = time.monotonic() + LOAD_S
 
 
 def _spawn(address: str):
@@ -128,7 +139,9 @@ def ready() -> bool:
         try:
             _RT.ready = _RT.conn.recv(1) == READY
         except BlockingIOError:
-            return False                         # still loading: it will be there for the next card
+            if time.monotonic() >= getattr(_RT, "deadline", float("inf")):
+                drop()                           # a parent stuck during startup must not pin every future opening
+            return False
         except OSError:
             pass
         if not _RT.ready:
@@ -150,13 +163,15 @@ def fork(child) -> int | None:
     try:
         _RT.conn.settimeout(ANSWER_S)
         socket.send_fds(_RT.conn, [ASK], given)
-        pid = int.from_bytes(_RT.conn.recv(4), "little")
+        reply = _RT.conn.recv(4)
+        if len(reply) == 4:
+            pid = int.from_bytes(reply, "little", signed=True)
         _RT.conn.setblocking(False)
     except OSError:
         pass
     os.close(slave)
     os.close(words)
-    if not pid:                                  # gone, or too busy: an answer that comes later must not be taken for the next one's
+    if pid <= 1:                                 # gone, or too busy: an answer that comes later must not be taken for the next one's
         os.close(master)
         os.close(tell)
         drop()
@@ -189,13 +204,14 @@ def run(boss, origin, kit: str, words: tuple):
     try:
         with _compiled():
             overlay = boss.run_kitten_with_metadata(kit, window=origin, input_data=b"", args=words)
+        if overlay and tell:
+            overlay._kirx_page = words[words.index("--page") + 1] if "--page" in words else None
+            send(overlay, tell[0], listing(boss) if "--page" not in words or overlay._kirx_page == "palette" else None)
+            tell.clear()                         # thread_write owns it now
     finally:
         Child.fork = original
-    if overlay and tell:
-        overlay._kirx_page = words[words.index("--page") + 1] if "--page" in words else None     # its command line does not say
-        send(overlay, tell.pop(), listing(boss) if "--page" not in words or overlay._kirx_page == "palette" else None)
-    for fd in tell:
-        os.close(fd)                             # the copy reads nothing and ends
+        for fd in tell:
+            os.close(fd)                         # a failed launch must release the waiting copy
     keep(AFTER_CARD)
     return overlay
 

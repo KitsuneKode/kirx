@@ -121,3 +121,70 @@ until(lambda s: s["right"] < start["right"], "did not become compact")
 open_at((25, int(height) - 200), "Compact", "bar-compact")
 escape()
 print("ok  menu targets, keys, questions, cancellation, fold and focus")
+
+
+def kitty(*args):
+    return run("kitty", "@", "--to", sock, *args).strip()
+
+
+def windows():
+    return {w["id"]: w["pid"] for t in json.loads(kitty("ls"))[0]["tabs"] for w in t["windows"]}
+
+
+def row_of(wid):
+    tab_id = next(t["id"] for t in json.loads(kitty("ls"))[0]["tabs"] if any(w["id"] == wid for w in t["windows"]))
+    return next(t for t in state()["tabs"] if t["id"] == tab_id)
+
+
+def exercise(compact, split):
+    """No kitty threshold. A foreground program must still get kirX's question, then undo must return the same process."""
+    job = ["bash", "-c", "exec -a tail sleep 600"]
+    first = int(kitty("launch", "--type=tab", "--tab-title=logs", *job))
+    target = int(kitty("launch", "--location=vsplit", *job)) if split else first
+    before = windows()
+    for door in ("middle", "menu", "key", "cross"):
+        label = ("compact" if compact else "full") + (" split " if split else " single ") + door
+        info = until(lambda s: s["active"] == target and str(target) in s["cards"] and not s["menu"], label)
+        row = row_of(target)
+        if door == "middle":
+            x("mousemove", *row["row"], "click", 2)
+        elif door == "menu":
+            x("mousemove", *row["row"], "click", 3)
+            until(lambda s: "Close" in s["menu"].get("labels", ()), label)
+            x("key", "Up", "Return")
+        elif door == "key":
+            x("key", "ctrl+shift+q")
+        elif compact:  # A rail tile has no cross. Use the pane header's cross.
+            l, t, r, b = dict(info["cards"][str(target)][2])["close"]
+            x("mousemove", (l+r)//2, (t+b)//2, "click", 1)
+        else:
+            x("mousemove", *row["cross"], "click", 1)
+        until(lambda s: "Ends after 30 seconds" in str(s["menu"].get("said")), label)
+        assert windows().get(target) == before[target], label
+        x("key", "y")
+        until(lambda s: not s["menu"] and target not in windows(), label)
+        assert (first in windows()) == (split and compact and door == "cross"), label
+        x("key", "ctrl+alt+shift+BackSpace")
+        until(lambda s: windows() == before, "undo " + label)
+        print("ok ", label, flush=True)
+    kitty("close-tab", "--match", f"window_id:{first}")
+    until(lambda s: first not in windows(), "remove the fixture")
+
+
+# Remove a background target while its menu still holds the keyboard.
+victim = int(kitty("launch", "--type=tab", "--keep-focus", "sleep", "600"))
+until(lambda s: len(s["tabs"]) > len(start["tabs"]), "missing temporary row")
+x("mousemove", *row_of(victim)["row"], "click", 3)
+until(lambda s: "Close" in s["menu"].get("labels", ()), "no menu on temporary row")
+kitty("close-tab", "--match", f"window_id:{victim}")
+until(lambda s: victim not in windows(), "stale target stayed")
+if state()["menu"]:
+    x("key", "Up", "Return")
+until(lambda s: not s["menu"] and s["active"] == start["active"], "stale menu acted on a neighbour")
+
+for compact in (True, False):
+    if not compact:
+        x("mousemove", 22, 22, "click", 1)
+        until(lambda s: s["right"] == start["right"], "did not leave compact")
+    for split in (False, True):
+        exercise(compact, split)

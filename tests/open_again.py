@@ -178,7 +178,7 @@ def check():
         parent = two_at_once(more, parent)
     finally:
         more.terminate()
-        more.wait(10)
+        assert more.wait(10) == 0, f"second kitty exited {more.returncode}"
     os.kill(parent, 9)                                       # the next card starts the ordinary way, and another one waits afterwards
     key(CHORD)
     until("no card without the waiting program", is_open, 8)
@@ -266,7 +266,7 @@ def memory():
     finally:
         for p in more:
             p.terminate()
-            p.wait(10)
+            assert p.wait(10) == 0, f"test kitty exited {p.returncode}"
 
 
 if __name__ == "__main__":

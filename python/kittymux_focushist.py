@@ -267,7 +267,7 @@ def on_close(boss, window, data) -> None:
         if _chrome(window):
             return
         tab = window.tabref() if callable(getattr(window, "tabref", None)) else None
-        near = next((w.id for w in (tab.windows if tab is not None else []) if w.id != wid and not _chrome(w)), None) if tab is not None else None
+        near = next((w.id for w in (tab.windows if tab is not None else []) if w.id != wid and not getattr(w, "_kirx_closed", False) and not _chrome(w)), None) if tab is not None else None
         uv = getattr(window, "user_vars", None) or {}
         rec = {"cwd": _cwd_of(window) or remembered, "tab": getattr(tab, "id", None), "os": getattr(window, "os_window_id", None),
                "near": near, "title": str(getattr(window, "title", "") or "")[:120],
@@ -314,7 +314,7 @@ def install() -> None:
 def _alive(boss):
     def ok(wid: int) -> bool:
         w = boss.window_id_map.get(wid)
-        return w is not None and not getattr(w, "destroyed", False) and not _chrome(w)
+        return w is not None and not getattr(w, "destroyed", False) and not getattr(w, "_kirx_closed", False) and not _chrome(w)
     return ok
 
 

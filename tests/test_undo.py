@@ -68,6 +68,49 @@ class Keeping(unittest.TestCase):
         self.tm.tabs += [self.a, self.b]
         self.boss = Boss(self.tm)
 
+    def test_expired_before_the_timer_fires_cannot_return(self):
+        U.close_tab(self.boss, self.b)
+        entry, = U.kept()
+        entry.until = time.monotonic() - 1
+        with patch.object(U, "_show_tab") as show:
+            self.assertFalse(U.undo(self.boss, entry.number))
+            show.assert_not_called()
+
+    def test_cli_needs_confirmation_for_this_specific_undo(self):
+        from kirx_cli import undo
+        with patch.object(undo, "kept", return_value=[]), patch.object(undo, "_run", return_value=(0, "")):
+            self.assertFalse(undo.bring_back("unix:/test", 7))
+
+    def test_hidden_pane_is_not_a_focus_target_or_an_alert_source(self):
+        import kittymux_focushist as focus
+        import kittymux_scan as scan
+        w = self.b[0]
+        self.boss.window_id_map = {w.id: w}
+        with patch.object(scan._RT, "unread", {str(w.id)}, create=True), patch.object(scan, "_ack_window") as ack, patch.object(scan, "scan_window", return_value=False) as probe:
+            U.close_tab(self.boss, self.b)
+            scan.poke(w)
+            probe.assert_not_called()
+            self.assertFalse(focus._alive(self.boss)(w.id))
+            self.assertTrue(scan._on_agent_notification(types.SimpleNamespace(channel_id=w.id)))
+            ack.assert_called_once_with(str(w.id), auto=True)
+            with patch.object(U, "_show_tab"):
+                self.assertTrue(U.undo(self.boss))
+                self.assertTrue(focus._alive(self.boss)(w.id))
+
+    def test_a_hidden_limit_is_not_published_or_lost(self):
+        import kittymux_scan as scan
+        verdicts = {"3": {"state": "limited", "reset_at": 500}, "2": {"state": "working"}}
+        with tempfile.TemporaryDirectory() as folder, patch.object(scan, "state_dir", return_value=folder), \
+                patch.object(scan._RT, "verdicts", verdicts), patch.object(scan, "_ack_window"), \
+                patch.object(scan._RT, "last_sig", ""), patch.object(scan._RT, "last_write", 0):
+            U.close_tab(self.boss, self.b)
+            scan._flush(100, force=True)
+            self.assertEqual(set(json.loads(Path(scan.scan_path()).read_text())), {"2"})
+            with patch.object(U, "_show_tab"):
+                self.assertTrue(U.undo(self.boss))
+            scan._flush(101, force=True)
+            self.assertEqual(json.loads(Path(scan.scan_path()).read_text())["3"]["reset_at"], 500)
+
     def test_a_tab_and_a_pane_are_kept(self):
         U.close_pane(self.boss, self.a[1])
         U.close_tab(self.boss, self.b)
@@ -118,7 +161,9 @@ class Keeping(unittest.TestCase):
         other.tabs += [Tab(other, Window(20)), Tab(other, Window(21))]
         self.boss.os_window_map[2] = other
         U.close_tab(self.boss, other.tabs[0])
-        self.assertEqual([w.id for w in U.leaving(self.boss, 2)], [20])
+        with patch.object(U, "_changed") as changed:
+            self.assertEqual([w.id for w in U.leaving(self.boss, 2)], [20])
+            changed.assert_called_once_with(None)  # update timer and file only, never redraw a destroyed GLFW window
         self.assertEqual(self.boss.closed, [20])
         self.rt.kept[0].until = time.monotonic() - 1
         with patch.dict(sys.modules, {"kitty.fast_data_types": types.SimpleNamespace(get_boss=lambda: self.boss), "kitty": types.SimpleNamespace()}):

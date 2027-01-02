@@ -160,11 +160,39 @@ def reason(states: dict, ids) -> str:
     return f"{who or 'An agent'} {DOING.get(state, 'is busy')}" + (f", and {len(ids) - 1} more." if len(ids) > 1 else ".")
 
 
+def deadline(boss, tabs=(), pane=None) -> str:
+    """Only promise time for undo where the close actually keeps the program."""
+    import kittymux_undo as undo
+    stay = undo.seconds()
+    if not stay:
+        return ""
+    if pane is not None:
+        tab = pane.tabref() if hasattr(pane, "tabref") else None
+        if tab is None or getattr(pane, "overlay_parent", None) is not None:
+            return ""
+        tabs = [tab]
+        if len(tab.windows.groups) == 1:
+            pane = None
+    for tab in tabs:
+        tm = tab.tab_manager_ref() if hasattr(tab, "tab_manager_ref") else None
+        if tm is None or (pane is None and len(tm.tabs) <= len(tabs)) or not undo._may(boss, tm, tab, pane):
+            return ""
+    if not tabs:
+        return ""
+    duration = "1 minute" if stay == 60 else f"{stay // 60} minutes" if stay >= 60 else f"{stay:g} seconds"
+    return f"Ends after {duration} unless undone." if len(tabs) == 1 else f"Jobs end after {duration} unless undone."
+
+
+def explain(line, delay):
+    return f"{line}\n{delay}" if delay else line
+
+
 def busy(boss, windows, active, tab: int, states: dict, ids, again: str, then) -> bool:
     """Ask before these panes close (kittymux_closerule decided that), with the reason. `tab`: the id of the tab it would close, 0
     for a pane. `then()` runs on a yes; `again` is the close key, and pressing it once more is one. False when the card cannot show."""
     title = words(describe(windows, active), "tab" if tab else "pane")[0]
-    return question(boss, boss.active_window, title, reason(states, ids), "Close", lambda ok: then() if ok else None, "no", again, tab) is not None
+    delay = deadline(boss, [boss.tab_for_id(tab)]) if tab else deadline(boss, pane=active)
+    return question(boss, boss.active_window, title, explain(reason(states, ids), delay), "Close", lambda ok: then() if ok else None, "no", again, tab) is not None
 
 
 def ask_close(boss, tab_ids, anchor_rect=None, again: str = "click ×", always: bool = False, *, batch: str = "", menu: bool = False) -> None:
@@ -194,6 +222,7 @@ def _one(boss, tab, again: str, always: bool) -> None:
     states, ids = rule.check(wins, mode)
     if always and not ids:
         title, line = words(describe(wins, tab.active_window))
+        line = explain(line, deadline(boss, [tab]))
         boss.confirm(Ask(f"{title} {line}", title, line, tab=tab.id), lambda ok, *_: undo.close_tab(boss, tab) if ok else None, window=boss.active_window, title=title)
         return
     if guard.decide("tab", tab.id, ids) == "close":
@@ -206,11 +235,12 @@ def _one(boss, tab, again: str, always: bool) -> None:
     import kittymux_timers
     state, who = states[str(ids[0])]
     line = guard.question(who, state, again, "tab", len(ids) - 1)
+    delay = deadline(boss, [tab])
     if kittymux_pxbar.rail(tab.os_window_id):            # the compact bar has no room for a line: kitty's own question, not silence
         guard.clear()
-        boss.confirm(line.split(" · ")[0], lambda ok, *_: undo.close_tab(boss, tab) if ok else None, window=boss.active_window, title="Close a busy agent?")
+        boss.confirm(explain(line.split(" · ")[0], delay), lambda ok, *_: undo.close_tab(boss, tab) if ok else None, window=boss.active_window, title="Close a busy agent?")
         return
-    guard.set_text(line, guard.short(again))
+    guard.set_text(f"{line} · {delay}" if delay else line, guard.short(again))
     guard.refresh(boss, ids)
     kittymux_timers.add("kittymux_closeguard", "lapse", guard.CONFIRM_S + 0.05, False)
 
@@ -319,6 +349,7 @@ def _many(boss, tabs, always: bool, batch="") -> None:
         line = _batch_line(states, ids) if ids else words(describe(wins), "window", len(tabs))[1]
     else:
         line = reason(states, ids) if ids else words(describe(wins), "window", len(tabs))[1]
+    line = explain(line, deadline(boss, tabs))
     boss.confirm(Ask(f"{title} {line}", title, line), close, window=boss.active_window, title=title, confirm_on_accept=not batch)
 
 
@@ -384,6 +415,11 @@ def wrap_confirm(original):
         try:
             what = getattr(callback, "__name__", "")
             said = (msg.title, msg.line) if isinstance(msg, Ask) else about(boss, callback, args)
+            if said and not isinstance(msg, Ask) and what not in WHOLE:
+                delay = (deadline(boss, [boss.tab_for_id(args[0])]) if what == "handle_close_tab_confirmation"
+                         else deadline(boss, pane=boss.window_id_map.get(args[0])))
+                said = said[0], explain(said[1], delay)
+                msg = explain(msg, delay)
             if said:
                 def answer(ok):
                     callback(confirm_on_cancel if ok is None else ok, *args)

@@ -16,6 +16,9 @@ class Win:
 
 
 class Tab(list):
+    def tab_manager_ref(self):
+        return None  # no undo storage in this fixture
+
     def __init__(self, tid, wins):
         super().__init__(Win(w) for w in wins)
         self.id = tid

@@ -16,16 +16,10 @@ def kept(sock) -> list[dict]:
 
 
 def bring_back(sock, number: int) -> bool:
-    """Ask that kitty for one, and look: it is out of the list when it came back."""
+    """Only the request that restored this entry may report success. Expiry also removes it from the list."""
     kit = os.path.join(HOME_DIR, "python", "focus-kit.py")
-    if _run(["kitty", "@", "--to", sock, "action", "kitten", kit, "undo", str(number)], 6)[0] != 0:
-        return False
-    until = time.monotonic() + 2
-    while time.monotonic() < until:
-        if not any(r["id"] == number for r in kept(sock)):
-            return True
-        time.sleep(.03)
-    return False
+    status, reply = _run(["kitty", "@", "--to", sock, "kitten", kit, "undo", str(number)], 6)
+    return status == 0 and reply.strip() == str(number)
 
 
 def undo_cmd(argv: list[str]) -> int:

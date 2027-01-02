@@ -58,6 +58,31 @@ def cli(k, *args):
                           env={**k["env"], "KITTY_LISTEN_ON": k["sock"], "KITTY_PID": str(k["proc"].pid)})
 
 
+def os_windows():
+    """Closing an OS window must never redraw a destroyed native window, even when the last tab is still present."""
+    for keep in (False, True):
+        k = R.start("held" if keep else "plain", True, "tab_bar_edge left\ntab_bar_min_tabs 1\n", {"KITTYMUX_PXBAR": "on"})
+        (k["state"] / "closeguard-off").touch()
+        until("no sidebar in close test", lambda: probe(k)["drawn"])
+        other = rc(k, "launch", "--type=os-window", "sh")
+        until("second OS window", lambda: len(ls(k)) == 2)
+        for wid in (other, "1"):
+            if keep:
+                job = rc(k, "launch", "--type=tab", "--match", f"id:{wid}", "sleep", "600")
+                pid = pid_of(k, job)
+                close(k, "tab", job)
+                assert runs(pid) and probe(k)["kept"]
+            rc(k, "action", "--match", f"id:{wid}", "close_os_window")
+            if wid == other:
+                until("first window must survive", lambda: len(ls(k)) == 1 and tabs(k)[0][2] == [1])
+                assert not probe(k)["kept"]
+            else:
+                R.clean_exit(k["proc"])
+            if keep:
+                gone(time.monotonic(), [pid], "kept pane outlived its OS window", 4)
+            print(f"ok  OS window closed cleanly (last={wid == '1'}, kept={keep})", flush=True)
+
+
 def main():
     k = R.start("kirx", True, "tab_bar_edge left\ntab_bar_min_tabs 1\n", {"KITTYMUX_PXBAR": "on"})
     (k["state"] / "closeguard-off").touch()                # the questions have a rig of their own (smoke_ask)
@@ -73,6 +98,23 @@ def main():
     gone(R.close(k, wid), [pid], "a pane closed by kitty @", 2)
     assert not probe(k)["kept"]
     print("ok  control: closed by `kitty @`, the program ends and nothing is kept", flush=True)
+
+    # The saved layout excludes closed tabs. Two CLI callers cannot both win the same entry.
+    from concurrent.futures import ThreadPoolExecutor
+    wid = rc(k, "launch", "--type=tab", "--tab-title", "undo-fixture", "sleep", "600")
+    pid = pid_of(k, wid)
+    assert probe(k, "saved"), "the session control never contained the tab"
+    close(k, "tab", wid)
+    assert not probe(k, "saved"), "a closed tab would reopen from a saved session"
+    number = str(probe(k)["kept"][0][0])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda n: cli(k, n).returncode, [number, number]))
+    assert sorted(results) == [0, 1] and pid_of(k, wid) == pid and probe(k, "saved"), results
+    close(k, "tab", wid)
+    assert cli(k, number).returncode == 1, "an old undo restored a later close"
+    undo(k, wid)
+    gone(R.close(k, wid), [pid], "fixture removed", 3)
+    print("ok  saved layout, simultaneous undo and a second close", flush=True)
 
     # one pane of three, with its own share of the room
     a = rc(k, "launch", "--type=tab", "--tab-title", "work", "sh")
@@ -196,12 +238,13 @@ def main():
     # quit
     rc(k, "action", "quit")
     gone(time.monotonic(), pids, "kitty quit", 4)
-    k["proc"].wait(10)
+    R.clean_exit(k["proc"])
     assert not file.exists()
     print("ok  kitty quits: nothing it kept runs on", flush=True)
     bad = [line for line in (R.home / "kirx/log").read_text().splitlines() if "Traceback" in line or "kirx undo" in line]
     assert not bad, (R.home / "kirx/log").read_text()[-3000:]
     _ = first, last
+    os_windows()
 
 
 if __name__ == "__main__":

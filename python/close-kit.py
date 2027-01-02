@@ -191,15 +191,16 @@ def handle_result(args, answer, target_window_id, boss):
         first = str(busy[0])
         state, who = states[first]
         line = guard.question(who, state, chord, what, len(busy) - 1)
+        delay = kittymux_ask.deadline(boss, [tab]) if what == "tab" else kittymux_ask.deadline(boss, pane=window)
         if not _can_ask_inline(boss, busy):
             guard.clear()                        # no title bar to ask on: kitty's own confirmation is the honest fallback (kittymux_ask)
             from kittymux_ask import Ask
             plain = line.split(" · ")[0]
             title, _, doing = plain.partition("? ")
-            boss.confirm(Ask(plain, title + "?", doing[:1].upper() + doing[1:] + "."), lambda ok, *_: ok and _close(boss, what, window, tab, answered=True), window=window,
+            boss.confirm(Ask(kittymux_ask.explain(plain, delay), title + "?", kittymux_ask.explain(doing.capitalize() + ".", delay)), lambda ok, *_: ok and _close(boss, what, window, tab, answered=True), window=window,
                          title="Close a busy agent?")
             return
-        guard.set_text(line, guard.short(chord))
+        guard.set_text(f"{line} · {delay}" if delay else line, guard.short(chord))
         guard.refresh(boss, busy)
         import kittymux_timers
         kittymux_timers.add("kittymux_closeguard", "lapse", guard.CONFIRM_S + 0.05, False)   # the question lapses on its own

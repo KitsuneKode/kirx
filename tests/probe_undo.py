@@ -10,7 +10,14 @@ def main(args):
 
 @result_handler(no_ui=True)
 def handle_result(args, answer, wid, boss):
+    import faulthandler
+    faulthandler.enable()
     import kittymux_undo as U
+    if args[1] == "saved":
+        from kitty.session import default_save_as_session_opts
+        opts = default_save_as_session_opts()
+        opts.match = ""
+        return json.dumps(any("undo-fixture" in line for line in boss.serialize_state_as_session(ser_opts=opts)))
     if args[1] == "seconds":
         U.SECONDS["30s"] = float(args[2])
         return ""

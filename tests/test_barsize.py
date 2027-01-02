@@ -206,13 +206,20 @@ class BarsizeTests(unittest.TestCase):
         self.tm.set_active_tab.assert_not_called()
         self.assertIsNone(self.rt.tap)
 
-    def test_a_middle_click_on_an_agent_tab_is_swallowed_but_a_plain_tab_is_not(self):
+    def test_middle_click_uses_the_close_rule_even_without_an_agent(self):
         self.rt.__dict__.setdefault("tap", None)
         scan = types.SimpleNamespace(verdicts={"22": {"state": "working"}})
-        with patch.dict(sys.modules, {"_kittymux_scan_rt": scan}):
-            self.assertTrue(self.m._tap_before(self.tm, 10, 150, 2, 1))      # tab 2 runs an agent
-            self.assertFalse(self.m._tap_before(self.tm, 10, 50, 2, 1))      # tab 1 does not
-            self.assertFalse(self.m._tap_before(self.tm, 10, 150, 0, 1))     # a left press is never swallowed
+        with patch.dict(sys.modules, {"_kittymux_scan_rt": scan}), patch("kittymux_ask.ask_close") as ask:
+            for y, tid, always in ((150, 2, True), (50, 1, False)):
+                self.assertTrue(self.m._tap_before(self.tm, 10, y, 2, 1))
+                ask.assert_not_called()
+                self.assertTrue(self.m._tap_before(self.tm, 10, y, 2, 0))
+                ask.assert_called_once_with(self.boss, [tid], always=always, again="middle-click")
+                ask.reset_mock()
+            self.m._tap_before(self.tm, 10, 150, 2, 1)
+            self.m._tap_before(self.tm, 10, 50, 2, 0)
+            ask.assert_not_called()
+            self.assertFalse(self.m._tap_before(self.tm, 10, 150, 0, 1))
 
     def test_debug_log_is_size_capped(self):
         import tempfile
