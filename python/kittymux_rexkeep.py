@@ -1,8 +1,8 @@
 """The process that keeps one link to a machine behind ssh. kittymux_rexssh starts it, one per machine.
 
 It has one ssh connection and, inside it, one control connection to the Rex server there. Commands share that one (rexssh.Line).
-From its events it writes down what is running there, for the sidebar and the palette. It notices silence, and
-lets the machine go when nobody uses it."""
+From its events it writes down what is running there, for the sidebar and the palette, and tells the inbox about agents that wait
+for you, also when no pane shows them. It notices silence, and lets the machine go when nobody uses it."""
 import collections
 import fcntl
 import json
