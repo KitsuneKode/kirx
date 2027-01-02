@@ -26,8 +26,8 @@ if git -C "$DIR" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "  git: ${branch}  ${status} changed"
 fi
 
-if [[ -f "$DIR/package.json" ]] && command -v jq >/dev/null 2>&1; then
-    pkg_name="$(jq -r '.name // empty' "$DIR/package.json" 2>/dev/null || true)"
+if [[ -f "$DIR/package.json" ]]; then
+    pkg_name="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("name") or "")' < "$DIR/package.json" 2>/dev/null || true)"
     pkg_manager=""
     [[ -f "$DIR/bun.lockb" || -f "$DIR/bun.lock" ]] && pkg_manager="bun"
     [[ -f "$DIR/pnpm-lock.yaml" ]] && pkg_manager="pnpm"

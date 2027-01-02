@@ -21,7 +21,7 @@ static void capture(void) {
     get(GL_VIEWPORT, v);
     if (v[2] > 4096 || v[2] < 100 || v[3] < 80)
         return;
-    int above = getenv("KMX_ABOVE") && *getenv("KMX_ABOVE");
+    int above = (getenv("KMX_ABOVE") && *getenv("KMX_ABOVE")) || (getenv("KMX_SHIFT") && *getenv("KMX_SHIFT"));
     int rows = above ? v[3] : 80;
     if (rows > 4096)
         return;
