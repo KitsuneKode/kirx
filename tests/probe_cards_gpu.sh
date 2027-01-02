@@ -38,5 +38,12 @@ for device in "${devices[@]}"; do
     # At rest, where a person types. 12.0 and 7.2 ms measured; 15.7 with the outline in a pass of its own.
     awk '/Intel/ && $(NF-2)==200 && $(NF-1) > ($(NF-3)=="kittymux-pxbar" ? 8 : 13) {bad=1}
          END {if (bad) {print "FAIL: Intel four-pane timing"; exit 1}}' timing
+    # Every movement (kittymux_motion.py) 40 ms after its start, drawn without pauses, as kitty draws it. It is the same
+    # pass: a movement may take a quarter more than the picture at rest, which is drawn in turns with it.
+    echo "moving: renderer panes shader pause_ms median_ms rest_median_ms"
+    python3 "$root/tests/cards-gpu/moving.py" | while read -r name move; do
+        printf '%-6s' "$name"; CARDS_GPU_MOVE=$move ./gpu "$device" 4 kittymux-pxbar-cards 0
+    done | tee moving
+    awk '/Intel/ && $(NF-1) > 1.25 * $NF {print "FAIL: " $1 " takes too much longer than the picture at rest"; bad=1} END {exit bad}' moving
     for n in 1 8; do ./gpu "$device" "$n" kittymux-pxbar-cards 0; done
 done
