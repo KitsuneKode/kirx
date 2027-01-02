@@ -276,7 +276,7 @@ def _activity_icon(pt: dp.Painter, cx, cy, color):
 
 
 # ── text ─────────────────────────────────────────────────────────────────────
-def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
+def _faded(pt: dp.Painter, x, cy, text, size, color, room, *, fade: float = FADE, **kw) -> float:
     """Text that runs out of room fades instead of ending in dots; returns the width it took."""
     s, cr = pt.s, pt.cr
     lo = pt.layout(text, size, **kw)
@@ -287,7 +287,7 @@ def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
     cr.save()
     cr.rectangle(x * s, (cy - LINE) * s, room * s, 2 * LINE * s)
     cr.clip()
-    pt.show(lo, x * s, cy * s - h / 2, color, fade=((x + max(0, room - FADE)) * s, (x + room) * s))
+    pt.show(lo, x * s, cy * s - h / 2, color, fade=((x + max(0, room - fade)) * s, (x + room) * s))
     cr.restore()
     return room
 

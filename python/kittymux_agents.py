@@ -245,7 +245,7 @@ def merge_scan(panes: dict | None, scan: dict | None) -> dict:
             continue
         e = out.setdefault(str(wid), {})
         e["wid"] = str(wid)                                  # consumers that only hold the entry (the bar) can look the window up elsewhere
-        for k in ("state", "reason", "agent", "ts_scan", "ts_state", "reset_at", "activity", "wait_kind"):
+        for k in ("state", "reason", "agent", "ts_scan", "ts_state", "reset_at", "activity", "wait_kind", "done_msg"):
             if k in v:
                 e[k] = v[k]
     return out
@@ -343,7 +343,7 @@ def resolve_msg(entry: dict | None, status: str) -> str:
         # The scanner's reason is the OSC 7501 failure. A hook `msg` from an earlier waiting turn stays
         # until a later hook clears it, and must not hide the failure.
         return sanitize_text(entry.get("reason") or entry.get("msg") or "")
-    return sanitize_text(entry.get("msg") or (entry.get("reason") if status != "done" else "") or "")
+    return sanitize_text(entry.get("msg") or (entry.get("done_msg") if status == "done" else entry.get("reason")) or "")
 
 
 # ── quiet glyphs for non-agent tools ─────────────────────────────────────────

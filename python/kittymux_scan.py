@@ -469,10 +469,10 @@ def scan_window(window, now: float) -> bool:
         changed |= _RT.verdicts[wid]["wait_kind"] != prev.get("wait_kind", "")
     show_work = new == "working" and not _private()
     window._kirx_busy = (window.title, hash(text)) if show_work and screen_marker == "working" else None
-    if show_work:
-        doing = st.scanned_activity(screen_marker, text, rec, prev)
-        if doing:
-            _RT.verdicts[wid]["activity"] = doing
+    if show_work and (doing := st.scanned_activity(screen_marker, text, rec, prev)):
+        _RT.verdicts[wid]["activity"] = doing
+    elif new == "done" and not _private() and rec and rec.get("msg"):
+        _RT.verdicts[wid]["done_msg"] = _clean(rec["msg"])
     stepped = (prev.get("activity") or "") != (_RT.verdicts[wid].get("activity") or "")
     if reset_at is not None and (marker == "limited" or new == "limited"):
         _RT.verdicts[wid]["reset_at"] = int(reset_at)

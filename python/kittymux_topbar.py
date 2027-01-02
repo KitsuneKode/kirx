@@ -9,7 +9,7 @@ BUTTON, PAD, PAGE, TAB_GAP = 30, 6, 21, 4
 PROJECT, PROJECT_MAX = 0.14, 144
 TILE, PILL, FONT = 18, 30, 13
 CROSS, CLOSE_WIDTH = 12, 20
-FADE, BADGE = 10, 6
+FADE, TITLE_FADE, BADGE = 10, 14, 6
 WORK_CUT_X, WORK_CUT_Y = 7.5, 4.0
 WORK_DOT_R, WORK_DOT_STEP = 1.4, 3.8
 PIPE = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "shaders", "kittymux-topbar.pipeline")
@@ -169,9 +169,10 @@ def _tab(pt, row, x, width, cy, alpha):
     title = row.ask or row.title
     if labelled:
         start = left + TILE + b.STEP
-        room = max(8, x + width - CLOSE_WIDTH - start)
+        tail = CLOSE_WIDTH if (row.active or row.ask) else 10
+        room = max(8, x + width - tail - start)
         b._faded(pt, start, cy, title, FONT, p.alert if row.ask else p.text if row.active else p.muted,
-                 room, family=b.UI)
+                 room, fade=TITLE_FADE, family=b.UI)
     if row.active or row.ask:
         b.cross(pt, x + width - (CROSS if labelled else 10), cy, p.alert if row.ask else p.muted)
     return "" if labelled else title
