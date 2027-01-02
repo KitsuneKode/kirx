@@ -525,7 +525,7 @@ PYBOARD
       if [[ -n ${KMX_COST:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/cost.py" "$SOCK" "$(win)" "$KPID" "$OUT" "$T" || fail cost; fi
       if [[ -n ${KMX_KEYS:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/key_frames.py" "$SOCK" "$(win)" "$OUT/resize.frames" || fail keys; fi
       if [[ -n ${KMX_WINDOWS:-} ]]; then
-        DISPLAY=$DISP python3 "$REPO/tests/two_windows.py" "$SOCK" "$(win)" "$OUT/resize.frames" "$OUT" "$T/agent" || fail "two windows"
+        DISPLAY=$DISP python3 "$REPO/tests/two_windows.py" "$SOCK" "$(win)" "$OUT/resize.frames" "$OUT" "$T/agent" "$SW" "$SH" || fail "two windows"
         echo ok > "$OUT/windows.ok"
       fi
       if [[ -n ${KMX_TOGGLE:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/check_toggle.py" "$SOCK" "$OUT" || fail toggle; fi

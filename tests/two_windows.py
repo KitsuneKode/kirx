@@ -1,6 +1,6 @@
 """For smoke_windows.sh: two OS windows in the private kitty of look.sh, and the one without the focus.
 
-two_windows.py SOCKET WINDOW COUNTER_FILE OUT AGENT (look.sh's stand-in, by its path: a name would start the real one). What a window shows must not depend on how it got there: after each step the picture of the
+two_windows.py SOCKET WINDOW COUNTER_FILE OUT AGENT SCREEN_WIDTH SCREEN_HEIGHT (AGENT is look.sh's stand-in, by its path: a name would start the real one). What a window shows must not depend on how it got there: after each step the picture of the
 window WITHOUT the focus has to be, pixel for pixel, the one it had at first. kitty decides per window which shaders run, by the focus, the
 time and what it drew before; anything kept from one frame to the next shows here. COUNTER_FILE counts frames: at rest there are none."""
 import json
@@ -11,6 +11,7 @@ import sys
 import time
 
 socket, first, counter, out, agent = sys.argv[1:6]
+width, height = map(int, sys.argv[6:8])       # xdotool knows another size under Xvfb
 bad = []
 
 
@@ -53,7 +54,9 @@ def same(window, before, text):
     off = sum(now[i:i + 3] != before[i:i + 3] for i in range(0, min(len(now), len(before)), 3)) + abs(len(now) - len(before))
     check(off == 0, f"{text}: {off} pixels differ")
     if off:
-        run("import", "-window", str(window), f"{out}/{len(bad)}.png")
+        for name, pixels in (("was", before), ("is", now)):
+            with open(f"{out}/{len(bad)}-{name}.rgb", "wb") as f:
+                f.write(pixels)
 
 
 def frames():
@@ -71,7 +74,6 @@ def another(left, width, height):
     return new
 
 
-width, height = (int(v) for v in x("getdisplaygeometry"))
 half = width // 2
 x("windowsize", first, half, height - 80)
 x("windowfocus", first)
@@ -98,6 +100,26 @@ k("close-window", "--match", f"id:{max(w['id'] for o in json.loads(k('ls')) for 
 k("close-window", "--match", f"id:{max(w['id'] for o in json.loads(k('ls')) for t in o['tabs'] for w in t['windows'])}")
 x("windowfocus", first)
 same(second, before, "the largest window was closed")
+
+
+def as_if_new(text, was):
+    """After something moved in the first window its picture must be the one that a fresh start draws."""
+    now = still(first)
+    check(now != was, f"control: {text} changed the picture")
+    k("load-config")
+    same(first, now, f"{text}, and then the configuration loaded again")
+    return now
+
+
+now = still(first)
+panes = [w["id"] for w in next(t for o in json.loads(k("ls")) if o["is_focused"] or len(o["tabs"]) > 1 for t in o["tabs"])["windows"]]
+if len(panes) > 1:
+    k("resize-window", "--match", f"id:{panes[0]}", "--axis", "horizontal", "--increment", 6)
+    now = as_if_new("a pane border that moved", now)
+k("send-text", "--match", f"id:{panes[0]}", "".join(f"line {i}\\n" for i in range(80)))
+now = still(first)
+k("scroll-window", "--match", f"id:{panes[0]}", "20-")
+as_if_new("scrolling back", now)
 time.sleep(3)
 at = frames()
 time.sleep(8)
