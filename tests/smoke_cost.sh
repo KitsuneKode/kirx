@@ -28,10 +28,11 @@ def check(ok, text):
 
 steps, titles, toggle = rows["steps"], rows["titles-new"], rows["toggle"]
 check(steps["drawn"] <= 4, f"20 steps of an agent drew {steps['drawn']} pictures (its tab opening and closing may draw)")
+check(steps.get("read", 0) >= 5, f"the scanner read {steps.get('read', 0)} different steps of that agent at work")
 check(titles["drawn"] >= 10, f"control: 50 new titles drew {titles['drawn']} pictures")
 check(toggle["drawn"] == toggle["n"], f"{toggle['n']} toggles drew {toggle['drawn']} pictures")
 asked, done = toggle["calls"]["layout_changed"][0], toggle["calls"]["_publish_agents"][0] - toggle["calls"]["scan_all"][0]
-check(asked >= 4 * toggle["n"] and done <= 2 * toggle["n"], f"{asked} pane resizes published {done} times")
+check(asked >= 4 * toggle["n"] and 1 <= done <= 2 * toggle["n"], f"{asked} pane resizes published {done} times")
 focus = rows["focus"]["calls"]
 walks = focus.get("process table", [0])[0]
 check(focus["history_cwd"][0] >= 5 and walks <= 2, f"{focus['history_cwd'][0]} focused panes were remembered with {walks} reads of the process table")

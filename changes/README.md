@@ -22,4 +22,4 @@ python3 tools/change_notes.py convert --base origin/main  # turn the lines this 
 python3 tools/change_notes.py release 0.3.0               # move everything unreleased under the version and delete the notes
 ```
 
-On a stacked branch, convert the lower branch first, merge it up, then run `convert` with the lower branch as `--base`.
+On a stacked branch, run `convert --base origin/main` on every branch first, then merge the lower one up. Merged before it is converted, the upper branch conflicts in `CHANGELOG.md`.

@@ -55,8 +55,11 @@ class PublishOnceTests(ScanBase):
             self.assertEqual(len(self.k.timers), 1)
             KS._publish_settled(KS._RT.publish_timer)
             publish.assert_called_once_with(self.k.boss)
-            KS.layout_changed(self.k.boss)         # the next change is published too
-            self.assertIsNotNone(KS._RT.publish_timer)
+            self.assertIsNone(KS._RT.publish_timer)
+            KS.layout_changed(self.k.boss)         # the next change is published too, by a timer of its own
+            self.assertEqual(len(self.k.timers), 2)
+            KS._publish_settled(KS._RT.publish_timer)
+            self.assertEqual(publish.call_count, 2)
 
     def test_a_changed_agent_publishes_after_the_bar_is_drawn(self):
         self.add(FakeWindow(1, "claude", ""))

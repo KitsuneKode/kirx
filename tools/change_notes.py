@@ -115,16 +115,33 @@ def release(version, date, root=ROOT):
         raise Malformed(f"CHANGELOG.md already has {version}")
     date = datetime.date.fromisoformat(date) if date else datetime.date.today()
     text = merged(root, f"## [Unreleased]\n\n## [{version}] - {date}")
-    files = note_files(root)
-    (root / "CHANGELOG.md").write_text(text, encoding="utf-8")
-    for path in files:
-        path.unlink()
-    return len(files)
+    log = root / "CHANGELOG.md"
+    before, notes = log.read_bytes(), {path: path.read_bytes() for path in note_files(root)}
+    try:
+        log.write_text(text, encoding="utf-8")
+        for path in notes:
+            path.unlink()
+    except OSError:                                    # all of it or nothing: half a release lists every entry twice
+        log.write_bytes(before)
+        for path, body in notes.items():
+            if not path.exists():
+                path.write_bytes(body)
+        raise
+    return len(notes)
+
+
+ENTRY = re.compile(r"^- .*(?:\n[ \t]+\S.*)*", re.M)
 
 
 def items(text):
     """The list entries of a changelog, in order, each with its wrapped lines."""
-    return [m[0].rstrip() for m in re.finditer(r"^- .*(?:\n[ \t]+\S.*)*", text, re.M)]
+    return [m[0].rstrip() for m in ENTRY.finditer(text)]
+
+
+def rewrite(text, was, now):
+    """`was` as a whole entry becomes `now`; another entry that only begins the same stays. Without `now` its line goes too."""
+    text = ENTRY.sub(lambda m: (now if now is not None else "\0") if m[0].rstrip() == was else m[0], text)
+    return text.replace("\0\n", "").replace("\0", "")
 
 
 def title(entry):
@@ -189,10 +206,10 @@ def convert(base, kind=None, root=ROOT):
             said.append(f"  fix this one: {e}")
     text = old
     for was, now in edited.items():
-        text = text.replace(was, now)
+        text = rewrite(text, was, now)
         said.append(f"CHANGELOG.md: kept your edit of {was[:60]!r}")
     for was in dropped:
-        text = text.replace(was + "\n", "")
+        text = rewrite(text, was, None)
         said.append(f"CHANGELOG.md: still removes {was[:60]!r}")
     kept = set(old.split("\n")) | {line for e in (*added, *edited.values()) for line in e.split("\n")}
     said += [f"left out, not part of an entry: {line[:80]!r}" for line in ours.split("\n") if line.strip() and line.rstrip() not in kept and line not in kept]
