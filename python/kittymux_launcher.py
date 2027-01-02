@@ -12,6 +12,8 @@ import os
 import re
 import unicodedata
 
+import kittymux_inbox
+
 # the order agents are offered to spawn, and the names people type
 SPAWN_ORDER = ["claude", "codex", "devin", "cursor-agent", "opencode", "agy", "grok", "droid", "gemini", "amp"]
 ALIASES = {"cursor": "cursor-agent", "antigravity": "agy", "c": "claude", "x": "codex", "d": "devin", "u": "cursor-agent", "o": "opencode", "a": "agy", "g": "grok"}
@@ -183,7 +185,7 @@ def build_rows(events: list[dict], windows: list[dict], closed: list[dict], inst
         glyph = "◆" if e.get("severity") == "needs-you" else "✓"
         body = clean_text(e.get("body") or e.get("title") or "", 70)
         rows.append({"kind": "event", "agent": e.get("agent", ""), "tone": "urgent" if e.get("severity") == "needs-you" else "",
-                     "event": e.get("id"), "action": {"op": "jump", "pid": e.get("pid"), "w": e.get("w"), "ack": e.get("id")},
+                     "event": e.get("id"), "action": kittymux_inbox.action(e),
                      "text": f"{glyph}  {clean_text(e.get('agent', 'agent'), 24)}  {clean_text(w.get('tab') or e.get('tab') or '', 60)} — {body}   {_age(now - float(e.get('t', now)))}"
                              + delta(w) + flag(e.get("agent", ""), w.get("argv", []))})
     for w in sorted(windows, key=lambda w: (not w.get("pinned"), STATE_RANK.get(w.get("state", ""), 9), w.get("tab", ""))):

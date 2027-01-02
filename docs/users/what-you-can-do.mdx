@@ -65,7 +65,7 @@ Works, with a stated gap.
 
 | Feature | What it does |
 | --- | --- |
-| Rex terminal attachment | Open a running Rex terminal block in a Kitty pane. It works with Rex control API revisions 20 to 76. |
+| Rex terminal attachment | Open a running Rex terminal block in a Kitty pane. It works with Rex control API revisions 20 to 76, here or on a machine behind ssh. |
 | Quickshell and waybar samples | The waybar module uses the tested CLI; the Quickshell sample follows the documented contract but is untested. |
 
 ### Shipped
@@ -88,7 +88,7 @@ Works today and is covered by a test.
 | Agent status | One ordered state per agent (limited, waiting, error, working, done, idle) read from the screen, hooks and the agent's own report, shown identically everywhere. |
 | Agent hooks | Claude Code hooks installed and removed with kirx hooks; other agents call mux-status. |
 | Explain a state | kirx explain says why each pane is in its state and why each notification was sent or held back. |
-| Desktop notifications | One notification per event with the agent's own mark and a Jump to it action; never moves your focus. |
+| Desktop notifications | With Python GObject, each pane keeps one notice with the agent's mark and a Jump to it action. |
 | Inbox | Every needs-you, limit and completion as one typed, de-duplicated event with a stable snapshot file for widgets. |
 | Spawn agents | Start one or several agents in a new tab or split in the current directory. |
 | Pick | One searchable list of what needs you, every running agent, closed conversations and new agents. |

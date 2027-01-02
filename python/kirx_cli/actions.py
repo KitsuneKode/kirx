@@ -11,6 +11,7 @@ import kittymux_pick
 import kittymux_remote
 import kittymux_rex
 import kittymux_rexclient
+import kittymux_rexssh
 
 from . import CLI_PATH, HOME_DIR
 from .modal import _modal_launch, _tab_windows_for, modal_cmd
@@ -40,12 +41,32 @@ def _rex_workspace(action: dict) -> int:
     from .rex import rex_cmd
     try:
         server = kittymux_rexhost.address(action["host"])
+        if kittymux_rexssh.is_address(server):
+            return open_far(server, action["id"])
         if rex_cmd(["workspace", action["id"], "-S", server], start_empty=action.get("empty", False)) == 0:
             return 0
         message = "Could not open every pane of this session. Check that it still runs on that machine."
     except kittymux_rexhost.Unavailable as err:
         message = str(err)
     return kittymux_rexclient.launch_failed(_own_kitty_socket(), os.environ.get("KITTY_WINDOW_ID", ""), message)
+
+
+def open_far(server: str, session: str = "", *, notice: str = "") -> int:
+    """Open a session on a machine behind ssh, in this kitty or the focused one."""
+    sock = _own_kitty_socket() or _focused_socket()
+    if not sock:
+        return _no_socket("rex workspace")
+    command = [os.path.join(HOME_DIR, "bin", "kirx"), "rex", "workspace", *([session] if session else []), "-S", server]
+    if notice:
+        command = ["env", "KIRX_REX_NOTICE=" + notice, *command]
+    if not kittymux_rexssh.linked(server):
+        # A tab, at once: it says that it is connecting, and ssh may ask the person there. It closes when it has opened the session,
+        # and stays to be read when it could not.
+        ask = ["sh", "-c", '"$@" || { printf "Press Enter to close. "; read -r _; }', "sh", *command]
+        return _run(["kitty", "@", "--to", sock, "launch", "--type=tab", "--tab-title", kittymux_rexssh.name(server), "--", *ask], 6)[0]
+    if subprocess.run(command, env=dict(os.environ, KITTY_LISTEN_ON=sock), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL).returncode == 0:
+        return 0
+    return kittymux_rexclient.launch_failed(sock, os.environ.get("KITTY_WINDOW_ID", ""), f"Could not open every pane from {kittymux_rexssh.name(server)}.")
 
 
 def act_cmd(argv: list[str]) -> int:
@@ -64,6 +85,9 @@ def act_cmd(argv: list[str]) -> int:
         print("kirx act: not an action the palette can run", file=sys.stderr)
         return 2
     op = a["op"]
+    if op in ("setup", "save-setup", "fork"):
+        from .projects import project_cmd
+        return project_cmd([], a)
     if op == "project":
         import kittymux_projectcard
         sock = _own_kitty_socket()
@@ -101,6 +125,11 @@ def act_cmd(argv: list[str]) -> int:
         return kittymux_rexclient.launch_failed(sock, pane)
     if op == "rex-workspace":
         return _rex_workspace(a)
+    if op == "rex-connect":
+        return _rex_workspace({"host": a["host"], "id": ""})
+    if op == "rex-event":
+        from .inbox import inbox
+        return inbox(["jump", a["id"]])
     if op == "jump":
         from .inbox import inbox_jump
         rc = inbox_jump({"pid": a["pid"], "w": a["w"]})
@@ -138,6 +167,9 @@ def act_cmd(argv: list[str]) -> int:
     if op == "goto-cd":                                  # cd the origin pane from the Go to Directory card
         from .goto import goto_cmd
         return goto_cmd(["--cd", a["path"]])
+    if op == "undo-close":                               # a tab or pane that was just closed and still runs
+        from .undo import undo_cmd
+        return undo_cmd([str(a["id"])])
     if op == "left-end":                                 # a program a closed pane left running
         import kittymux_left
         import kittymux_switches

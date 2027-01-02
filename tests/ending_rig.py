@@ -30,7 +30,7 @@ def runs(pid):
     return P.alive(pid, mine.get(pid, -1))
 
 
-def start(name, kirx):
+def start(name, kirx, conf_more="", env_more=()):
     cfg, state, run = (home / name / d for d in ("cfg", "state", "run"))
     for d in (cfg, state, run):
         d.mkdir(parents=True, mode=0o700)
@@ -38,10 +38,10 @@ def start(name, kirx):
     if kirx:
         for f in [*(ROOT / "python").glob("kittymux_*.py"), ROOT / "python/tab_bar.py", ROOT / "python/window_title_bar.py"]:
             (cfg / f.name).symlink_to(f)
-        conf += f"include {ROOT}/kittymux.conf\nwatcher {ROOT}/python/pane-state.py\ngeninclude {ROOT}/python/kittymux_layout.py\n"
+        conf += f"include {ROOT}/kittymux.conf\nwatcher {ROOT}/python/pane-state.py\ngeninclude {ROOT}/python/kittymux_layout.py\n{conf_more}"
     (cfg / "kitty.conf").write_text(conf)
-    env = {**os.environ, "XDG_RUNTIME_DIR": str(run), "KITTY_CONFIG_DIRECTORY": str(cfg), "KITTYMUX_STATE": str(state), "KITTYMUX_NOTIFY": "0",
-           "KITTYMUX_SOCKET_DIRS": str(run)}
+    env = {**os.environ, "HOME": str(home / name), "KITTY_CACHE_DIRECTORY": str(home / name / "cache"), "XDG_RUNTIME_DIR": str(run), "KITTY_CONFIG_DIRECTORY": str(cfg), "KITTYMUX_STATE": str(state), "KITTYMUX_NOTIFY": "0",
+           "KITTYMUX_SOCKET_DIRS": str(run), **dict(env_more)}
     sock = f"unix:{run}/mykitty"
     p = subprocess.Popen(["kitty", "-o", "linux_display_server=x11", "--listen-on", sock, "sh"], env=env, stderr=open(home / name / "log", "w"))
     kitties.append(p)
@@ -100,6 +100,11 @@ def gone(at, pids, label, limit):
     return time.monotonic() - at
 
 
+def clean_exit(proc):
+    status = proc.wait(10)
+    assert status == 0, f"kitty died by {signal.Signals(-status).name}" if status < 0 else f"kitty exited {status}"
+
+
 def main():
     k, stock = start("kirx", True), start("stock", False)
     time.sleep(1)
@@ -152,7 +157,7 @@ def main():
     _wid, still_open = tab(k, f"{STUBBORN} & say a $!")
     at = close(k, wid)
     k["proc"].send_signal(signal.SIGTERM)
-    k["proc"].wait(10)
+    clean_exit(k["proc"])
     took = gone(at, [*names.values(), *still_open.values()], "kitty quit in the grace second", 6)
     print(f"ok  {mode}: kitty quits in the middle: the closed pane and the open one gone after {took:.2f} s", flush=True)
 
@@ -163,16 +168,26 @@ def main():
     print(f"ok  {mode}: another kitty's program untouched; control: closed without kirX it is still there", flush=True)
 
 
-try:
-    main()
-except AssertionError as e:
-    print(f"FAIL {mode}: {e}")
-    sys.exit(1)
-finally:
-    for p in kitties:
-        if p.poll() is None:
-            p.terminate()
-            p.wait(10)
-    for pid in mine:
-        if runs(pid):
-            os.kill(pid, signal.SIGKILL)
+
+def run_all(main):
+    """Run the checks, and end everything they started."""
+    try:
+        main()
+    except AssertionError as e:
+        print(f"FAIL {mode}: {e}")
+        sys.exit(1)
+    finally:
+        for p in kitties:
+            if p.poll() is None:
+                p.terminate()
+        try:
+            for p in kitties:
+                clean_exit(p)
+        finally:
+            for pid in mine:
+                if runs(pid):
+                    os.kill(pid, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    run_all(main)

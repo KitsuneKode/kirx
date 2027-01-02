@@ -176,6 +176,18 @@ def title_mouse(original):
         if press and button == -1:
             return  # A button can never start a native pane drag.
         if button != GLFW_MOUSE_BUTTON_LEFT:
+            from kitty.fast_data_types import GLFW_MOUSE_BUTTON_RIGHT
+            if button == GLFW_MOUSE_BUTTON_RIGHT and tab is tm.active_tab:
+                card = px._S.windows.get(tm.os_window_id, {}).get("cards", {}).get(wid)
+                if card and hit(card, x, y):
+                    if action == GLFW_PRESS:
+                        tm._kirx_menu_press = wid
+                    elif action == GLFW_RELEASE and getattr(tm, "_kirx_menu_press", None) == wid:
+                        tm._kirx_menu_press = None
+                        import kittymux_tabmenu
+                        boss = get_boss()
+                        kittymux_tabmenu.open_pane(boss, tm, boss.window_id_map.get(wid), (int(x), int(y)))
+                    return
             return original(tm, wid, x, y, button, mods, action)
 
         events = tm.recent_title_bar_mouse_events
@@ -308,6 +320,7 @@ def install():
                 result = original(loader, *args, **kw)
                 if PIPE in loader.custom_shaders:
                     if loader.custom_shader_errors:
+                        print("kirX pane cards off: GPU shader failed, using standard panes.", file=sys.stderr)
                         from kittymux_layout import PXBAR_PIPELINE
 
                         opts = loader.get_options()
@@ -323,13 +336,24 @@ def install():
 
         return apply
 
-    return (
+    hooked = (
         _hook(TabManager, "handle_window_title_bar_mouse", title_mouse)
         and _hook(Window, "update_effective_padding", padding)
         and _hook(WindowGroup, "set_content_geometry", geometry)
         and _hook(Tab, "relayout", layout)
         and _hook(type(load_shader_programs), "compile_custom_shaders", compile_shader)
     )
+    if hooked:
+        built_before(load_shader_programs)
+    return hooked
+
+
+def built_before(loader):
+    """A warm start (kittymux_start.ready) has kitty build the shaders before this module exists, so our compile hook never saw it.
+    Only while nothing was recorded: a failure the hook did see must stay one."""
+    from kitty.shaders.slang import CUSTOM_END_PROGRAM
+    if not hasattr(loader, "_kirx_cards_ok") and PIPE in loader.custom_shaders:
+        loader._kirx_cards_ok = not loader.custom_shader_errors and CUSTOM_END_PROGRAM in loader.last_built_custom_shaders
 
 
 def reset(tm):
@@ -447,7 +471,15 @@ def scene(tm, width, height, drawn):
         for group in groups:
             w = group.windows[0]
             rect = card(outer_box(w.geometry), bounds, scale)
+            # The board runs under kitty +runpy. Its launcher already knows the
+            # checkout, even when the original shell is in a subdirectory.
+            project = (getattr(w, "user_vars", None) or {}).get("kittymux_ideas_project")
             cmd, cwd = foreground(w.child)
+            if project:
+                from kittymux_board import is_board
+            if project and is_board(cmd):
+                panes.append((w.id, rect, group is tab.windows.active_group, "Ideas", clean(project)[:240], "list"))
+                continue
             agent = agents.agent_in(cmd)
             name = os.path.basename(cmd[0]).lstrip("-") if cmd else "shell"
             if agent:

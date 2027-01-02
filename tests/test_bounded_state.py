@@ -25,6 +25,7 @@ SAFE = {
 
 SAFE_RT = {
     ("kittymux_ending.py", "_kittymux_ending_rt.panes"): "panes closed in the last 0.15 s; emptied by the one look after it, or when kitty quits",
+    ("kittymux_undo.py", "_kittymux_undo_rt.kept"): "capped at MOST (10); every entry ends by a timer, 30 s to 5 min after its close",
     ("kittymux_focushist.py", "_kittymux_focus_rt.bookmarks"): "one pending focus per endpoint and session, capped at BOOKMARK_MAX",
     ("kittymux_focushist.py", "_kittymux_focus_rt.closed"): "capped at CLOSED_MAX and CLOSED_MAX_AGE_S by remember_closed",
     ("kittymux_focushist.py", "_kittymux_focus_rt.cwds"): "popped in on_close, swept against window_id_map and capped at CWDS_MAX",
@@ -32,6 +33,7 @@ SAFE_RT = {
     ("kittymux_reopen.py", "_kittymux_reopen_rt.claims"): "the open lock of the one layout this kitty took while it started; kept until it ends",
     ("kittymux_psp.py", "_kittymux_psp_rt.stale"): "capped at 256 by kittymux_bounded.cap_newest",
     ("kittymux_pxbar.py", "_kittymux_pxbar_rt.expanded"): "pruned to live project groups in prune_expanded",
+    ("kittymux_pxbar.py", "_kittymux_pxbar_rt.folds"): "pruned per OS window, fixed activity sections and live projects only",
     ("kittymux_pxbar.py", "_kittymux_pxbar_rt.view"): "one entry per OS window; dropped by clear() and prune()",
     ("kittymux_pxbar.py", "_kittymux_pxbar_rt.windows"): "one entry per OS window; pruned against os_window_map in publish()",
     ("kittymux_scan.py", "_kittymux_scan_rt.accounts"): "capped at 256 by kittymux_bounded.cap_newest",
@@ -51,7 +53,6 @@ SAFE_RT = {
     ("kittymux_scan.py", "_kittymux_scan_rt.panes"): "only the latest parsed watcher snapshot for this kitty",
     ("kittymux_scan.py", "_kittymux_scan_rt.prompt_on"): "one frozenset drawn from the fixed prompt features",
     ("kittymux_scan.py", "_kittymux_scan_rt.notified"): "pruned to live windows every scan_all tick",
-    ("kittymux_scan.py", "_kittymux_scan_rt.notify_log"): "sliding NOTIFY_WINDOW capped at NOTIFY_BURST (5)",
     ("kittymux_scan.py", "_kittymux_scan_rt.pending_inbox"): "deque(maxlen=256), drained 8 per scan tick",
     ("kittymux_scan.py", "_kittymux_scan_rt.prompt"): "pruned to live windows every scan_all tick",
     ("kittymux_scan.py", "_kittymux_scan_rt.prompt_seen"): "intersected with live windows every scan_all tick",

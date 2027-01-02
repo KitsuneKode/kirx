@@ -15,12 +15,24 @@ for dep in Xvfb xdotool kitty python3; do command -v "$dep" >/dev/null 2>&1 || {
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-close.XXXXXX"); CFG=$T/cfg STATE=$T/state RUN=$T/run
 mkdir -p "$CFG" "$STATE" "$RUN" "$T/bin" && chmod 700 "$STATE" "$RUN"
 XPID="" KPID=""
-cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; [ -n "${KEEP:-}" ] && cp -r "$T" "$KEEP" 2>/dev/null; rm -rf "$T"; }
+# shellcheck source=tests/others.sh
+source "$HOME_DIR/tests/others.sh"
+others_before
+cleanup() {
+  local status=$?
+  if [ -n "$KPID" ]; then stop_test_kitty "$KPID" || status=1; fi
+  [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+  [ -n "${KEEP:-}" ] && cp -r "$T" "$KEEP" 2>/dev/null
+  rm -rf "$T"
+  others_same || status=1
+  exit "$status"
+}
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; [ -s "$STATE/tab_bar-error.log" ] && tail -12 "$STATE/tab_bar-error.log"; exit 1; }
-for n in $(seq 201 240); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
-Xvfb "$DISP" -screen 0 1300x820x24 >/dev/null 2>&1 & XPID=$!
-sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
+bash "$HOME_DIR/tests/xvfb.sh" -noreset -screen 0 1300x820x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep .1; done
+[ -s "$T/display" ] || { echo "SKIP: Xvfb would not start"; exit 0; }
+DISP=:$(cat "$T/display")
 # a fake claude that is always mid-turn: the scanner reads "esc to interrupt" as working
 printf '#!/bin/sh\nprintf "\\n  * Thinking (esc to interrupt)\\n"\nwhile :; do sleep 1; done\n' > "$T/bin/claude"
 chmod +x "$T/bin/claude"
@@ -53,15 +65,12 @@ new_tab keeper
 launch --title keeper sh
 focus_tab 0
 S
-env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
+env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 HOME=$T KITTY_CACHE_DIRECTORY=$T/cache DISPLAY=$DISP \
   XDG_RUNTIME_DIR=$RUN KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_SOCKET_DIRS=$RUN KITTYMUX_PANETITLE_DUMP=1 KITTYMUX_BAR_DUMP=1 KITTYMUX_PXBAR=0 \
   kitty -o linux_display_server=x11 -o initial_window_width=1240 -o initial_window_height=780 -o remember_window_size=no --class kmx-close --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 80); do ls "$RUN"/mykitty-* >/dev/null 2>&1 && break; sleep 0.25; done; sleep 2
 SOCK=unix:$(ls "$RUN"/mykitty-* 2>/dev/null | head -1)
 [ "$SOCK" != "unix:" ] || fail "kitty never opened its control socket"
-# tripwire: count every OTHER kitty's windows now, compare at the end
-others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do [ -S "$s" ] && [ "$s" != "${SOCK#unix:}" ] && kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null; done | tr '\n' ' '; }
-OTHERS_BEFORE=$(others)
 X() { DISPLAY=$DISP xdotool "$@"; }
 RC() { kitty @ --to "$SOCK" "$@"; }
 titles() {   # the tab titles; retries a busy socket, and never answers "nothing" for an ls that failed (a closed-check would pass vacuously)
@@ -167,6 +176,5 @@ has_tab offguard && fail "with closeguard off the pane still asked"
 echo "  ok   closeguard off: the key closes at once"
 
 has_tab keeper || fail "the tab nobody closed is gone"
-[ "$(others)" = "$OTHERS_BEFORE" ] || fail "this rig changed the windows of ANOTHER kitty (before: $OTHERS_BEFORE after: $(others))"
 [ ! -s "$STATE/tab_bar-error.log" ] || fail "the tab bar logged errors"
 echo "PASS: a busy agent asks on its title bar before it closes; idle panes and the switch off close at once; no other kitty touched"

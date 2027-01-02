@@ -111,7 +111,24 @@ def hand_over(panes, alone: bool = False) -> None:
     kittymux_scan.track_child(p)
 
 
+def leaving(boss, os_window_id=0) -> None:
+    """Whole-window destruction skips kitty's per-child removal callbacks, including the ones that release input."""
+    import kittymux_undo
+    windows = [w for w in boss.window_id_map.values() if not os_window_id or w.os_window_id == os_window_id]
+    for w in windows:
+        if layer := getattr(w, "_kirx_layer", None):
+            try:
+                layer.finish()
+            except Exception:
+                _log()
+    hidden = kittymux_undo.windows()             # closed on purpose: that ends now. What is open goes on in Rex, if it is kept there
+    closing([w for w in windows if str(w.id) in hidden])
+    closing([w for w in windows if str(w.id) not in hidden], kept_goes_on=True)
+    kittymux_undo.leaving(boss, os_window_id)
+
+
 def install() -> None:
+    import kittymux_undo
     from kitty.boss import Boss
     from kittymux_barsize import _hook
 
@@ -119,30 +136,30 @@ def install() -> None:
         def mark_window_for_close(boss, q=None):
             window = boss.window_id_map.get(q) if isinstance(q, int) else q or boss.active_window
             if window is not None:
+                if kittymux_undo.took(boss, window):
+                    return None                             # out of sight for now: it comes by here again when its time is up
                 closing([window])
             return original(boss, q)
         return mark_window_for_close
 
     def os_window(original):
         def on_os_window_closed(boss, os_window_id, *args):
-            tm = boss.os_window_map.get(os_window_id)
-            closing([w for tab in tm or () for w in tab], kept_goes_on=True)
+            leaving(boss, os_window_id)
             return original(boss, os_window_id, *args)
         return on_os_window_closed
 
     def destroy(original):
         def gone(boss):
             try:
-                closing([w for tm in boss.os_window_map.values() for tab in tm for w in tab], kept_goes_on=True)
+                leaving(boss)
                 quitting()
             except Exception:
                 _log()
             return original(boss)
         return gone
-    if LINUX:
-        _hook(Boss, "mark_window_for_close", mark)
-        _hook(Boss, "on_os_window_closed", os_window)
-        _hook(Boss, "destroy", destroy)
+    _hook(Boss, "mark_window_for_close", mark)
+    _hook(Boss, "on_os_window_closed", os_window)
+    _hook(Boss, "destroy", destroy)
 
 
 def _log() -> None:

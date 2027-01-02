@@ -12,6 +12,7 @@ import kittymux_rex as rex
 DEFAULT_BRANCHES = frozenset({"main", "master"})
 COLLAPSE_AFTER = 6                 # a group of only settled tabs larger than this shows just its header and a count
 SETTLED = frozenset({"", "idle"})
+SPOKEN = ("waiting", "limited", "error")      # states whose words show in the project order too
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,15 @@ class Group:
     hidden: int = 0                # rows folded away (the header says how many)
     heading: str = ""             # Rex session name, separate from its stable fold key
     offline: bool = False
+    members: tuple = ()            # stable tab IDs for a folded project
+    needs: int = 0
+    failed: int = 0
+
+    def fold(self):
+        """Retain only identity and counts. Folded rows cannot receive clicks or keyboard focus."""
+        needs, failed = attention((self,))
+        return replace(self, rows=(), hidden=len(self.rows), members=tuple(r.tab_id for r in self.rows),
+                       needs=needs, failed=failed)
 
 
 def settled(r: Row) -> bool:
@@ -78,7 +88,8 @@ def group(rows, *, collapse_after: int = COLLAPSE_AFTER, expanded: frozenset = f
 def _fold(key, branch, rows, expanded, limit=COLLAPSE_AFTER, **labels):
     fold = (len(rows) > limit and key not in expanded
             and all(settled(r) and not r.active and not reporting(r) for r in rows))
-    return Group(key, branch, () if fold else tuple(rows), len(rows) if fold else 0, **labels)
+    group = Group(key, branch, tuple(rows), **labels)
+    return group.fold() if fold else group
 
 
 ACTIVITY = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Finished", ("done", "unread")))
@@ -109,15 +120,14 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_r
     if moved is None:
         moved = {}
     for host in hosts:
-        offline = host.offline
+        note = " · Offline" if host.offline else f" · far away, {host.lag:.1f} s" if host.lag else ""
         for session in host.sessions:
             if not session.rows:
                 continue
             heading = session.label
             if host.id != "local":
                 heading += " · " + rex.machine(host.id, host.label)
-            if offline:
-                heading += " · Offline"
+            heading += note
             rows = []
             for w in session.rows:
                 live = attached.get((host.id, session.id, w.id))
@@ -138,7 +148,7 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_r
                                     state=state, rex_session=(host.id, session.id)))
             if not rows:
                 continue
-            offline = False                    # one heading per computer says it
+            note = ""                          # one heading per computer says it
             key = f"rex:{host.id}:{session.id}"
             out.append(_fold(key, "", rows, expanded, heading=heading, offline=host.offline))
     return out
@@ -153,6 +163,18 @@ def sidebar(rows, hosts, attached, *, expanded=frozenset(), activity=False):
     return group([r for r in rows if r.tab_id not in moved], expanded=expanded) + sessions
 
 
+def drawn(groups, *, activity=False, rail=False) -> tuple:
+    """The groups with only what the sidebar shows of each row. A working agent's step changes twice a second and an age every
+    minute; only the activity order says them, so in the others they must not make a new picture."""
+    if activity and not rail:
+        return tuple(groups)
+
+    def row(r):
+        said = r.meta if r.state in SPOKEN and not r.muted and not rail else ""
+        return replace(r, meta=said, meta_tone=r.meta_tone if said else "", age="")
+    return tuple(replace(g, rows=tuple(map(row, g.rows))) for g in groups)
+
+
 def step(groups, active_tab_id: int, direction: int):
     """The tab ctrl+tab (direction 1) or ctrl+shift+tab (-1) goes to: the next row the bar DRAWS, wrapping, never one folded
     away (a folded group has no rows). An active tab that is not drawn steps to the first or the last row. None when there is
@@ -165,5 +187,18 @@ def step(groups, active_tab_id: int, direction: int):
     return ids[(ids.index(active_tab_id) + (1 if direction > 0 else -1)) % len(ids)]
 
 
+def attention(groups) -> tuple[int, int]:
+    """Local requests and failures, whether or not their rows are currently visible."""
+    needs = failed = 0
+    for group in groups:
+        needs += group.needs
+        failed += group.failed
+        for row in group.rows:
+            if not row.muted and not row.rex_session:
+                needs += row.state in ("waiting", "limited")
+                failed += row.state == "error"
+    return needs, failed
+
+
 def needs_you(groups) -> int:
-    return sum(1 for g in groups for r in g.rows if r.state == "waiting" and not r.muted and not r.rex_session)
+    return attention(groups)[0]

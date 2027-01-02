@@ -209,7 +209,7 @@ pub struct Output {
     boundary: Boundary,
     pending: bool,
     ports: Ports,
-    link: &'static str,
+    link: String,
     records: Vec<(String, usize, Value)>,
     /// Between a kept tab's program and kitty.
     pub filter: Option<vt::Filter>,
@@ -223,7 +223,7 @@ impl Output {
             boundary: Boundary::Ground,
             pending: false,
             ports: Ports::default(),
-            link: "",
+            link: String::new(),
             records: Vec::new(),
             filter: None,
         }
@@ -266,9 +266,9 @@ impl Output {
         self.tty.write(end)
     }
     /// A state name of kittymux_rexlink, empty for linked. Call at a clean boundary.
-    pub fn link(&mut self, state: &'static str) -> Result<()> {
+    pub fn link(&mut self, state: &str) -> Result<()> {
         if state != self.link {
-            self.link = state;
+            self.link = state.to_owned();
             self.write(kirx_kitty::user_var("kittymux_rex_link", state.as_bytes()).as_bytes())?;
         }
         Ok(())
@@ -392,8 +392,10 @@ fn a_lost_connection_is_reported_even_when_the_ports_are_back() {
             STANDARD.encode(v)
         )
     };
-    let mut ports = Ports::default();
-    ports.now = Some("5173".into());
+    let mut ports = Ports {
+        now: Some("5173".into()),
+        ..Ports::default()
+    };
     assert_eq!(ports.update(), port("5173"));
     assert_eq!(ports.update(), "");
     ports.lost();

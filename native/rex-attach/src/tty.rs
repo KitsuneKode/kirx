@@ -53,6 +53,16 @@ fn signal_fd(signals: &[i32]) -> io::Result<File> {
     }
 }
 
+/// Another program takes over this process, and would inherit what is blocked. One that came already ends it here.
+pub fn unblock() {
+    // SAFETY: an initialized, empty set.
+    unsafe {
+        let mut mask = std::mem::zeroed();
+        libc::sigemptyset(&mut mask);
+        libc::sigprocmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut());
+    }
+}
+
 fn poll(fds: &mut [libc::pollfd], deadline: Option<Instant>) -> Result<()> {
     loop {
         let ms = deadline.map_or(-1, |t| {
@@ -75,6 +85,15 @@ fn watch(fd: RawFd) -> libc::pollfd {
         fd,
         events: libc::POLLIN,
         revents: 0,
+    }
+}
+/// Which of the two can be read? At least one, or it is an error.
+pub fn either(a: RawFd, b: RawFd, deadline: Instant) -> Result<[bool; 2]> {
+    let mut fds = [watch(a), watch(b)];
+    poll(&mut fds, Some(deadline))?;
+    match fds.map(|p| p.revents != 0) {
+        [false, false] => Err(Error::Io(io::ErrorKind::TimedOut)),
+        ready => Ok(ready),
     }
 }
 pub fn readable(fd: RawFd, deadline: Instant) -> Result<()> {
@@ -130,6 +149,10 @@ pub fn network_events() -> Option<File> {
     }
 }
 
+pub fn plain(text: &str) -> String {
+    text.chars().filter(|c| matches!(c, ' '..='~')).collect()
+}
+
 pub fn discard(from: &mut File) {
     while from.read(&mut [0; 65536]).is_ok_and(|n| n > 0) {}
 }
@@ -176,6 +199,7 @@ pub fn size() -> Result<Size> {
 }
 
 pub struct Tty {
+    pub keys: crate::input::Input,
     clock: Option<File>,
     original: libc::termios,
     resize: File,
@@ -202,6 +226,7 @@ impl Tty {
             libc::cfmakeraw(&mut raw);
             check(libc::tcsetattr(0, libc::TCSANOW, &raw))?;
             Ok(Self {
+                keys: Default::default(),
                 clock: wake_clock(),
                 original,
                 resize,

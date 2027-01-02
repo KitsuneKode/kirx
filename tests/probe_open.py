@@ -17,4 +17,11 @@ def handle_result(args, answer, wid, boss):
     scale = state["sig"][4]
     tabs = [dict(id=h.tab_id, bottom=h.y1, row=[round(min(60 * scale, state["right"] / 2)), round(h.y0 + 14 * scale)], cross=[round(state["right"] - 17 * scale), round(h.y0 + 16 * scale)])
             for h in state["hits"] if h.kind == "tab"]
-    return json.dumps(dict(scale=scale, right=state["right"], tabs=tabs))
+    menu = getattr(boss.active_window, "_kirx_small", None)
+    info = {}
+    if menu and menu.place:
+        info = dict(labels=getattr(menu, "labels", ()), index=getattr(menu, "index", None), said=getattr(menu, "said", ()),
+                    place=menu.place, hits=menu.hits, size=menu.size)
+    headings = [round((h.y0 + h.y1)/2) for h in state["hits"] if h.kind == "group"]
+    return json.dumps(dict(scale=scale, right=state["right"], tabs=tabs, headings=headings, menu=info,
+                           cards=state.get("cards", {}), active=boss.active_window.id))

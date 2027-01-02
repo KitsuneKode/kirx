@@ -15,6 +15,8 @@ import subprocess
 import sys
 import time
 
+from PIL import Image
+
 HERE = Path(__file__).resolve().parent
 if sys.argv[1:] == ["writer"]:
     runpy.run_path(str(HERE / "open_times.py"))
@@ -35,7 +37,6 @@ class Tail:
 
     def new(self):
         import struct
-        from PIL import Image
         with frames.open("rb") as f:
             f.seek(self.at)
             while len(head := f.read(16)) == 16:
@@ -170,13 +171,14 @@ def check():
     key("Escape")
     until("the card stayed", lambda: not children(parent) and not is_open())
     print("ok  characters of fonts nobody loaded before are drawn")
-    more = another()
+    more = another("-o", "background=#f4e9c8", "-o", "foreground=#203a5c", "-o", "font_size=17", "-o", "initial_window_width=700", "-o", "initial_window_height=500")
     try:
         time.sleep(5)
         assert waiting() == [parent], ("a second kitty has its own", waiting())
+        parent = two_at_once(more, parent)
     finally:
         more.terminate()
-        more.wait(10)
+        assert more.wait(10) == 0, f"second kitty exited {more.returncode}"
     os.kill(parent, 9)                                       # the next card starts the ordinary way, and another one waits afterwards
     key(CHORD)
     until("no card without the waiting program", is_open, 8)
@@ -187,19 +189,68 @@ def check():
     print("PASS: one waiting program makes every card")
 
 
-def another():
+def two_at_once(more, parent):
+    """Two kitties that look nothing alike open search in the same moment. Each card must be the one its own kitty gets without the waiting
+    program, pixel for pixel: colours, size, tabs, and what its agents do."""
+    theirs = f"unix:{root}/run/mykitty-{more.pid}"
+    kit = Path(os.environ.get("KMX_TREE") or HERE.parent) / "python/modal-kit.py"
+    sock, xid = B["sock"], B["xid"]
+    windows = {sock: int(xid), theirs: int(subprocess.check_output(["xdotool", "search", "--onlyvisible", "--pid", str(more.pid)], text=True).split()[0])}
+
+    def to(s, *args):
+        return subprocess.Popen(["kitty", "@", "--to", s, "action", "kitten", str(kit), "palette"] if not args else ["kitty", "@", "--to", s, *args], stdout=subprocess.DEVNULL)
+
+    def picture(s):
+        subprocess.run(["xdotool", "windowraise", str(windows[s]), "sleep", ".3"], check=True)
+        subprocess.run(["import", "-window", str(windows[s]), out / "two.png"], check=True)
+        return Image.open(out / "two.png").convert("RGBA")
+
+    def shut():
+        for s in windows:
+            to(s, "send-key", "escape").wait()
+        time.sleep(.6)
+    os.kill(parent, 9)
+    time.sleep(.2)
+    bare, alone = {s: picture(s) for s in windows}, {}
+    for s in windows:                                        # the ordinary way: a program of its own
+        to(s).wait()
+        time.sleep(1.2)
+        alone[s] = picture(s)
+        assert not same(bare[s], alone[s]), "no card came"
+    until("nobody waits again while a card is open", lambda: waiting() and waiting() != [parent])
+    shut()
+    time.sleep(2.5)
+    (new,) = waiting()
+    for _ in range(3):
+        for p in [to(s) for s in windows]:
+            p.wait()
+        until("the two cards are not both copies of the one program", lambda: len(children(new)) == 2, 3)
+        time.sleep(1)
+        for n, s in enumerate(windows):
+            got = picture(s)
+            got.convert("RGB").save(out / f"again-two-{n}.png")
+            assert same(got, alone[s]), f"kitty {n + 1}'s card is not the one it gets alone (again-two-{n}.png)"
+        shut()
+        until("a card stayed", lambda: not children(new))
+    print("ok  two kitties with other colours, text size and tabs, at the same time: each gets its own card")
+    return new
+
+
+def another(*options):
     """One more kitty of the same login."""
     env = dict(e.split("=", 1) for e in Path(f"/proc/{pid}/environ").read_text().split("\0") if "=" in e)
     env.pop("LD_AUDIT", None)
-    (root / "one").write_text("new_tab\nlaunch sh\n")
+    (root / "agent").write_text(" Bash command\n   make\n   Build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n")
+    agent = f"""new_tab agent\nlaunch bash -c 'cat {root}/agent; exec -a claude sleep 86400'\n"""        # it needs you: the card says so first
+    (root / "one").write_text("new_tab\nlaunch sh\n" + (agent if options else ""))
     with open(root / "more.log", "ab") as log:
-        return subprocess.Popen(["kitty", "-o", "linux_display_server=x11", "--session", str(root / "one")], env=env, stdout=log, stderr=log)
+        return subprocess.Popen(["kitty", "-o", "linux_display_server=x11", *options, "--session", str(root / "one")], env=env, stdout=log, stderr=log)
 
 
 def memory():
     kitties, more = [pid], []
     try:
-        for count in (1, 3):
+        for count in map(int, os.environ.get("BENCH_KITTIES", "1 3").split()):
             while len(kitties) < count:
                 more.append(another())
                 kitties.append(more[-1].pid)
@@ -215,7 +266,7 @@ def memory():
     finally:
         for p in more:
             p.terminate()
-            p.wait(10)
+            assert p.wait(10) == 0, f"test kitty exited {p.returncode}"
 
 
 if __name__ == "__main__":

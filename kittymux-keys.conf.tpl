@@ -140,7 +140,7 @@ map ctrl+alt+shift+minus kitten @KITTYMUX_HOME@/python/float-kit.py minimize
 map ctrl+alt+shift+comma  kitten @KITTYMUX_HOME@/python/focus-kit.py back
 # ctrl+alt+shift+period — forward again
 map ctrl+alt+shift+period kitten @KITTYMUX_HOME@/python/focus-kit.py forward
-# ctrl+alt+shift+backspace — reopen the last closed pane
+# ctrl+alt+shift+backspace — undo close, or reopen the last pane
 map ctrl+alt+shift+backspace kitten @KITTYMUX_HOME@/python/focus-kit.py reopen
 # ctrl+alt+i — where am I: folder and branch
 map ctrl+alt+i           launch --type=overlay --title kittymux-cwd --cwd=current @KITTYMUX_HOME@/bin/mux-cwd.sh

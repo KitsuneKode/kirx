@@ -18,8 +18,17 @@ XPID="" KPID="" GPID=""
 # shellcheck disable=SC2329  # EXIT trap
 cleanup() {
   local status=$?
-  if [ -n "${OTHERS+x}" ] && [ "$(other_panes)" != "$OTHERS" ]; then echo "FAIL: another kitty changed"; [ "$status" != 0 ] || status=1; fi
-  for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
+  if [ -n "${OTHERS_BEFORE+x}" ]; then others_same || status=1; fi
+  if [ -n "$KPID" ]; then stop_test_kitty "$KPID" || status=1; fi
+  for p in $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
+  # What kitty started may outlive it for a moment and still write into $T (bytecode, state): wait for those, then stop a stuck one.
+  for n in $(seq 50); do
+    local left; left=$(grep -lzsF "PYTHONPYCACHEPREFIX=$T/" /proc/[0-9]*/environ | cut -d/ -f3)
+    [ -n "$left" ] || break
+    # shellcheck disable=SC2086  # a list of pids
+    [ "$n" -lt 50 ] || kill -9 $left 2>/dev/null
+    sleep 0.1
+  done
   if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi
   exit "$status"
 }
@@ -102,6 +111,7 @@ geninclude $TREE/python/kittymux_layout.py
 include kittymux-keys.conf
 C
 sed "s|@KITTYMUX_HOME@|$TREE|g" "$TREE/kittymux-keys.conf.tpl" > "$CFG/kittymux-keys.conf"
+unset $(git rev-parse --local-env-vars)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 for r in web api site infra; do mkdir -p "$W/$r/src"; git -C "$W/$r" init -q -b main; git -C "$W/$r" commit -q --allow-empty -m init; done
 git -C "$W/site" checkout -q -b feat/onboarding
@@ -120,10 +130,14 @@ elif [ -n "${KMX_CARDS_SCENE:-}" ]; then
 else
   printf '\n  \033[1m%s\033[0m\n  \033[2m%s\033[0m\n' "$3" "$4"
 fi
+if [ "$3" = 'Polish the pricing page' ]; then      # Ideas pastes only where it sees the agent's own prompt
+  rule=$(printf '─%.0s' {1..30}); stty -echo; printf '\033[?2004h\n%s\n❯ \n%s\n  ? for shortcuts' "$rule" "$rule"
+fi
 if [[ -n ${KMX_ABOVE:-} ]]; then exec python3 "$KMX_ABOVE" writer; fi
 sleep "${6:-0.4}"
-[ "$2" = idle ] || printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")"
-exec -a "$1" sleep 86400
+r=; [ "$2" = idle ] || r=$(printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")")
+# Report under the agent's own name, as agents do: a report from before the exec is taken for one a dead agent left behind.
+exec -a "$1" bash -c 'printf %s "$1"; exec -a "$0" sleep 86400' "$1" "$r"
 A
 chmod +x "$T/agent"
 A() { printf 'new_tab\ncd %s\nlaunch %s/agent %s\n' "$W/$1" "$T" "$2"; }
@@ -155,6 +169,12 @@ session() {   # the one window a group of scenes needs
     A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
     printf 'new_tab\ncd %s\nlaunch sh\nfocus_tab 0\n' "$W/web" ;;
   empty) printf 'new_tab\ncd %s\nlaunch sh\n' "$W/web" ;;
+  cards-ideas)
+    A web "claude working 'Polish the pricing page' 'Editing Pricing.svelte'"
+    A web "codex blocked 'Check the checkout flow before the Friday release' 'Run the checkout tests?' permission"
+    A api "codex idle 'Test the migration' ''"
+    A site "gemini done 'Rebuild the docs' 'All checks passed'"
+    printf 'focus_tab 0\n' ;;
   cards-*)
     printf 'new_tab\nlayout grid\ncd %s\n' "$W/web"
     local count=${1#cards-}
@@ -187,6 +207,12 @@ session() {   # the one window a group of scenes needs
     [ "$1" = two ] || { P hsplit "gemini done 'Roll out the new region' 'Applied'"; printf 'focus_matching_window title:pricing\nlaunch --location=hsplit sh\n'; } ;;
   esac
 }
+if [ -n "${KMX_PROJECT_ACTIONS:-}" ]; then
+  mkdir "$T/bin"
+  printf '%s\n' '#!/bin/sh' 'echo "Usage: codex fork [SESSION_ID]"' >"$T/bin/codex"
+  chmod 700 "$T/bin/codex"
+  export PATH="$T/bin:$PATH"
+fi
 cat > "$T/set.py" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1] + "/python")
@@ -233,6 +259,8 @@ if [[ "$1" == cards-* ]]; then
   if [[ -n ${KMX_ABOVE:-} ]]; then
     # Private binding for Settings, normally opened from the palette or CLI.
     echo "map f6 kitten $TREE/python/modal-kit.py settings" >> "$CFG/kitty.conf"
+    # kitty hides a pointer that rests for 3 s, which unlights its row. A starved machine can take that long to draw a menu.
+    echo "mouse_hide_wait 0" >> "$CFG/kitty.conf"
   fi
   echo "enabled_layouts grid,stack,splits" >> "$CFG/kitty.conf"
   echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
@@ -240,20 +268,24 @@ else
   rm -f "$STATE/cards-on"
 fi
 local audit=""
-if [[ -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
+if [[ -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || -n ${KMX_SHIFT:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
   audit=$T/frames.so
 fi
-env -i KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
+if [[ -n ${KMX_COST:-} ]]; then
+  gcc -Wall -Werror -shared -fPIC "$REPO/tests/gl_count.c" -o "$T/gl.so" || fail compiler
+  audit=$T/gl.so
+fi
+env -i KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" KMX_SHIFT="${KMX_SHIFT:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
-  KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
+  KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_READY_S="${KMX_ABOVE:+30}" KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
   kitty -o linux_display_server=x11 --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 SOCK=unix:$T/run/mykitty-$KPID
 for _ in $(seq 200); do [ -S "${SOCK#unix:}" ] && break; sleep 0.1; done
 [ -S "${SOCK#unix:}" ] || fail "kitty never opened its socket"
 }
-stop() { kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; KPID=""; }
+stop() { local pid=$KPID; KPID=""; stop_test_kitty "$pid" || exit 1; }
 X() { DISPLAY=$DISP xdotool "$@"; }
 K() { kitty @ --to "$SOCK" "$@"; }
 win() { X search --class kl-look 2>/dev/null | head -1; }
@@ -283,6 +315,29 @@ hover() {   # rest the pointer and wait until its highlight is on screen
   rest=$(still) || { echo "FAIL: the picture never came to rest" >&2; exit 1; }
   local x y; read -r x y <<< "$KMX_POINTER"; X mousemove "$x" "$y"
   still "$rest" >/dev/null || { echo "FAIL: nothing changed under the pointer at $KMX_POINTER" >&2; exit 1; }
+}
+cat > "$T/place.py" <<'PY'
+from kittens.tui.handler import result_handler
+def main(args): return ""
+@result_handler(no_ui=True)
+def handle_result(args, answer, wid, boss):
+    w = next((w for w in boss.all_windows if (w.title == "Ideas" if args[1] == "ideas" else "kittymux_modal" in w.user_vars)), None)
+    return f"{w.geometry.right - w.geometry.left}x{w.geometry.bottom - w.geometry.top}+{w.geometry.left}+{w.geometry.top}" if w else ""
+PY
+SEEN=""
+drawn() {   # drawn PANE [LOOKS]: wait until Ideas (or the card) shows something else than at the last call and that many looks in a row agree
+  local at now last="" same=1
+  for _ in {1..100}; do
+    at=$(K kitten "$T/place.py" "$1")
+    if [ -n "$at" ]; then
+      now=$at$(DISPLAY=$DISP import -window root -crop "$at" rgb:- | sha256sum)
+      if [ "$now" = "$last" ]; then same=$((same + 1)); else same=1; fi
+      if [ "$same" -ge "${2:-2}" ] && [ "$now" != "$SEEN" ]; then SEEN=$now; return; fi
+      last=$now
+    fi
+    sleep .1
+  done
+  fail "$1 did not draw anything new"
 }
 snap() { local target=root; [[ "$1" == *-narrow ]] && target=$(win); hover; DISPLAY=$DISP import -window "$target" "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
 page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, picture it, close it
@@ -342,6 +397,22 @@ for i, (agent, title, days) in enumerate((("claude", "Name the sessions after th
     records[f"{agent}:example{i}"] = dict(cwd=path, agent=agent, argv=[agent], tab=title, last=int(now)-days*86400)
 assert journal.flush(state, records, now, wait=1)
 PY
+  if [ -n "${KMX_PROJECT_ACTIONS:-}" ]; then
+    PYTHONPATH="$TREE/python" python3 - "$STATE" "$W/web" <<'PY' || fail "named setup fixture"
+import sys
+import kittymux_projects as projects
+import kittymux_setups as setups
+setups.save(sys.argv[1], "morning", projects.load(sys.argv[1])[sys.argv[2]]["start"])
+PY
+    K launch --type=tab --cwd="$W/web" bash -c 'exec -a codex sleep 600 8>"$HOME/rollout-2026-01-01-0a1b2c3d-0000-4000-8000-000000000001.jsonl"' >/dev/null
+    for size in wide narrow; do
+      if [ "$size" = narrow ]; then resized 480 "$SH"; fi
+      for word in setup fork worktree; do page "$word-$size" palette "$word"; done
+    done
+    K close-tab --match state:active
+    resized "$SW" "$SH"
+    return
+  fi
   page projects projects
   page project projects web Return
   page project-empty projects infra Return
@@ -365,24 +436,74 @@ PY
 }
 group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
-OTHERS=$(other_panes)   # cleanup compares it, whether the run passed or not
+# shellcheck source=tests/others.sh
+source "$REPO/tests/others.sh"
+others_before
 for s in $SCENES; do
   g=$(group "$s")
   if [ "$g" != "$NOW" ]; then [ -n "$NOW" ] && stop; boot "$g"; place; NOW=$g; cols 30; sleep 2.5; [ -n "${KMX_CPU:-}" ] && idle "$g"; fi
   case $s in
+    cards-ideas)
+      (cd "$W/web" && export KITTYMUX_STATE="$STATE" && {
+        for idea in "Show annual savings on each plan" "Keep the trial link visible on mobile" "Test keyboard navigation" "Check the plan names in Japanese" "Review the empty state"; do
+          "$TREE/bin/kirx" board ideas add "$idea" || exit 1
+        done
+        "$TREE/bin/kirx" board ideas tick 1 && "$TREE/bin/kirx" board ideas tick 3 && "$TREE/bin/kirx" board ideas done 5
+      }) >/dev/null || fail "seed Ideas"
+      origin=$(pane)
+      K kitten --match "id:$origin" "$TREE/python/modal-kit.py" palette || fail palette
+      drawn modal 6; X type --delay 50 Ideas; drawn modal 6; snap ideas-palette; X key Return
+      for _ in {1..80}; do K ls | grep -q kittymux_board && break; sleep .1; done
+      K ls | grep -q kittymux_board || fail "Ideas did not open"
+      drawn ideas 8       # its agents' titles come a moment after the panel
+      [ "$(pane)" = "$origin" ] || fail "Ideas took focus"
+      snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
+      ideas() { K "$1" --match 'title:^Ideas$' "${@:2}"; }
+      ideas send-key x; drawn ideas; snap "$s-question"; ideas send-key c; drawn ideas; snap "$s-put"; ideas send-key up; drawn ideas
+      for _ in {1..8}; do
+        n=$(ideas ls | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["tabs"][0]["windows"][0]["columns"])')
+        [ "$n" != 30 ] || break
+        ideas resize-window --increment $((30 - n)) >/dev/null; drawn ideas
+      done
+      [ "$n" = 30 ] || fail "Ideas has $n columns"
+      snap "$s-30"; ideas send-key c; drawn ideas; snap "$s-30-put"
+      touch "$STATE/pxbar-off"; ideas send-key r; drawn ideas; ideas send-key c; drawn ideas; snap "$s-30-text"
+      rm "$STATE/pxbar-off"; ideas send-key r; drawn ideas; ideas resize-window --axis reset; drawn ideas
+      for count in 0 1 200; do
+        PYTHONPATH="$TREE/python" python3 - "$STATE" "$W/web" "$count" <<'PYBOARD' || fail "replace Ideas"
+import os, sys, tempfile
+import kittymux_board as board
+path = board.location(sys.argv[1], board.project(sys.argv[2]))
+count = int(sys.argv[3])
+with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+    for i in range(count):
+        title = "Show annual savings on each plan" if not i else f"Review checkout layout at {320+8*i} px"
+        print(board.Idea(title, i < 10 and count > 1).line(), file=f)
+os.replace(f.name, path)
+PYBOARD
+        drawn ideas
+        snap "$s-$count"
+      done ;;
     cards-*) cols 30; snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
       if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
         cols rail; snap "$s-rail"
         K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s-rail.json" || fail geometry
       fi
+      if [[ -n ${KMX_COST:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/cost.py" "$SOCK" "$(win)" "$KPID" "$OUT" "$T" || fail cost; fi
       if [[ -n ${KMX_TOGGLE:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/check_toggle.py" "$SOCK" "$OUT" || fail toggle; fi
       if [[ -n ${KMX_CARDS_BENCH:-} ]]; then
         K kitten "$REPO/tests/probe_cards_redraw.py" "$STATE" || fail redraw
         for _ in {1..1200}; do [ -s "$STATE/redraw.json" ] && break; sleep .1; done
         cp "$STATE/redraw.json" "$OUT/" || fail timings
       fi
+      if [[ -n ${KMX_SHIFT:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/shift.py" "$SOCK" "$OUT" "$W" "$(win)" "${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" || fail "layout shift"
+      fi
       if [[ -n ${KMX_ABOVE:-} ]]; then
         DISPLAY=$DISP python3 "$KMX_ABOVE" "$SOCK" "$OUT" "$THEME" "$T" "$s" "$(win)" "$KPID" || fail "floating card"
+      fi
+      if [[ -n ${KMX_MENUS:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/menu_pointer.py" "$SOCK" "$OUT" "$THEME" "$SH" || fail "context menus"
       fi
       if [[ -n ${KMX_CARD_CLICKS:-} ]]; then
         DISPLAY=$DISP python3 "$REPO/tests/card_clicks.py" "$SOCK" "$OUT" "$THEME" "$T" || fail "card pointer events"

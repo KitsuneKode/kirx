@@ -8,7 +8,7 @@ use std::{
 
 pub const START: &[u8] = b"\x1b[200~";
 pub const END: &[u8] = b"\x1b[201~";
-const MARKERS: &[&[u8]] = &[START, b"\x1c", b"\x1b[92;5u", b"\x1b[92;5:1u"];
+const MARKERS: &[&[u8]] = &[START, END, b"\x1c", b"\x1b[92;5u", b"\x1b[92;5:1u"];
 
 /// What a terminal sends by itself. The same grammar as kittymux_rexattach.
 fn replies() -> &'static Regex {
@@ -51,8 +51,7 @@ fn theme(answer: &str) -> Option<serde_json::Value> {
 
 #[derive(Default)]
 pub struct Input {
-    pub paste: bool,
-    /// Ctrl+backslash is the program's own, as in an ordinary tab.
+    /// Ctrl+backslash is the program's own, as in an ordinary tab, and no byte waits.
     pub plain: bool,
     /// Kitty's colours, once it has said them.
     pub theme: Option<serde_json::Value>,
@@ -60,7 +59,11 @@ pub struct Input {
     pub asked: Option<Instant>,
     /// Clipboard writes of the program that Rex has confirmed already, and kitty will too.
     pub copies: u32,
+    paste: bool,
+    discard: bool,
     tail: Vec<u8>,
+    passed: usize, // prefix already sent as an Escape key, or refused offline
+    pub cut: bool,
     utf: Vec<u8>,
     pending: Vec<u8>,
     flush: Option<Instant>,
@@ -81,56 +84,112 @@ impl Input {
         self.utf.append(&mut self.pending);
         self.detach = None;
     }
-    fn keys(&mut self, bytes: &[u8], now: Instant) -> bool {
+    pub fn forget_keys(&mut self) {
+        self.pending.clear();
+        self.detach = None;
+        self.utf.clear();
+        self.answer = None;
+        self.held.clear();
+    }
+    pub fn interrupt(&mut self) {
+        self.forget_keys();
+        self.flush = None;
+        self.discard = self.paste || !self.tail.is_empty();
+        self.passed = self.tail.len();
+        self.cut = self.paste || self.tail.len() > 1; // one byte of it is the Escape key
+    }
+    pub fn sending_paste(&self) -> bool {
+        self.paste && !self.discard
+    }
+    fn keys(&mut self, bytes: &[u8], now: Instant, offline: bool) -> bool {
         if self.detach.is_some_and(|t| now >= t) {
             self.release()
         }
-        if self.flush.is_some_and(|t| now >= t) {
+        if bytes.is_empty() && self.flush.is_some_and(|t| now >= t) {
+            // Release Escape once, but keep matching the prefix.
             self.release();
-            self.utf.append(&mut self.tail);
+            self.utf.extend(&self.tail[self.passed..]);
+            self.passed = self.tail.len();
+            self.flush = None;
         }
         self.tail.extend_from_slice(bytes);
         let mut pos = 0;
         while pos < self.tail.len() {
+            if self.paste {
+                let stop =
+                    memchr::memchr(27, &self.tail[pos..]).map_or(self.tail.len(), |i| pos + i);
+                if !self.discard {
+                    self.utf.extend(&self.tail[pos..stop]);
+                }
+                pos = stop;
+                if pos == self.tail.len() {
+                    break;
+                }
+            }
             let markers = match (self.paste, self.plain) {
                 (true, _) => &[END][..],
                 (_, true) => &[START][..],
                 _ => MARKERS,
             };
             let rest = &self.tail[pos..];
-            if let Some(&marker) = markers.iter().find(|m| rest.starts_with(m)) {
-                pos += marker.len();
-                if marker == START || marker == END {
-                    self.release();
-                    self.utf.extend(marker);
-                    self.paste = marker == START;
-                } else if self.detach.is_some() {
-                    return true;
-                } else {
-                    self.pending.extend(marker);
+            let marker = markers.iter().copied().find(|m| rest.starts_with(m));
+            if marker.is_none() && markers.iter().any(|m| m.starts_with(rest)) {
+                break;
+            }
+            let next = pos + marker.map_or(1, |m| m.len());
+            match marker {
+                Some(m) if m != START && m != END => {
+                    if self.detach.is_some() {
+                        return true;
+                    }
+                    self.pending.extend(m);
                     self.detach = Some(now + Duration::from_millis(750));
                 }
-            } else if markers.iter().any(|m| m.starts_with(rest)) {
-                break;
-            } else {
-                self.release();
-                self.utf.push(self.tail[pos]);
-                pos += 1;
+                _ => {
+                    self.release();
+                    if marker == Some(START) {
+                        self.paste = true;
+                        self.discard |= offline;
+                        self.cut |= self.discard;
+                    }
+                    if !self.discard && (marker != Some(END) || self.paste) && self.passed < next {
+                        self.utf.extend(&self.tail[pos.max(self.passed)..next]);
+                    }
+                    if marker == Some(END) {
+                        self.paste = false;
+                    }
+                }
+            }
+            pos = next;
+            if !self.paste {
+                self.discard = false;
             }
         }
         self.tail.drain(..pos);
-        if self.tail.is_empty() {
-            self.flush = None
-        } else if !bytes.is_empty() {
-            self.flush = Some(now + Duration::from_millis(50))
+        self.passed = self.passed.saturating_sub(pos);
+        if self.tail.is_empty() || self.paste {
+            self.flush = None;
+        } else if offline {
+            self.discard = true;
+            self.cut |= self.tail.len() > 1;
+            self.passed = self.tail.len();
+        } else if self.plain && !self.discard {
+            self.utf.extend(&self.tail[self.passed..]);
+            self.passed = self.tail.len();
+        } else if !self.discard && !bytes.is_empty() {
+            self.flush = Some(now + Duration::from_millis(50));
         }
         false
     }
+    pub fn offline(&mut self, bytes: &[u8]) -> Result<Vec<u8>, crate::Error> {
+        if self.keys(bytes, Instant::now(), true) {
+            return Err(crate::Error::Detach);
+        }
+        Ok(std::mem::take(&mut self.utf))
+    }
     /// An ordinary tab's input: every byte as it is, at once. Only kitty's answer to what we asked, and its word on a copy
     /// that Rex has confirmed, are ours. Rex takes text only, so a byte that is none becomes U+FFFD.
-    fn keep(&mut self, bytes: &[u8]) -> String {
-        let late = bytes.is_empty();
-        self.utf.extend_from_slice(bytes);
+    fn every(&mut self, late: bool) -> String {
         self.flush = None;
         self.asked = self.asked.filter(|t| Instant::now() < *t);
         let mut whole = self.utf.len();
@@ -179,13 +238,13 @@ impl Input {
         text
     }
     pub fn feed(&mut self, bytes: &[u8], owned: bool) -> (String, bool, bool) {
+        let now = Instant::now();
+        let detach = self.keys(bytes, now, false);
         if self.plain {
-            let text = self.keep(bytes);
+            let text = self.every(bytes.is_empty());
             let take = !owned && from_a_person(&text);
             return (text, take, false);
         }
-        let now = Instant::now();
-        let detach = self.keys(bytes, now);
         let mut text = std::mem::take(&mut self.held);
         let mut rest = self.utf.as_slice();
         while !rest.is_empty() {
@@ -260,6 +319,49 @@ fn answers_at_every_split() {
 }
 
 #[test]
+fn paste_at_every_split() {
+    let paste = [START, &[b'x'; 4096], b"\x11\x1c\x1ctail\r", END].concat();
+    for row in include_str!("../../../tests/rex_paste_cases.txt")
+        .lines()
+        .filter(|s| !s.starts_with('#'))
+    {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let [left, change, right, expect] = fields[..] else {
+            panic!("{row}")
+        };
+        for i in 0..=paste.len() {
+            let mut keys = Input::default();
+            let now = Instant::now();
+            assert!(!keys.keys(&paste[..i], now, left == "down"));
+            if change == "timer" {
+                assert!(!keys.keys(&[], now + Duration::from_secs(1), false));
+            }
+            let mut sent = std::mem::take(&mut keys.utf);
+            if matches!(change, "gap" | "drop") {
+                keys.interrupt();
+            }
+            assert!(!keys.keys(&paste[i..], now + Duration::from_secs(10), right == "down"));
+            sent.append(&mut keys.utf);
+            let want = if i == 0 || i == paste.len() {
+                if (if i == 0 { right } else { left }) == "live" {
+                    &paste[..]
+                } else {
+                    &[]
+                }
+            } else if expect == "prefix" && i >= START.len() {
+                &paste[..i.min(paste.len() - END.len())]
+            } else if expect == "whole" {
+                &paste[..]
+            } else {
+                &[]
+            };
+            assert!(sent == want, "{row} at {i}");
+            assert_eq!(keys.feed(b"z", true), ("z".into(), false, false));
+        }
+    }
+}
+
+#[test]
 fn an_ordinary_tab_sends_every_byte() {
     let mut input = Input {
         plain: true,
@@ -327,4 +429,30 @@ fn an_ordinary_tab_sends_every_byte() {
     assert_eq!(input.feed(b"\x1b]552", true).0, "");
     assert!(input.deadline().is_some());
     assert_eq!(input.feed(b"", true).0, "\x1b]552");
+}
+
+/// A kept tab sends the start of a paste at once, and still drops what comes after a break: the rest would be typed as commands.
+#[test]
+fn an_ordinary_tab_never_sends_half_a_paste_as_keys() {
+    let paste = [START, b"one\rtwo\r", END].concat();
+    for broken in [false, true] {
+        for i in 1..paste.len() {
+            let mut input = Input {
+                plain: true,
+                ..Input::default()
+            };
+            let mut sent = input.feed(&paste[..i], true).0;
+            assert_eq!(input.deadline(), None);
+            assert_eq!(input.sending_paste(), i >= START.len());
+            if broken {
+                input.interrupt();
+                assert_eq!(input.cut, i > 1); // one byte is an Escape key, and no paste
+            }
+            sent += &input.feed(&paste[i..], true).0;
+            let body = i.min(paste.len() - END.len());
+            let want = if broken { &paste[..body] } else { &paste[..] };
+            assert_eq!(sent.as_bytes(), want, "broken: {broken}, at {i}");
+            assert_eq!(input.feed(b"z", true).0, "z");
+        }
+    }
 }

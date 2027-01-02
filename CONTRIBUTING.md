@@ -21,7 +21,7 @@ Real-kitty tests (Xvfb, private config and socket; they SKIP if a tool is missin
 - Tests for the behaviour you changed. For anything a human can feel (clicks, drags, keys) use the real-kitty rigs with **real events** — a perfect scripted click hides whole bug classes.
 - `python3 -m py_compile` on touched Python, `bash -n` and `shellcheck -S error` on touched shell, `git diff --check`.
 - Keys: a new chord is checked against your window manager (`kittymux doctor`) and updates `kittymux-keys.conf.tpl` **and** the README key table together.
-- Docs: update the README and the `docs/users/` page a user would read (`python3 -m unittest tests.test_docs` checks links, chords and the CLI reference; `python3 tools/docs_status.py` regenerates the status table); don't append a changelog paragraph — add a line under *Unreleased* in [CHANGELOG.md](CHANGELOG.md).
+- Docs: update the README and the `docs/users/` page a user would read (`python3 -m unittest tests.test_docs` checks links, chords and the CLI reference; `python3 tools/docs_status.py` regenerates the status table); for a user-visible change, add one short file to [changes/](changes/README.md); never edit `CHANGELOG.md` for a new change, or your branch clashes with every other one.
 - No credentials in the repo — not real, not key-looking. Build sample secrets at run time from filler; use synthetic ids. `tests/test_no_secrets.py` and CI's gitleaks job enforce it (details in AGENTS.md).
 - Never claim more than you verified: a mocked provider response or an Xvfb run is not live-provider or compositor verification (say which you did).
 

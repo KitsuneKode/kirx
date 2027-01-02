@@ -68,6 +68,19 @@ class Rig:
         until(lambda: f"{panes} kept panes, got {self.shape()}", lambda: sum(alive(self.pid(w)) for w in self.k.panes().values()) == panes, wait)
         return self.shape()
 
+    def hide(self, k):
+        """A tab of its own, closed with the key as a person does: its program runs on, and no window shows it."""
+        n = int(k.rc("launch", "--type=tab"))
+        until("the new tab is not kept", lambda: self.pid(k.panes()[n]))
+        pid = self.pid(k.panes()[n])
+        k.type(n, f"echo shown-$((0+{pid}))\r")
+        until("no output", lambda: f"shown-{pid}" in k.text(n))
+        until("no prompt", lambda: k.panes()[n]["at_prompt"])
+        k.key("ctrl+shift+q")
+        until("the key did not close the tab", lambda: n not in k.panes())
+        assert alive(pid), "a tab that can be undone has ended"
+        return pid
+
     def run(self):
         lab = self.lab
         lab.start_server()
@@ -148,12 +161,24 @@ class Rig:
         until("its terminal is still in Rex", lambda: len(lab.blocks()) == 5)
         self.ok("closing a tab ends what ran in it")
 
+        # A person closes one: out of sight, and the same program is back. The next one is still out of sight when the window goes.
+        pid = self.hide(k)
+        assert "kept" not in k.cli("left"), "a tab out of sight for undo is called left behind"
+        k.cli("undo")
+        back = next((i for i, w in k.panes().items() if self.pid(w) == pid), None)
+        assert alive(pid) and back and f"shown-{pid}" in k.text(back), f"undo brought back something else: {self.shape()}"
+        k.rc("close-tab", "--match", f"window_id:{back}")
+        until("a closed tab runs on after undo", lambda: not alive(pid))
+        hidden = self.hide(k)
+        self.ok("undo brings back a kept tab with its program and its screen")
+
         # A shell that was at its prompt when its window went, and waits for an answer since.
         ident, pid = next((w["user_vars"]["kittymux_kept"].split(":")[0], self.pid(w)) for w in k.panes().values() if self.pid(w) == extra)
         k.type(next(i for i, w in k.panes().items() if self.pid(w) == extra), "\r")
         time.sleep(.5)
         k.rc("action", "close_os_window", ok=False)
         k.proc.wait(10)
+        until("a tab closed on purpose runs on without kitty", lambda: not alive(hidden))
         lab.rex("block", "send", "--submit", "-b", "block:" + ident, f"read -e -p 'Active task ' x; echo $x > {home}/answered")
         time.sleep(1)
         kirx = lambda *a: subprocess.run([str(ROOT / "bin/kirx"), *a], env=k.env, capture_output=True, text=True)

@@ -60,6 +60,9 @@ class Win:
 
 
 class Tab(list):
+    def tab_manager_ref(self):
+        return None  # no undo storage in this fixture
+
     id = 7
 
     @property
@@ -103,7 +106,7 @@ class Route(unittest.TestCase):
         got, shown = self.ask("Are you sure", self.boss.handle_close_tab_confirmation, 7, window=self.boss.tab[1], title="Close tab?")
         self.assertEqual((got, self.boss.asked), ("card", []))
         _boss, origin, title, line, yes, answer, chosen = shown.call_args.args
-        self.assertEqual((origin, title, line, yes, chosen), (self.boss.tab[1], "Close this tab?", "nvim is still running.\nIt will be lost.", "Close", "yes"))
+        self.assertEqual((origin, title, line, yes, chosen), (self.boss.tab[1], "Close this tab?", "nvim is still running.\nIt will be lost.", "Close", "no"))
         answer(True), answer(False), answer(None)
         self.assertEqual(self.boss.answers, [(True, 7), (False, 7), (False, 7)])
 
@@ -137,10 +140,22 @@ class Busy(unittest.TestCase):
             shows = Q.busy(boss, boss.tab, boss.tab[1], 7, states, ids, "ctrl+shift+q", lambda: done.append(1))
         return shows, shown.call_args.args, done
 
+    def test_busy_job_says_when_it_will_end(self):
+        boss = Boss()
+        boss.tab.tab_manager_ref = lambda: types.SimpleNamespace(tabs=[boss.tab, Tab()])
+        boss.tab[1].tabref = lambda: boss.tab
+        with patch.object(Q, "question") as shown, patch("kittymux_cards.foreground", lambda child: (child, "")):
+            for seconds, expected in ((30, "30 seconds"), (60, "1 minute"), (300, "5 minutes"), (0, "")):
+                with patch("kittymux_undo.seconds", return_value=seconds):
+                    Q.busy(boss, boss.tab, boss.tab[1], 7, {"2": ("running", "nvim")}, [2], "", lambda: None)
+                line = shown.call_args.args[3]
+                self.assertEqual(line, "nvim is still running.\n" + (f"Ends after {expected} unless undone." if expected else "It will be lost."))
+
     def test_it_says_why(self):
         for state, line in (("working", "Claude Code is working."), ("waiting", "Claude Code needs you."), ("limited", "Claude Code hit a limit."),
                             ("finished", "Claude Code finished, and you have not looked.")):
             shows, args, _done = self.ask({"2": (state, "Claude Code")}, [2])
+            self.assertEqual(args[6], "no")
             self.assertEqual((shows, *args[2:4], *args[-2:]), (True, "Close this tab?", line + "\nIt will be lost.", "ctrl+shift+q", 7))
         for states, line in (({"1": ("working", "Codex"), "2": ("waiting", "Claude Code")}, "Codex is working, and 1 more.\nThey will be lost."),
                              ({"1": ("running", "nvim"), "2": ("running", "ssh")}, "nvim and ssh are still running.\nThey will be lost."),

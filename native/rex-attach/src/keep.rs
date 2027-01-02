@@ -9,10 +9,8 @@
 //! terminal is written down. Then it gets the folder, the command and this tab's environment in one piece and becomes the
 //! command. If it does not get all of it, it ends, and the command runs here. Nothing of this is ever in a file.
 use crate::{
-    control::{rows, Control, Heard},
-    deadline, default_socket, patience, tty,
-    wire::Endpoint,
-    Client, Error, Result, HURRY,
+    control::rows, deadline, default_socket, patience, tty, wire::Endpoint, Client, Error, Result,
+    HURRY,
 };
 use serde_json::{json, Value};
 use std::{
@@ -232,6 +230,7 @@ fn say(note: &str) {
 /// Run the command here, as an ordinary tab does.
 pub fn ordinary(command: &[OsString]) -> ! {
     let mut run = program(command);
+    tty::unblock();
     let error = run.exec();
     if command.is_empty() {
         let shell = env::var_os("SHELL")
@@ -312,7 +311,8 @@ impl View {
     fn take(block: &str, new: bool) -> Result<(fs::File, PathBuf)> {
         let none = Error::Protocol("no private runtime folder");
         let id = block.rsplit(':').next().filter(|b| plain_id(b));
-        let path = runtime_dir("views").ok_or(none)?.join(id.ok_or(none)?);
+        let path = id.and_then(|id| Some(runtime_dir("views")?.join(id)));
+        let path = path.ok_or(none)?;
         let file = fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -436,15 +436,6 @@ fn text(value: &Value) -> Result<String> {
         .map(str::to_owned)
         .ok_or(Error::Protocol("invalid Rex result"))
 }
-fn call(rex: &mut Control, method: &'static str, payload: Value) -> Result<Value> {
-    let id = rex.ask(method, payload)?;
-    loop {
-        if let Heard::Answer(answer) = rex.hear(&id, method, deadline())? {
-            return Ok(answer);
-        }
-    }
-}
-
 /// The terminal that was here, which still runs: this pane's alone from now on, whether Rex answers or not.
 fn again(was: &Was, server: &str) -> Result<View> {
     let session = env_of(was.pid, MARK);
@@ -489,8 +480,8 @@ fn env_of(pid: u32, name: &str) -> Option<String> {
 }
 
 /// A new terminal, which waits at our door.
-fn terminal(rex: &mut Control, layout: &Value, label: &str) -> Result<Made> {
-    let list = call(rex, "session.list", json!({}))?;
+fn terminal(rex: &mut Client, layout: &Value, label: &str) -> Result<Made> {
+    let list = rex.call("session.list", json!({}))?;
     let sessions = rows(&list["sessions"]);
     let ours = sessions.iter().filter(|s| s["label"] == SESSION);
     let mut ours: Vec<_> = ours.map(|s| s["session_id"].clone()).collect();
@@ -500,14 +491,17 @@ fn terminal(rex: &mut Control, layout: &Value, label: &str) -> Result<Made> {
             // Two tabs that open at once make one session between them.
             let share = format!("kirx-session-{}", sessions.len());
             let new = json!({"label":SESSION,"idempotency_key":share});
-            call(rex, "session.create", new)?["session_id"].clone()
+            rex.call("session.create", new)?["session_id"].clone()
         } else {
             id
         };
-        let made = call(rex, "session.attach", json!({"session_id":id})).and_then(|_| {
-            let new = json!({"session_id":id,"layout":layout,"focus":true,"window_label":label});
-            call(rex, "session.new_window", new)
-        });
+        let made = rex
+            .call("session.attach", json!({"session_id":id}))
+            .and_then(|_| {
+                let new =
+                    json!({"session_id":id,"layout":layout,"focus":true,"window_label":label});
+                rex.call("session.new_window", new)
+            });
         match made {
             Ok(made) => {
                 return Ok(Made {
@@ -526,7 +520,8 @@ fn terminal(rex: &mut Control, layout: &Value, label: &str) -> Result<Made> {
 fn begin(keep: &Keep, server: &str, cli: &str, note: &str) -> Result<Client> {
     HURRY.set(Some(Instant::now() + PATIENCE));
     let endpoint = Endpoint::parse(server)?;
-    let (mut rex, _) = Control::open(&endpoint, None, &Value::Null)?;
+    let mut rex = Client::tab(endpoint)?;
+    rex.greet(None, ("session.list", &json!({})))?;
     let none = Error::Protocol("no private runtime folder");
     let door = Door::open().ok_or(none)?;
     let exe = env::current_exe()?;
@@ -547,12 +542,12 @@ fn begin(keep: &Keep, server: &str, cli: &str, note: &str) -> Result<Client> {
     let made = terminal(&mut rex, &layout, &label)?;
     let orders = orders(&keep.command, note, &made.session)?;
     let target = json!({"session_id":made.session,"block_id":made.block});
-    let mut client = Client::first(endpoint, rex, target, size)?;
+    rex.first(target, size)?;
     let (mut guest, pid) = door.answer()?;
-    client.show(View::new(made, server, pid)?)?;
+    rex.show(View::new(made, server, pid)?)?;
     guest.write_all(&orders)?;
     HURRY.set(None);
-    Ok(client)
+    Ok(rex)
 }
 
 const ENDED: &str = "Rex stopped. What ran here has ended.";

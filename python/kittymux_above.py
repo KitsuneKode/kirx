@@ -24,17 +24,18 @@ def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN)
     return max(0, (width - w) // 2), clamp(top, height - h)
 
 
-def menu_place(width, height, w, h, pointer, top, atlas, inset):
+def menu_place(width, height, w, h, pointer, top, atlas, inset, *, scale=1):
     """A menu may cover one of the two copies in the right margin.
     Leave the left margin and the metadata clear."""
+    margin = round(MENU_MARGIN * scale)
     if pointer is None or pointer[0] >= atlas:
-        return (*position(width, height, w, h, pointer, top=top), h)
+        return (*position(width, height, w, h, pointer, top=top, margin=margin), h)
     from kittymux_atlas import META
     limit = (height - META) // 2
-    if h > limit and width - w - MENU_MARGIN >= atlas:
-        return (*position(width, height, w, h, (atlas, pointer[1])), h)
+    if h > limit and width - w - margin >= atlas:
+        return (*position(width, height, w, h, (atlas, pointer[1]), margin=margin), h)
     h = min(h, limit)
-    return (*position(width, height, w, h, pointer, margin=max(MENU_MARGIN, inset)), h)
+    return (*position(width, height, w, h, pointer, margin=max(margin, inset)), h)
 
 
 def room(view, menu, scale):
@@ -43,7 +44,7 @@ def room(view, menu, scale):
     width, height, _, atlas, inset = view
     if atlas and menu:
         # Both sides, or a narrow window's menu covers the left margin.
-        width = max(1, width - 2 * max(MENU_MARGIN, inset))
+        width = max(1, width - 2 * max(round(MENU_MARGIN * scale), inset))
     elif atlas:
         # render() reserves its own margin on each side.
         width = max(1, width - 2 * atlas + int(2 * MARGIN * scale))
@@ -76,13 +77,19 @@ def viewport(window):
 
 
 def usable(boss) -> bool:
-    """Whether a picture may float over the panes here: this kitty, the drawn look on, and nobody else holding the pointer."""
+    """Whether a picture may float over the panes now: cards are drawn here, and nobody else holds the pointer."""
+    try:
+        return drawn() and not boss.current_visual_select and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler)
+    except AttributeError:
+        return False
+
+
+def drawn() -> bool:
+    """Whether this kitty draws its cards as pictures at all."""
     try:
         from kitty.constants import version
         import kittymux_switches as switches
-        if (tuple(version)[:3] != (0, 51, 1) or os.environ.get("KITTYMUX_NO_PIXELS") == "1"
-                or not switches.enabled("pxbar") or boss.current_visual_select
-                or boss.mouse_handler not in (None, boss.visual_window_select_mouse_handler)):
+        if tuple(version)[:3] != (0, 51, 1) or os.environ.get("KITTYMUX_NO_PIXELS") == "1" or not switches.enabled("pxbar"):
             return False
         import kittymux_cardpx  # noqa: F401
     except (ImportError, ValueError, AttributeError):
@@ -112,6 +119,7 @@ class Layer:
         self.view, self.pointer, self.last = view, pointer, pointer
         self.size = self.place = None
         overlay._kirx_above = True
+        overlay._kirx_layer = self
         overlay.set_title(origin.title)
         overlay.add_kitten_result_processor(self.frame)
         overlay.actions_on_focus_change.append(self.focus)
@@ -196,7 +204,8 @@ class Layer:
         if self.size:
             width, height, _, atlas, inset = view
             cw, ch = min(width, self.size[0]), min(height, self.size[1])
-            left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, inset)
+            left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, inset,
+                                       scale=getattr(self, "menu_scale", 1))
             self.place = (left, top)
             # These spaces only reach the shaders. Pane cards already have
             # the active pane in the atlas. The ordinary outline needs its

@@ -78,6 +78,8 @@ def resume_argv(d: dict, argv: list[str], session_id: str | None, mode: str, idx
         template = [session_id if t == "{id}" else t for t in template]
     head, rest = argv[:idx + 1], argv[idx + 1:]                 # `node /path/claude --flag`: the runtime and the script stay as they were
     if d.get("form") == "subcommand":
+        if mode == "exact" and len(rest) == 2 and d.get("fork") == [rest[0], "{id}"] and _UUID.fullmatch(rest[1]):
+            return [*head, *template]
         if any(not t.startswith("-") for t in rest):           # `codex exec …`, `codex some prompt`: not an interactive start we may rewrite
             return None
         return [*head, *rest, *template]
@@ -147,6 +149,8 @@ def proc_start_epoch(pid: int, proc: str = "/proc") -> float | None:
 def argv_session_id(d: dict, argv: list[str]) -> str | None:
     """The session id already in the command line (`opencode -s ses_…`, `agy --conversation <id>`, `cursor-agent --resume <id>`): the window was started
     ON that conversation. Only a plain-token value after one of the agent's session flags counts (`devin -r` alone is the picker, not an id)."""
+    if "--fork-session" in argv and "--fork-session" in d.get("strip", ()):
+        return None  # --resume names the parent, never this process's conversation
     flags = set(d.get("strip_with_value", []))
     for i, tok in enumerate(argv):
         flag, eq, val = tok.partition("=")

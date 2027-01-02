@@ -149,7 +149,7 @@ class ClientTests(unittest.TestCase):
         address = "unix:///tmp/synthetic-remote.sock"
         record = {"id": host_id, "label": "studio", "endpoints": [address, "ssh://remote.invalid"]}
         run.return_value = subprocess.CompletedProcess([], 0, json.dumps({"hosts": [{"host": record}]}), "")
-        self.assertEqual(R.Client("/fake/rex").hosts(), [(host_id, "studio", (address,))])
+        self.assertEqual(R.Client("/fake/rex").hosts(), [(host_id, "studio", (address, "ssh://remote.invalid"))])
         self.assertEqual(run.call_args.args[0][-2:], ["hosts", "--json"])
 
     @patch.dict("os.environ", {"XDG_RUNTIME_DIR": "/tmp/synthetic-runtime", "REX_AUTOSTART": "1"}, clear=True)

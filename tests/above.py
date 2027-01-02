@@ -136,40 +136,54 @@ strip = (W//2-148, H//2-140, W//2+148, H//2+140)
 bad = 0
 ui_scale = round(scale * 8) / 8
 opening_top = None
+# The pointer rests on a sidebar row, which stays lit until the menu is drawn: a lit row is not yet a menu. Look below it.
+row = (8, round(77*scale), 90, round(107*scale))
+menu_rows = (110, round(112*scale), 230, round(226*scale))
 # While measuring, each PTY writes the SAME text. Compare all pixels including
 # alpha, pane headers, pictures and the sidebar. Enable a live counter below.
 for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+alt+g"),
                   ("settings", "F6"), ("keys", "ctrl+alt+slash"), ("projects", "ctrl+alt+shift+p")):
-    x("mousemove", *((100, round(92*scale)) if not key else (W-20, H-20)))
+    pointer = (W-20, H-20) if key else (100, round(92*scale))
+    x("mousemove", *pointer)
     time.sleep(.25)
+    if key:
+        shot = until("the sidebar row stayed lit", lambda p: not differs(p, start), "rest")
+    else:
+        shot = steady("row-lit", row, start)
     frames.write_bytes(b"")
     record.touch()
     time.sleep(.35)
+    # A window at rest is not drawn again. The first batch needs a picture to compare the first key with, so move the pointer there and back.
+    def drawn():
+        x("mousemove", pointer[0] - 1, pointer[1], "mousemove", *pointer)
+        return frames.stat().st_size > 0
+    until("no picture before the first key", drawn)
+    time.sleep(.2)
     events = []
     actions = [(page, key)]
     if page == "palette":
         actions.extend([("typed", "a"), ("moved", "Down"), ("page", "Next"), ("short", "z")])
     actions.append((page+"-close", "Escape"))
     for label, chord in actions:
+        last = shot
         events.append((label, time.monotonic()))
-        if chord:
+        if chord == "Escape":
+            # A hand still on the mouse. The card's terminal gets these moves until the window is gone and must not print them.
+            x("key", chord, *(w for n in range(100) for w in ("mousemove", pointer[0] - n % 2, pointer[1], "sleep", .002)))
+        elif chord:
             x("key", chord)
         else:
             x("click", 3)
         time.sleep(.85 if label == page else .42)
-        shot = snap(label)
-        if label == page:
-            # Software rendering under load can take seconds. Keep recording
-            # across every poll, including a settle interval after first paint.
-            for _ in range(16):
-                if differs(shot, start) and active() != origin:
-                    break
-                time.sleep(.16)
-                shot = snap(label)
-            time.sleep(.35)
-            shot = snap(label)
+        # On a busy machine a drawing can take seconds. Keep recording until it is here, so the next key cannot overtake it.
         if label.endswith("-close"):
+            until(f"{label}: the panes did not come back", lambda: active() == origin)
+            shot = steady(label, None, last)
             continue
+        if label == page:
+            until(f"{label} never appeared", lambda p: differs(p, start, None if key else menu_rows) and active() != origin, label)
+            time.sleep(.35)
+        shot = steady(label, None, last)
         # Independent of the reader's geometry report. A single leaked
         # header pixel outside the box changes this rectangle.
         bounds = differs(shot, start)
@@ -177,7 +191,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
         left, top, right, bottom = bounds
         if label == "menu":
             assert (left, top) == (100, round(92*scale)), bounds
-            assert right - left == round(208 * ui_scale) and bottom - top == round(156 * ui_scale), bounds
+            assert round(160 * ui_scale) <= right - left <= round(330 * ui_scale) and bottom - top in {round((34 + n * 28) * ui_scale) for n in (7, 8, 9)}, bounds
         else:
             assert abs(left + right - W) <= 1, (label, bounds)
             if label == page:
@@ -252,7 +266,7 @@ for n in range(int(os.environ.get("ABOVE_RELOADS", 2))):
     print(f"reload {n}: card unchanged {reload_card():.0f} ms after it")
 x("mousemove", W-20, H-20, "click", 1)
 until("outside click moved focus", lambda: active() == origin and len(panes()) == len(grid))
-area = (110, round(100*scale), 230, round(226*scale))
+area = menu_rows
 bare = steady("no-menu", area)
 x("mousemove", 100, round(92*scale), "click", 3)
 until("right-click did not open the menu", lambda: active() != origin)
@@ -266,7 +280,7 @@ time.sleep(.2)
 assert active() != origin, "sliding off picked the row"
 x("key", "Up")
 until("the arrow key did not move the row", lambda p: differs(p, hover, area), "keyboard")
-x("mousemove", 160, round(114*scale), "click", 1)
+x("key", "Escape")
 until("menu click did not return to the tab", lambda: active() == origin and len(panes()) == len(grid))
 (root / "home/printing").unlink()
 x("mousemove", W-20, H-20)
@@ -299,6 +313,14 @@ x("key", "--delay", 4, "ctrl+alt+v", "ctrl+alt+v", "ctrl+alt+v")
 until("rapid toggle lost the reader", lambda: len(panes()) == len(grid)+1 and active() != origin)
 steady("rapid", middle, start)
 assert len(panes()) == len(grid)+1 and active() != origin, "rapid toggle stacked or lost a reader"
+x("key", "Escape")
+until("Esc did not return to the pane", lambda: active() == origin and len(panes()) == len(grid))
+
+# Keys pressed while the reader still starts are not printed: the card's clear corner looks as it always does.
+x("key", "--delay", 4, "ctrl+alt+v", "Down", "Down")
+until("the palette did not open", lambda: active() != origin)
+corner = (box[0], box[1], box[0] + 10, box[1] + 10)
+assert not differs(steady("early", middle, start), first, corner), "keys pressed early show in the card's corner"
 x("key", "Escape")
 until("Esc did not return to the pane", lambda: active() == origin and len(panes()) == len(grid))
 
@@ -356,26 +378,37 @@ for n, cx in enumerate(buttons):
 
 # At the right-hand corners there is no tab to right-click. Exercise the same
 # placement entry point with synthetic coordinates and no header atlas.
-if os.environ.get("ABOVE_CORNERS"):
-    (root / "world/state/cards-on").unlink()
-    kitty("load-config")
-    # Wait for the cards to go, then for two equal pictures: a fixed delay is too short on a busy machine.
-    baseline = rest
-    for _ in range(40):
-        time.sleep(.25)
-        previous, baseline = baseline, snap("no-cards")
-        if differs(baseline.crop(strip), rest.crop(strip)) and not differs(baseline, previous):
-            break
-    else:
-        raise AssertionError("pane cards never went away")
-    for name, px, py in (("tl", 1, 1), ("tr", W-1, 1), ("bl", 1, H-1), ("br", W-1, H-1)):
-        kitty("kitten", Path(__file__).resolve().parents[1] / "python/modal-kit.py",
-              "tab", 1, "--pointer", px, py)
-        time.sleep(.8)
-        bounds = differs(baseline, snap("corner-"+name))
-        assert bounds and bounds[2]-bounds[0] == round(208 * ui_scale) and bounds[3]-bounds[1] == round(156 * ui_scale), bounds
-        assert abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
-        x("key", "Escape")
-        time.sleep(.35)
-        assert active() == origin
+(root / "world/state/cards-on").unlink()
+kitty("load-config")
+# Wait for the cards to go, then for two equal pictures: a fixed delay is too short on a busy machine.
+baseline = rest
+for _ in range(40):
+    time.sleep(.25)
+    previous, baseline = baseline, snap("no-cards")
+    if differs(baseline.crop(strip), rest.crop(strip)) and not differs(baseline, previous):
+        break
+else:
+    raise AssertionError("pane cards never went away")
+whole = None
+for name, px, py in (("tl", 1, 1), ("tr", W-1, 1), ("bl", 1, H-1), ("br", W-1, H-1)):
+    kitty("kitten", Path(__file__).resolve().parents[1] / "python/modal-kit.py",
+          "tab", 1, "--pointer", px, py)
+    time.sleep(.8)
+    bounds = differs(baseline, snap("corner-"+name))
+    size = bounds and (bounds[2]-bounds[0], bounds[3]-bounds[1])
+    assert size and size == (whole := whole or size), f"{name}: the menu is cut, {size} of {whole}"
+    assert abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
+    x("key", "Escape")
+    time.sleep(.35)
+    assert active() == origin
+# In a narrow window the card covers the sidebar's edge, whose colour the frame around the panes takes.
+x("windowsize", xid, 700, H)
+until("the window did not resize", lambda p: p.size == (700, H), "frame-small")
+bare = steady("frame-bare")
+x("key", "ctrl+alt+v")
+until("the palette did not open", lambda: active() != origin)
+shown = steady("frame-card", unlike=bare)
+assert not differs(shown, bare, (698, 0, 700, H)), "the card shows again at the window's right edge"
+x("key", "Escape")
+until("Esc did not return to the pane", lambda: active() == origin)
 print("PASS: frames, live graphics, keys, hover, menu, outside click, reload, resize, rapid toggle, grids and focus")

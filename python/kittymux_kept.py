@@ -238,7 +238,7 @@ def of_block(block: str, env=None) -> dict | None:
 
 
 def hold(block: str, env=None):
-    """Show this block in the caller, which keeps what this returns. None: it is not a kept one. OSError: a window shows it already."""
+    """Show this block in the caller, which keeps what this returns. None: it is not a kept one. ProtocolError: a window shows it already."""
     import fcntl
     ident = str(block).rsplit(":", 1)[-1]
     path = os.path.join(folder(env), ident)
@@ -249,7 +249,8 @@ def hold(block: str, env=None):
         fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         f.close()
-        raise
+        import kittymux_rexapi
+        raise kittymux_rexapi.ProtocolError("This terminal is open in another window already.") from None
     return f
 
 

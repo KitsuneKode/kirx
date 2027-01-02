@@ -14,6 +14,7 @@ ENDS = VERSIONS[0], VERSIONS[-1]
 # The last column says what the related rig in parentheses doesn't cover.
 PR = {
     "install": 12,       # clean install, reinstall and uninstall (upgrade)
+    "start": 12,         # built shaders are on at once, the compiler is not run (timers)
     "state": 16,         # screen verdicts and spinner cadence (inbox)
     "scroll": 6,         # classify live output behind scrollback (state)
     "psp": 2,            # OSC relay and no-relay control (state)
@@ -21,14 +22,18 @@ PR = {
     "socket": 11,        # printed escape cannot control kitty (workflows)
     "spawn": 21,         # real spawn chords, picker, mute (panes)
     "inbox": 13,         # OSC 99 delivery, focus acknowledgement (state)
+    "notices": 10,       # private notification bus, replacement and withdrawal (inbox)
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
     "ask": 67,           # the close question from every door, keys and clicks (closeguard)
+    "menus": 50,         # row, project, pane and sidebar targets, close and undo (ask)
     "again": 30,         # ten cards in a row from one waiting program (ask)
     "cards_ink": 20,     # contrast of dimmed panes, light and dark (cards)
     "fuzz": 60,          # seeded random use: pile-ups, leftovers, memory (above)
-    "above": 50,         # bad intermediate swaps, reader and reload (palette)
+    "above": 58,         # bad intermediate swaps, reader and reload (palette)
+    "cost": 45,          # pictures and publishes per action, by count (cards)
+    "exit": 40,          # what draws ends without a signal: kitty and the card (exit_save)
     "tabnav": 3,         # keyboard order follows grouped rows (panes)
     "native": 16,        # native divider pixels, cursor and fallback (resize)
     "panes": 27,         # numbers, zoom, equalize, scroll keys (pane_ux)
@@ -37,10 +42,13 @@ PR = {
     "reload": 14,        # repeated reload of stale helpers (upgrade)
     "upgrade": 13,       # whole old release, existing CLI link (reload)
     "answer": 7,         # reject changed permission before typing (inbox)
+    "board": 4,          # one panel, one paste without Enter, and every agent in a saved session
     "palette": 28,       # search, activation, hostile payloads (above)
     "projects": 11,      # save, reuse and rebuild splits (resume)
     "closeguard": 40,    # key confirmation, held keys, lapse, disable (card_clicks)
     "ending": 30,        # leftovers of a closed pane, detached work survives (closeguard)
+    "close_actions": 45, # disappearing row, menu teardown and mixed close sequences (undo)
+    "undo": 35,          # the same program back in the same place, every way it ends (ending)
     "exit_save": 4,      # quit before autosave settles (resume)
     "workflow_argv": 7,  # newline paths and stale owners (workflows)
     "focus": 7,          # history and reopen in original cwd (panes)
@@ -82,8 +90,8 @@ FULL = {
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "kept", "ports"}
-NEWEST = {"card_clicks", "above", "ask", "again", "fuzz", "cards", "cards_ink", "toggle", "agents"}
-SINCE_492 = {"panetitle", "native", "demo", "openref", "extras"}
+NEWEST = {"close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "cards", "cards_ink", "toggle", "agents"}
+SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 
 def shards(version, full):
@@ -102,7 +110,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "ask", "again", "fuzz"})}
+             "cargo": bool(set(names) & {"close_actions", "card_clicks", "cards", "cards_ink", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "start"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

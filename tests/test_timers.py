@@ -95,10 +95,11 @@ class NoRawTimersTests(unittest.TestCase):
         self.assertEqual(offenders, [], "a timer must be added with kittymux_timers.add (see its docstring): " + "; ".join(offenders))
 
     def test_every_timer_callback_ignores_a_stale_tick(self):
+        import inspect
         import kittymux_barsize as B
         import kittymux_scan as KS
         for fn in (KS.scan_all, B._watchdog, B._trail):
-            self.assertEqual(fn.__code__.co_varnames[0], "timer_id", fn.__name__)
+            self.assertEqual(inspect.unwrap(fn).__code__.co_varnames[0], "timer_id", fn.__name__)
 
 
 class FakeKitty:

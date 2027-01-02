@@ -165,6 +165,19 @@ class Live(unittest.TestCase):
         self.assertEqual(self.gone(*names.values()), [True, False, False])
         self.assertEqual(len(L.load(self.dir)), 2)
 
+    def test_the_link_to_another_machine_is_nobodys_to_end(self):
+        """A pane may start the link, but every pane of that machine uses it. It is not a program somebody left behind."""
+        keeper, line = os.path.join(self.dir, "kittymux_rexkeep.py"), os.path.join(self.dir, "ssh")
+        for name in (keeper, line):
+            Path(name).write_text("import time\ntime.sleep(600)\n")
+        snap, names = self.open(f"""setsid {sys.executable} {keeper} ssh://studio 7 & say keeper $!
+            setsid {sys.executable} {line} -fN -oControlPath=/run/kirx-rex/0a1b.ssh -- ssh://studio & say line $!
+            setsid sleep 600 & say other $!""", ("other",))
+        self.close((snap, self.fd))
+        self.assertEqual(self.gone(*names.values()), [False] * 3)
+        L.add(self.dir, self.spared, self.refused)
+        self.assertEqual([r["pid"] for r in L.load(self.dir)], [names["other"]])
+
     def test_only_what_is_listed_can_be_ended(self):
         p = subprocess.Popen(["sleep", "600"])
         self.addCleanup(p.wait)

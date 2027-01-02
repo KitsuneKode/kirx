@@ -131,7 +131,7 @@ def pane_action(argv: list[str]) -> int:
 def _new_tab(ctrl, sock, srv, sid, bid, label, theme) -> int:
     if not sock:
         return _no_socket("rex new-tab")
-    live_cwd = (kittymux_rexclient.query_block_pwd(ctrl, sid, bid) if bid else "") or os.getcwd()
+    live_cwd = (kittymux_rexclient.query_block_pwd(ctrl, sid, bid) if bid else "") or kittymux_rexhost.folder(srv)
     nwid, nbid = kittymux_rexclient.create_window(ctrl, sid, label=label, cwd=live_cwd, theme=theme)
     kid = kittymux_rexclient.launch_attached_pane(
         sock, CLI_PATH, srv, sid, nwid, nbid,
@@ -146,7 +146,7 @@ def _new_tab(ctrl, sock, srv, sid, bid, label, theme) -> int:
 def _split(ctrl, sock, srv, sid, wid, bid, origin, direction, theme) -> int:
     if not sock:
         return _no_socket("rex split")
-    live_cwd = (kittymux_rexclient.query_block_pwd(ctrl, sid, bid) if bid else "") or os.getcwd()
+    live_cwd = (kittymux_rexclient.query_block_pwd(ctrl, sid, bid) if bid else "") or kittymux_rexhost.folder(srv)
     nbid = kittymux_rexclient.create_split(ctrl, sid, bid or None, direction=direction, cwd=live_cwd, theme=theme)
     loc = "hsplit" if direction == "vertical" else "vsplit"
     pane = origin or os.environ.get("KITTY_WINDOW_ID", "")

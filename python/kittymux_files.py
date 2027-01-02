@@ -1,5 +1,7 @@
 """Bounded JSON boundary reads. Existing file formats and unknown keys stay compatible."""
 import json
+import os
+import tempfile
 
 def read_json(path, default=None, limit=2 * 1024 * 1024, root=dict):
     try:
@@ -23,3 +25,16 @@ def read_text(path, limit):
 
 def positive_id(value):
     return isinstance(value, int) and (not isinstance(value, bool)) and (value > 0)
+
+def write_json(path, data):
+    """Private, whole or not at all, and on the disk before it returns."""
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as tmp:
+        try:
+            json.dump(data, tmp, separators=(',', ':'))
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+        finally:
+            if os.path.lexists(tmp.name):
+                os.unlink(tmp.name)

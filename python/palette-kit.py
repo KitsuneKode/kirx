@@ -66,7 +66,7 @@ USAGE_FRESH_S = 60.0
 USAGE_WAIT_S = 45.0
 OTHERS_S = 1.5                    # all other kitties together: the palette stays hidden until they answer, so a stuck one may not hold it
 NOTE_S = 4.0
-READY_S = 1.0                     # a page that is still reading after this shows what it has: a slow list must not look like a dead key
+READY_S = float(os.environ.get("KITTYMUX_READY_S") or 1)   # a page still reading after this shows what it has: a slow list must not look like a dead key
 SINGLE_PANE_SLACK = 72            # max padding difference (device px) between a single-pane host and central area
 PALETTE_FOOT_LEFT = "↑↓ Move"
 PALETTE_FOOT_RIGHT = "Enter Open  Esc Close"
@@ -189,7 +189,8 @@ def read_palette() -> tuple:
         data = []
     panes = kittymux_agents.load_panes(os.path.join(_STATE_DIR, f"panes-{os.getppid()}.json"))
     import kittymux_left
-    import kittymux_ports
+    import kittymux_projectcard
+    import kittymux_undo
     origin = _origin()
     # Loading the Rex attach client is unnecessary for a local shell.
     pane = next((w for o in data for t in o.get("tabs", []) for w in t.get("windows", []) if w.get("id") == origin), {})
@@ -205,7 +206,7 @@ def read_palette() -> tuple:
         away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time(), data)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         away = None  # a broken inbox must not hide the palette
-    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data) + kittymux_left.items(_STATE_DIR) + kittymux_left.offer(_STATE_DIR), rows, away)
+    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_undo.items(_STATE_DIR, os.getppid()) + kittymux_projectcard.context_rows(data, pane, _STATE_DIR) + kittymux_left.items(_STATE_DIR) + kittymux_left.offer(_STATE_DIR), rows, away)
 
 
 def read_activity() -> tuple:
@@ -261,14 +262,8 @@ READ = {"running": read_running, "themes": read_themes, "keys": read_keys, "goto
 
 
 def read_tab(ident: str) -> dict:
-    """The tab a right-click named: its title and whether all of it is muted."""
-    import kittymux_quiet
-    data = _json(_rc("ls"), list)
-    muted = kittymux_quiet.load_mutes(_STATE_DIR, os.getppid())
-    raw = next((t for o in data for t in o.get("tabs", []) if str(t.get("id")) == ident), None)
-    name = next((t["title"] for t in P.tabs_from_ls(data, {}, _origin(), 0) if str(t["id"]) == ident), "")
-    wins = [str(w["id"]) for w in (raw or {}).get("windows", []) if M.modal_kind_of(w) is None]
-    return {"id": raw["id"], "title": name or "Tab", "muted": bool(wins) and all(w in muted for w in wins)} if raw else {}
+    import kittymux_tabactions
+    return kittymux_tabactions.tab_data(_json(_rc("ls"), list), ident, _STATE_DIR, _origin())
 
 
 def read_session(host: str, sid: str) -> list:
@@ -372,7 +367,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.px = _pixels(self.screen_size)
         self.key_map = P.action_keys(_CONFIG_DIR, fallback_tpl=str(_ROOT / "kittymux-keys.conf.tpl"))
         self.font_pt = _read_font_size(_CONFIG_DIR)
-        self.write(set_cursor_visible(False) + "\x1b[H" + _BEHIND)
+        self.write(set_cursor_visible(False) + "\x1b[H" + (_BEHIND or "\x1b[J"))      # J: keys pressed before the reader ran were printed
         if not self.px:
             self.pal = dataclasses.replace(self.pal, bar=T.raised(self.pal))
             self.kit = U.Kit(self.pal, cells=_cells)
@@ -779,7 +774,10 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self._rebuild()
 
     def on_text(self, text: str, in_bracketed_paste: bool = False) -> None:
-        if self.viewport and self.page == "tab":
+        if self.page == "tab":
+            if len(text) == 1 and text.isalpha() and not in_bracketed_paste:
+                import kittymux_tabmenu
+                self._move(kittymux_tabmenu.jump(self.shown, self.cur.index, text) - self.cur.index)
             return
         item = None if in_bracketed_paste or self.page != "palette" else P.shortcut_item(self.shown, self.cur.query, text)
         if item is not None:
@@ -837,6 +835,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
     def _move(self, delta: int) -> None:
         self.hot = self.pressed = None
         self.moved = True
+        if self.page == "tab" and self.shown:
+            delta = (self.cur.index + delta) % len(self.shown) - self.cur.index
         self.cur.move(delta)
         self._unask()
         self.redraw()
@@ -956,9 +956,9 @@ def main(args: list[str]) -> str:
     atexit.register(_leave)
     ui = Palette(page if page in PG.PAGES and (arg or page not in ("request", "session", "tab")) else "palette", arg)
     if ui.viewport:
-        # Loop saves the private modes on entry and restores them before
-        # kitty removes the reader. A restored block cursor flashes through
-        # the PNG's transparent top-left corner for one swap.
+        # Loop restores the tty and the private modes before kitty removes the reader.
+        # Echoed input or a block cursor would show through the PNG's clear top-left corner.
+        kittymux_redraw.mute_echo()
         sys.stdout.write(set_cursor_visible(False))
         sys.stdout.flush()
     Loop().loop(ui)
@@ -992,20 +992,18 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         return
     if action.get("op") == "tab":                            # a right-click's action: done here, in kitty, on that very tab
         import kittymux_tabactions
-        kittymux_tabactions.run(boss, str(action.get("do")), int(action.get("tab") or 0), target_window_id=origin)
+        kittymux_tabactions.run_menu(boss, action, args, origin)
         return
     if action.get("op") == "kitty":
         valid = P.validate_action(action)
         if valid is None:
             return
-        w = boss.window_id_map.get(origin) or boss.active_window
-        if w is None:
-            return
-        if valid["id"] in ("splitright", "split"):
-            import kittymux_tabactions
-            kittymux_tabactions.split_pane(boss, w, auto=valid["id"] == "split")
-        elif valid["id"] == "newagent":
-            boss.combine(f"launch --type=overlay --title kittymux-agent-new --cwd=current {_ROOT / 'bin' / 'mux-agent-new'}", window_for_dispatch=w)
+        import kittymux_tabactions
+        kittymux_tabactions.picked(boss, boss.window_id_map.get(origin) or boss.active_window, valid["id"])
+        return
+    if action.get("op") == "undo-close" and P.validate_action(action):
+        import kittymux_undo
+        kittymux_undo.undo(boss, action["id"])
         return
     cwd = None
     try:                                                     # the action runs where you were: New session opens in that pane's folder

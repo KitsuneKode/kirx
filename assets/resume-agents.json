@@ -4,6 +4,8 @@
     "once": ["-p", "--print"],
     "verified": true,
     "locator": "claude-registry",
+    "fork": ["--resume", "{id}", "--fork-session"],
+    "fork_probe": {"args": ["--help"], "expect": ["--resume", "--fork-session"]},
     "exact": [
       "--resume",
       "{id}"
@@ -18,7 +20,8 @@
     ],
     "strip": [
       "--continue",
-      "-c"
+      "-c",
+      "--fork-session"
     ],
     "probe": {
       "args": [
@@ -32,6 +35,8 @@
     "latest_scope": "directory"
   },
   "codex": {
+    "fork": ["fork", "{id}"],
+    "fork_probe": {"args": ["fork", "--help"], "expect": ["codex fork", "[SESSION_ID]"]},
     "verified": true,
     "form": "subcommand",
     "helpers": [

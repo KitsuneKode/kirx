@@ -21,16 +21,19 @@ The trial opens a kitty of its own with its own config, state and folder. Your `
   <img src="assets/demo.gif" alt="kirX demo: a quiet sidebar shows which agents work and which need you, with their questions; one key goes to the agent that asks, and the card finds a tab by typing" width="720">
 </p>
 
-## Install in 30 seconds
+## Install
+
+From a checkout, run `~/kirx/install.sh`. Add `--leader` for a tmux-style prefix on `ctrl+space`. Cargo builds the optional native helpers when available.
+
+Once a Linux release with archives is published, use this command on x86_64 or aarch64:
 
 ```sh
-~/kirx/install.sh                    # links `kirx`, `kittymux` and `kirx-mcp` into ~/.local/bin
-kirx doctor                          # says exactly what, if anything, is off
+curl --proto '=https' --proto-redir '=https' -fsSL https://raw.githubusercontent.com/KitsuneKode/kirx/main/get-kirx.sh | bash
 ```
 
-Needs kitty 0.48 or newer (tested range 0.49.1–0.51.1), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). The drawn sidebar needs `python-cairo`, `python-gobject` and `librsvg` on the system Python, and the soft outline needs `shader-slang`; without them kirX draws the same rows as plain text.
+The installer checks SHA256SUMS for download errors. With a signed-in GitHub CLI that supports attestations, it also verifies the release workflow. A verification failure stops setup. Otherwise, if verification is unavailable, setup warns that it checked the checksum only. It asks before installing system packages and puts kirX in `~/.local/share/kirx`. Rerun the installer to finish an interrupted setup or repair a damaged download. It backs up edited generated configs and prints the backup paths. Open a new kitty and run `kirx doctor`. Use `kirx doctor --full` for live checks. If your shell cannot find kirX, add `~/.local/bin` to PATH.
 
-If `kirx` is "not found", `~/.local/bin` is not on your `PATH`. Already installed from `~/kittymux`? Update in place with `git -C ~/kittymux pull && kirx upgrade` (or re-run `~/kirx/install.sh` — it replaces the old checkout's include lines automatically). `kirx uninstall --yes` removes what the installer added.
+You need kitty 0.48+ (tested range 0.49.1–0.51.1) and Python 3. Git adds worktrees and change tracking. Install fzf for the terminal pickers. The left sidebar uses text when kitty's Python lacks Cairo, Pango or librsvg. New installs request pane cards on kitty 0.51.1+ with the drawn sidebar, native encoder and working shaders. Releases include shaders for 0.51.1. Other versions need `slangc`. Use `kirx settings off cards` to keep regular headers.
 
 Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](https://kittymux.kitsunekode.in/docs/users/coming-from-tmux-zellij-or-rex)**. All docs: **[kittymux.kitsunekode.in](https://kittymux.kitsunekode.in)**.
 
@@ -39,6 +42,10 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 - **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a plain dot means finished, a cross means failed. Colours come from your kitty theme.
 - **Command palette (shipped)**, one for everything (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Activity, usage, settings, keys, themes and folders are pages of the same card. Type to filter, Enter does it, one Esc closes it.
 - **Quiet panes.** A soft outline around the pane you are in, a header with its name and place when a tab is split, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
+- **Named setups.** Choose **Save tab as setup** in the palette. Search for its name or run `kirx setup morning` to reopen the programs, folders and splits. Review edits before running them.
+- **Fork conversation** in the palette opens a separate Claude Code or Codex conversation beside the original. Files are shared. Choose **Fork in new worktree** for separate files.
+- **Worktrees.** One branch and folder per agent. `kirx worktree new fix-login codex` makes one, with the ignored files you chose once (`kirx worktree files .env.local`). `kirx worktree put-away fix-login` moves the whole folder to your desktop's Trash, and `kirx worktree restore fix-login` brings it back. Neither deletes a file, and the branch stays.
+- **Ideas.** Search for **Ideas** in the palette or run `kirx board ideas` to open a checklist beside your work. **Put in Claude's prompt** pastes the highlighted idea, or the ticked ones as one line, and **Go there** takes you to it. You read it and press Enter yourself. The checklist lives in kirX state and works without Rex.
 - **Projects.** Run `kirx projects` to find tabs and earlier conversations by folder. Save a tab for **Start**. **Put away** leaves a project running when every pane is on local Rex.
 - **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching hides a session while this kitty runs. Saving records its layout and can offer to resume agent conversations.
 - **Usage and settings.** How much of each plan is used and when it resets, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
@@ -56,7 +63,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 | Command palette | yes | no | no |
 | Sessions survive closing the terminal | yes for Rex-backed workspaces, save and restore for ordinary tabs | yes, server-owned | yes, server-owned |
 | Floating panes | yes, in separate OS windows | popups | yes |
-| Remote hosts | attach to a reachable Rex server or use SSH | yes | yes |
+| Remote hosts | Rex servers behind SSH, or plain SSH | yes | yes |
 | Rendering | kitty's GPU renderer, images, ligatures | your terminal's | your terminal's |
 | Licence | MIT, open source | ISC, open source | MIT, open source |
 
@@ -88,14 +95,14 @@ OS window ──┬── session: quiet-harbor  (visible: the sidebar shows the
 
 ## Install (details)
 
-The installer verifies deps (`kitty ≥ 0.48`, `jq`, `python3`, `fzf`, `git`), backs up
-`kitty.conf`, adds the `include` lines, and symlinks `tab_bar.py` plus the helper modules.
-Nothing is overwritten (existing files are backed up). Re-running is safe. Reload with
+The installer checks kitty and Python, backs up
+`kitty.conf`, adds the `include` lines, and links kitty’s Python entry points. A checkout also links its helper modules.
+It preserves a symlinked kitty.conf and stops on conflicting files. Re-running is safe. Reload with
 `ctrl+shift+alt+r`; a *new* kitty window picks up the tab bar (kitty caches a running
 instance's `tab_bar.py`). The name changed, the internals did not: Python modules, `KITTYMUX_*` variables and
 `~/.local/state/kittymux` keep their names, and `kittymux` stays a command.
 
-Add a remote-control socket if you don't have one:
+An empty config gets these settings. Check them if you have a config already:
 
 ```conf
 allow_remote_control socket-only
@@ -116,6 +123,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 |---|---|
 | `ctrl+shift+n` | **New session** opens a named shell session in this pane’s folder |
 | `ctrl+shift+space` | Kitty Home — manage local kitty sessions |
+| In `kirx board ideas` | `a` add, `e` edit, Space tick, `d` delete, `u` undo the last deletion, `K`/`J` move up/down, arrows or Tab select, `c` put in Claude's prompt, `x` in Codex's, Enter on a button does the same, `g` go there afterwards, `r` refresh, Esc cancel or close |
 | `ctrl+alt+shift+p` | open Projects on the card, press again to close |
 | `ctrl+alt+,` / `ctrl+alt+.` | prev / next session |
 | `ctrl+alt+shift+a` | last session |
@@ -136,7 +144,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | `ctrl+alt+shift+u` | reopen the agent conversation you closed last (it asks before resuming) |
 | Ctrl+Shift+click a localhost web link | Open a site from a remote pane launched with `kirx rex open`. Search **Port forwards** in the palette to open it again with Enter or stop it with Delete. |
 | Ctrl+backslash twice | detach from a Rex terminal inside `kirx rex attach` |
-| `ctrl+alt+shift+backspace` | reopen the pane you closed last: a shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
+| `ctrl+alt+shift+backspace` | bring back the tab or pane you closed last. For 30 seconds it is the same program, still running, in the same place (**Undo** at the foot of the sidebar does the same; `kirx settings set undo-close 1m`, `5m` or `off`). Later it is a new shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
 | `ctrl+alt+shift+,` / `ctrl+alt+shift+.` | back / forward through the panes you were in, across tabs, like a browser's history |
 | `ctrl+alt+shift+equal` · `ctrl+alt+shift+minus` | float this pane over the kitty window (again: back in its tab) · minimize every floating pane, or bring them back (they keep running) |
 | `ctrl+shift+d` | split in the same folder, right for a wide pane or below for a tall one |
@@ -164,7 +172,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | *kitty's own, still on* | `ctrl+shift+↑↓` or `j k` a line · `ctrl+shift+z` / `x` prompts · `ctrl+shift+h` scrollback in a pager (`/` searches) · `ctrl+shift+g` last command's output · `ctrl+shift+e` open a URL by letter · `ctrl+shift+f3` command palette (search every action) |
 | `alt+shift+hjkl` | resize pane (about 3 columns a press) |
 | `ctrl+alt+q` | close pane (asks about local programs, keeps Rex work running) |
-| `ctrl+shift+w` · `ctrl+shift+q` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If something would be lost, a small card asks first and says why: an agent that is **working or needs you**, a running program ("nvim is still running."), or a run that finished and you have not looked at. An idle shell never asks. Enter, `y` or the same key again closes, Escape keeps it. Holding the key does not answer. Without the drawn sidebar on kitty 0.51.1 its row in the bar asks ("Close? Press again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings set closeguard always` asks every time, `never` stops asking. A program that ignores the close is ended after a second; what you detached is listed by `kirx left` |
+| `ctrl+shift+w` · `ctrl+shift+q` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If something would be lost, a small card asks first and says why: an agent that is **working or needs you**, a running program ("nvim is still running."), or a run that finished and you have not looked at. Automatic leaves an idle shell alone. Cancel is selected first. Press `y` or repeat the shortcut to close. Escape keeps it. Holding the key does not answer. Without the drawn sidebar on kitty 0.51.1 its row in the bar asks ("Close? Press again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings set closeguard always` asks every time, `never` stops asking. The question shows how long you can undo. After that, foreground jobs get one second to exit. `kirx left` lists detached work. |
 | `ctrl+alt+shift+s` | save session now |
 | `ctrl+space` then a key | **leader mode** (opt-in: `install.sh --leader`) — `?` shows the card |
 
@@ -178,7 +186,7 @@ nothing gets silently swallowed.
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
 
-Both Rex attachment clients accept Unix sockets and loopback TCP only. For a remote server, point `-S` at the local end of an SSH or TLS tunnel.
+For a Rex server on another machine, add it to Rex as `ssh://HOST` and open its sessions from the palette, or run `kirx rex open work -S ssh://HOST`. kirX uses your own `ssh` and its settings, signs in once and shares that connection. Both clients also accept Unix sockets and ports of this computer, such as the local end of a tunnel, and nothing else.
 
 On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
 
@@ -344,7 +352,7 @@ kirx hooks --remove       # takes exactly those entries back out (backup first; 
 kirx hooks                # or just print the snippet
 ```
 
-`bin/mux-status <working|waiting|done|idle>` is what the hooks call. It sets two window
+`bin/mux-status <working|waiting|done|error|idle>` is what the hooks call. It sets two window
 variables — `kittymux_status` and `kittymux_msg` — that the watcher records and the bar
 redraws on instantly. The message comes from `--msg`, from the hook's JSON on stdin
 (Claude Code `Notification` → `.message`) or from a JSON last argument (Codex `notify` →
@@ -456,8 +464,7 @@ outside the bar; release saves the width for this kitty.
 - never wider than a third of the window — kitty's own cap for vertical bars — or 60 columns;
 - a drag that goes silent for 2.5 s is abandoned, so the mouse can never stay captured.
 
-A long title fades out at the edge. **Right-click a tab** to go to it, rename it, split it, mute it or close it (close asks first while an
-agent is busy). With the drawn sidebar on kitty 0.51.1 the menu opens at the pointer. Search and its pages open a little above
+A long title fades out at the edge. Click a tab to open it. **Right-click a tab** to rename or split it, open it in its own window, mark it read, mute it, copy its folder path or close tabs. With the drawn sidebar on kitty 0.51.1, right-click a project, an empty spot or a pane card’s header for its own menu. Arrows wrap, letters jump and Escape closes the menu. Menu closes follow the same close setting as the keyboard. One question covers the whole batch and counts agents who need you before those still working. A desktop notice explains any tabs left open after a change. Search and its pages open a little above
 the centre of the whole window. The panes keep drawing behind them. Esc or a click outside returns to the original pane.
 Set `KITTYMUX_DEBUG=1` to log drag errors to `barsize-debug.log`.
 
@@ -497,7 +504,9 @@ search**: all words must match, any of section, key or description. `kirx keys` 
 ## Upgrading
 
 ```sh
-git pull && kirx upgrade     # refreshes the links, reloads every running kitty twice, runs doctor
+kirx upgrade                 # downloaded release, then open a new kitty
+kirx upgrade --rollback      # switch back to the previous download
+git pull && kirx upgrade     # checkout, refresh links and reload twice
 ```
 
 Reloading is enough for the tab bar, scanner and helpers — your sessions and processes are untouched.
@@ -554,7 +563,7 @@ kirx uninstall --yes      # removes the include lines (kitty.conf is backed up f
 kirx uninstall --yes --purge   # …and the state dir (saved layouts, caches)
 ```
 
-Only the exact lines and links `install.sh` created are touched. Running kitties keep working until
+The installer keeps downloaded versions for reuse. Remove the version folders after closing any kitty using them if you need the space. Running kitties keep working until
 you reload or restart them.
 
 ## Support

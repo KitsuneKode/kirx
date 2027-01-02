@@ -2,7 +2,7 @@
 
   kirx palette     start here (ctrl+alt+shift+space). Find tabs, agents, sessions, actions and Settings.
 
-  kirx doctor      check your install; doctor --bundle [DIR] writes generated, private support facts
+  kirx doctor      quick check; doctor --full runs all checks; doctor --bundle [DIR] writes generated, private support facts
   kirx demo        try kirX in an isolated window (your config is never touched)
   kirx hooks       print the Claude Code hook config;  --install merges it (backup first)
   kirx layout      switch this kitty's bar on the fly:
@@ -49,8 +49,12 @@
   kirx focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
   kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
   kirx left        programs still running after their pane was closed, because they were detached on purpose: left [list] | left end PID|all
+  kirx undo        bring back the tab or pane you just closed, still running (the setting Undo close says for how long): undo [list | ID]
   kirx quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
   kirx theme       theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
+  kirx setup       open a named Projects plan in a new tab: setup NAME | setup --save NAME
+  kirx worktree    new BRANCH AGENT [BASE] | files [PATH…|--none] | list | put-away NAME [--yes] | restore NAME
+  kirx board       project checklist in a split pane: board ideas [list | add TEXT | tick N | done N] [--json]
   kirx projects    find a project, return to a conversation or start a saved tab
   kirx find        Find text in this pane, tab or kitty (ctrl+shift+/)
   kirx goto        Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
@@ -59,7 +63,7 @@
   kirx keys        chords your own kitty config and kirX both define (kirX's wins: it loads later): keys [conflicts]
   kirx headers     when panes have a header: headers [always|splits|never|cycle|show]
   kirx screenshot  PNG of this kitty window (kitty's own renderer): screenshot [--tab|--window] [FILE]
-  kirx upgrade     after a git pull: refresh links, reload every running kitty twice, run doctor
+  kirx upgrade     download a release (--rollback restores the last one), or refresh a checkout after git pull
   kirx uninstall   show what install.sh added (dry run); --yes removes it, --purge also deletes the state dir
   kirx workflow    internal nav, newtab, scratch and session helpers used by the shell shims
   kirx version
@@ -213,17 +217,29 @@ def _dispatch_actions(cmd: str, argv: list[str]) -> int:
     if cmd == "left":
         from .left import left_cmd
         return left_cmd(argv[1:])
+    if cmd == "undo":
+        from .undo import undo_cmd
+        return undo_cmd(argv[1:])
     if cmd == "quick":
         from .quick import quick_cmd
         return quick_cmd(argv[1:])
     if cmd == "theme":
         from .theme import theme_cmd
         return theme_cmd(argv[1:])
+    if cmd in ("setup", "worktree"):
+        from .projects import project_cmd
+        return project_cmd(argv)
+    if cmd == "board":
+        from kittymux_board import command
+        return command(argv[1:])
     if cmd == "projects":
         if len(argv) == 1:
             from .modal import modal_cmd
             return modal_cmd(["projects"])
-        print("usage: kirx projects")
+        if argv[1] in ("put-away", "restore"):
+            from .projects import project_cmd
+            return project_cmd(["worktree", *argv[1:]])
+        print("usage: kirx projects [put-away NAME [--yes] | restore NAME]")
         return 0 if argv[1:] in (["--help"], ["-h"]) else 2
     if cmd == "find":
         from .modal import find_cmd

@@ -8,6 +8,7 @@ from typing import NamedTuple
 
 import kittymux_agents
 import kittymux_answer
+import kittymux_inbox
 import kittymux_kept as K
 import kittymux_meters as M
 import kittymux_palette as P
@@ -108,7 +109,7 @@ def request(ev: dict, width: int = 56, room: int = 99) -> list:
     none is offered when the request does not fit `room` rows, so you never allow what you could not see."""
     lines = kittymux_answer.request_lines(str(ev.get("body") or ev.get("title") or ""), width, P.wide)
     out = [dict(P._item("", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True) for more, line in lines]      # as drawn: not one space changes
-    go = {"op": "jump", "pid": int(ev.get("pid") or 0), "w": str(ev.get("w") or ""), "ack": str(ev.get("id") or "")}
+    go = kittymux_inbox.action(ev)
     out.append(P._item("Answer", "Go to its pane", "", action=go))
     if kittymux_answer.can_allow_deny(ev) and len(out) + 2 <= room:
         out.append(P._item("Answer", "Allow", "", action={"op": "answer", "how": "allow"}))
@@ -136,10 +137,48 @@ def keys(sections) -> list:
     return [P._item(P._text(head, 40), desc[:1].upper() + desc[1:], "", right=chord) for head, rows in sections for chord, desc in rows]
 
 
+def menu_items(title, tab_id, sections):
+    """Dividers belong to the first item of a section, so the keyboard never lands on one."""
+    import kittymux_tabactions
+    keys = kittymux_tabactions.shortcuts()
+    result = []
+    for section in sections:
+        first = True
+        for item in section:
+            if not item:
+                continue
+            label, action = item
+            row = P._item(title, label, "", right=keys.get(action, ""), action={"op": "tab", "do": action, "tab": tab_id})
+            row.update(divider=bool(result) and first, danger=action in ("close", "others", "all", "close-pane"))
+            result.append(row)
+            first = False
+    return result
+
+
 def tab(got: dict) -> list:
-    """What you can do with one tab: `{id, title, muted}`."""
+    """The slow and fast tab menus share the same choices and keys."""
     if not got:
         return []
-    act = lambda title, do: P._item(got["title"], title, "", action={"op": "tab", "do": do, "tab": got["id"]})          # noqa: E731
-    return [P._item(got["title"], "Go to it", "", action={"op": "focus-tab", "tab": got["id"]}), act("Rename", "rename"), act("Split right", "split"),
-            act("Unmute" if got["muted"] else "Mute", "mute"), act("Close", "close")]
+    return sidebar_menu(got)
+
+
+def sidebar_menu(got: dict, *, pane=False) -> list:
+    """One place for tab and pane groups. Restore and user actions belong before the close group."""
+    if pane:
+        floating = got["floating"]
+        groups = [
+            [("Split right", "split"), ("Split down", "down"),
+             got["float"] and ("Return to layout" if floating else "Float", "float"),
+             got["zoom"] and ("Maximise", "zoom"), floating and ("Minimise", "minimise")],
+            [got["folder"] and ("Copy folder path", "copy")],
+        ]
+        closing = [("Close pane", "close-pane")]
+    else:
+        groups = [
+            [("Rename…", "rename"), ("Split right", "split"), ("Split down", "down"),
+             got.get("detach") and ("Open in its own window", "detach")],
+            [got.get("unread") and ("Mark as read", "read"), ("Unmute" if got["muted"] else "Mute", "mute"),
+             got.get("folder") and ("Copy folder path", "copy")],
+        ]
+        closing = [got.get("others") and ("Close other tabs", "others"), ("Close", "close")]
+    return menu_items(got["title"], got["id"], [*groups, closing])

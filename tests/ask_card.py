@@ -64,6 +64,18 @@ def watched(act, quiet=.3):
     return [p for t, p in seen if t < at], [p for t, p in seen if t >= at], at
 
 
+def strip(label, pictures, bounds):
+    """One crop per swap, including the last settled frame before input."""
+    l, t, r, b = bounds
+    crop = (max(0, l-16), max(0, t-16), min(W, r+16), min(H, b+16))
+    w, h = crop[2]-crop[0], crop[3]-crop[1]
+    cols = min(len(pictures), 4)
+    sheet = Image.new("RGB", (cols*w, ((len(pictures)+cols-1)//cols)*h))
+    for i, pic in enumerate(pictures):
+        sheet.paste(pic.crop(crop), (i % cols*w, i // cols*h))
+    sheet.save(out / f"{theme}-{label}-strip.png")
+
+
 def new_tab(command=("bash", "-c", "printf '\\033[?25l'; exec -a tail sleep 600")):
     """A tab with one program that is not a shell and no agent: what kitty asks about. Its cursor is off: a pane's cursor leaves while any card has the keyboard."""
     wid = int(kitty("launch", "--type=tab", "--tab-title", "logs", "--cwd", "/", *command))
@@ -95,7 +107,8 @@ where = box(rest, shown)
 assert where, "no question came"                      # narrower than 296 only in a window without room for it beside the sidebar; two lines: what runs, and what becomes of it
 width, height = where[2] - where[0], where[3] - where[1]
 print("question", where, flush=True)
-assert 180 * scale <= width <= 296 * scale + 2 and abs(height - 126 * scale) <= 2, f"the question is {width} x {height}, not the small card"
+assert 180 * scale <= width <= 296 * scale + 2 and abs(height - 127 * scale) <= 2, f"the question is {width} x {height}, not the small card"
+strip("open", [rest, *during], where)
 side = B["at"]["right"]                                          # the sidebar's width: the pane is what is left of the window
 if side + width < W - side:                                      # a narrow window keeps the card clear of the sidebar's edge
     assert abs(where[0] + where[2] - side - W) <= 8 * scale, "not in the middle of the pane"
@@ -108,6 +121,9 @@ for name, act in (("n", lambda: key("n")), ("Escape", lambda: key("Escape")), ("
                   ("click Cancel", lambda: (move(*button(where, "no")), click())[1]), ("click outside", lambda: click())):
     until("the question is not open", lambda: active() != wid)
     _, after, _ = watched(act, .25)
+    if name == "Escape":
+        strip("close", [shown, *after], where)
+        assert all(same(p, shown) or same(p, rest) for p in after), "flash on Escape"
     until(f"{name}: the focus did not come back", lambda: active() == wid)
     assert tab in tabs(), f"{name} closed the tab"
     move(*REST)
@@ -119,7 +135,7 @@ print("ok  n, Escape, ctrl+c, Cancel and a click outside keep the tab")
 # hover, arrows, other keys: nothing is decided
 until("the question is not open", lambda: active() != wid)
 settle(.2)
-_, hovered, _ = watched(lambda: (move(*button(where, "no")), time.monotonic())[1])
+_, hovered, _ = watched(lambda: (move(*button(where, "yes")), time.monotonic())[1])
 assert hovered and box(hovered[-1], shown), "the button does not answer the pointer"
 for k in ("x", "Left", "Right", "Left"):
     key(k)
@@ -138,7 +154,10 @@ cross = lambda: next(t["cross"] for t in B["spots"]()["tabs"] if t["id"] == tab)
 def by_menu():
     x, y = middle()
     move(x, y), time.sleep(.2), click(3), time.sleep(.5)
-    move(x + 60 * scale, y + 134 * scale), time.sleep(.2), click()
+    menu = B["spots"]()["menu"]
+    x, y = menu["place"]
+    _, top, _, bottom, _ = menu["hits"][-1]
+    move(x + 60 * scale, y + (top + bottom) / 2), time.sleep(.2), click()
 
 
 def card():
@@ -162,7 +181,7 @@ def under_row(door):
 doors = (("kitty's own close_tab", lambda: key("F7")), ("ctrl+shift+q", lambda: key("ctrl+shift+q")),
          ("the close cross", lambda: (move(*cross()), time.sleep(.25), click())), ("a middle click", lambda: (move(*middle()), time.sleep(.25), click(2))),
          ("the menu", by_menu))
-answers = (("Enter", lambda: key("Return")), ("y", lambda: key("y")), ("click Close", lambda: (move(*button(card(), "yes")), time.sleep(.1), click())))
+answers = (("Right then Enter", lambda: (key("Right"), key("Return"))), ("y", lambda: key("y")), ("click Close", lambda: (move(*button(card(), "yes")), time.sleep(.1), click())))
 for n, (door, act) in enumerate(doors):
     act()
     until(f"{door}: no question", lambda: active() != wid)
@@ -192,8 +211,8 @@ key("Up"), time.sleep(.1)                                       # the last row: 
 B["P_"].hold("Return", 1.5)
 settle(.2)
 assert tab in tabs() and active() != wid, "the Enter held in the menu also answered the question"
-key("Return")
-until("Enter again did not close it", lambda: tab not in tabs())
+key("Right"), key("Return")
+until("Enter on Close did not close it", lambda: tab not in tabs())
 print("ok  a held key asks once; only a new press answers", flush=True)
 move(*REST)
 
@@ -208,7 +227,7 @@ front = active()
 move(*cross()), time.sleep(.25), click()
 until("no question about what ended unseen", lambda: active() != front)
 settle(.2)
-assert said()[1] == "make ended, and you have not looked.", said()
+assert said()[1].splitlines()[0] == "make ended, and you have not looked.", said()
 subprocess.run(["import", "-window", "root", out / f"{theme}-ask-ended.png"], check=True)
 key("Escape")
 until("Escape did not put it away", lambda: active() == front)
@@ -227,7 +246,7 @@ for door, act in (("the menu", by_menu), ("a middle click", lambda: (move(*middl
     act()
     until(f"compact, {door}: no question", lambda: active() != wid)
     settle(.2)
-    assert said() == ["Close Claude Code?", "Claude Code is working.\nIt will be lost."], (door, said())
+    assert said() == ["Close Claude Code?", "Claude Code is working.\nEnds after 30 seconds unless undone."], (door, said())
     under_row(f"compact, {door}")
     subprocess.run(["import", "-window", "root", out / f"{theme}-ask-compact.png"], check=True)
     move(*button(card(), "no")), time.sleep(.1), click()
@@ -274,7 +293,9 @@ move(x, y), time.sleep(.2), click(3)
 until("the menu did not move to the upper row", lambda: card() and abs(card()[1] - y) <= 4 * scale)
 time.sleep(.2)
 assert abs(card()[0] - x) <= 4 * scale, (card(), x, y)
-move(x + 60 * scale, y + 134 * scale), time.sleep(.2), click()
+menu = B["spots"]()["menu"]
+_, top, _, bottom, _ = menu["hits"][menu["labels"].index("Close")]
+move(x + 60 * scale, y + (top + bottom) / 2), time.sleep(.2), click()
 until("Close in the second menu asked nothing", lambda: active() != wid and said())
 settle(.2)
 assert abs(card()[1] - upper["bottom"] - 4 * scale) <= 1, ("the question is not about the upper row", card(), upper)

@@ -46,7 +46,7 @@ def question(wid):
         return False
     _l, _t, right, bottom = dict(geometry()["cards"][str(wid)][2])["close"]
     (x, y), (w, _h) = card["place"], card["size"]
-    assert card["said"] == ["Close Claude Code?", "Claude Code is working.\nIt will be lost."], card
+    assert card["said"] == ["Close Claude Code?", "Claude Code is working.\nEnds after 30 seconds unless undone."], card
     assert x + w == right and 0 < y - bottom <= 8, (card, right, bottom)
     return True
 
@@ -149,7 +149,7 @@ for attempt in range(int(os.environ.get("CARD_CLOSE_REPEATS", "1"))):
     until("Escape did not put the pane back", lambda: active() == one)
     click(one, "close")
     until("no second question", lambda: question(one))
-    pointer("key", "Return")
+    pointer("key", "Right", "Return")
     until("confirmed close failed", lambda: list(geometry()["cards"]) == [str(two)])
     print("ok  close and busy-agent confirmation", flush=True)
 

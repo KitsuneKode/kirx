@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Fallback for bin/mux-status — tell kittymux what the agent in this pane is doing.
 #
-#   mux-status [--msg TEXT] working|waiting|done|idle [extra…]
+#   mux-status [--msg TEXT] working|waiting|done|error|idle [extra…]
 #
 # Meant to be called from agent hooks (Claude Code: UserPromptSubmit / Notification /
 # Stop; see README "Agent status hooks"). It sets two kitty window user variables:
-#   kittymux_status  working|waiting|done|idle
+#   kittymux_status  working|waiting|done|error|idle
 #   kittymux_msg     one-line "what it's waiting for" (cleared on working/idle)
 # python/pane-state.py records them; the sidebar and the card show them, and a desktop
 # notification fires when an unfocused agent starts waiting.
@@ -35,22 +35,21 @@ done
 
 state="${1:-}"
 case "$state" in
-    working|waiting|done|idle) ;;
-    *) echo "usage: mux-status [--print] [--msg TEXT] working|waiting|done|idle" >&2; exit 2 ;;
+    working|waiting|done|error|idle) ;;
+    *) echo "usage: mux-status [--print] [--msg TEXT] working|waiting|done|error|idle" >&2; exit 2 ;;
 esac
 shift
 
+json_field() { python3 -I "${BASH_SOURCE[0]%/*}/hook_json.py" "$1" 2>/dev/null; }
 json_msg() {  # stdin: JSON → message field, or nothing
-    command -v jq >/dev/null 2>&1 || return 0
-    jq -r '(.message // ."last-assistant-message" // empty) | tostring' 2>/dev/null | head -n1
+    json_field message | head -n1
 }
 # The question a turn ENDS with (the agent's own last reply: Claude's Stop hook sends last_assistant_message, Codex's
 # notify last-assistant-message): the last sentence of the reply's last line, without markdown, when it ends in "?".
 # A reply that ends inside a code block, or with a statement, asks nothing. Evidence from the agent, never from silence.
 json_question() {  # stdin: JSON → the closing question, or nothing
-    command -v jq >/dev/null 2>&1 || return 0
     local text line="" fence=0 l
-    text="$(jq -r '(.last_assistant_message // ."last-assistant-message" // empty) | tostring' 2>/dev/null | head -c 20000)"
+    text="$(json_field last_assistant_message | head -c 20000)"
     [[ -n "$text" ]] || return 0
     while IFS= read -r l; do
         if [[ "$l" =~ ^[[:space:]]*'```' ]]; then fence=$(( 1 - fence )); line=""; continue; fi
@@ -59,13 +58,14 @@ json_question() {  # stdin: JSON → the closing question, or nothing
     done <<< "$text"
     (( fence )) && return 0
     line="$(printf '%s' "$line" | sed -E 's/^[[:space:]]*([-*+>#]+|[0-9]+[.)])[[:space:]]+//; s/[*_`]+//g; s/[[:space:]]+$//')"
+    # shellcheck disable=SC1112  # Match literal typographic closing quotes.
     local ends_asking='[?]["'"'"')”’]*$'             # "…?" with any closing quote or bracket after it
     [[ "$line" =~ $ends_asking ]] || return 0
     printf '%s' "$line" | sed -E 's/^(.*[.!?:;][[:space:]]+)?([^.!?:;]*\?[^[:space:]]*)$/\2/'
 }
 
 question=""
-if (( ! have_msg )) && [[ "$state" == "waiting" || "$state" == "done" ]]; then
+if (( ! have_msg )) && [[ "$state" == "waiting" || "$state" == "done" || "$state" == "error" ]]; then
     payload_json=""
     # a JSON payload as the last argument (Codex notify)…
     if (( $# )); then
@@ -77,6 +77,13 @@ if (( ! have_msg )) && [[ "$state" == "waiting" || "$state" == "done" ]]; then
         payload_json="$(timeout 0.4 head -c 1000000 2>/dev/null)"
     fi
     if [[ -n "$payload_json" ]]; then
+        if [[ "$state" == "done" ]]; then
+            case "$(printf '%s' "$payload_json" | json_field ending)" in
+                child) exit 0 ;;                                       # the pane's own agent did not finish
+                cancelled) state=idle ;;                             # you stopped it: nothing to announce
+                error) state=error ;;
+            esac
+        fi
         msg="$(printf '%s' "$payload_json" | json_msg)"
         [[ "$state" == "done" ]] && question="$(printf '%s' "$payload_json" | json_question)"
     fi

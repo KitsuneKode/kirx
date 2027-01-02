@@ -32,6 +32,44 @@ From the keyboard, press `ctrl+alt+shift+o` and then a letter:
 
 Hold `shift` with the letter to open a split on the right instead of a new tab. Any other key cancels, and so does three seconds of silence. For an agent in its own git worktree, press `ctrl+alt+shift+g` and name a branch. kirX creates `.worktrees/<branch>`, opens a tab and starts the agent there.
 
+## Fork a conversation
+
+In a Claude Code or Codex pane, search for **Fork conversation**. The new split starts with the same conversation history and its own session. Neither pane receives a prompt. Both panes edit the same files. Choose **Fork in new worktree** in a Git project to start a tab on a new branch from the current commit. Uncommitted changes stay behind.
+
+kirX needs one live conversation ID from the Claude process registry or an open Codex rollout file. Opening the palette never starts an agent to check support. The first time you choose a fork, kirX checks the installed command’s help before launching it. It remembers successful checks until the executable changes. If the check fails, choosing the action again checks for an upgrade. If Claude is busy, wait for the turn to finish or type `fork` to continue with the available history.
+
+## Prepare a worktree
+
+Run `kirx worktree files` to see suggested ignored paths. Nothing is selected by default. Run `kirx worktree files .env.local cache` to replace the list for this project or `kirx worktree files --none` to clear it. Choose only files the agent may read. The list applies to new branches created with `ctrl+alt+shift+g`, `kirx worktree new` and conversation forks into a worktree.
+
+Files come from the main checkout. Copies keep their modes and times, and share disk blocks where the filesystem can. kirX checks that the files fit before it makes anything, and says the size first when it is over 200 MB. It refuses links that are broken or lead out of the chosen folder, sockets and repositories inside it. A file that has gone missing is named and skipped. Use a main checkout with a `.git` folder.
+
+Making a worktree is `git worktree add`, so the repository's own hooks and filters run, as they do when you type it. Listing, putting away and restoring run nothing from the repository.
+
+If making one is interrupted, `kirx worktree list` shows it as unfinished. kirX never checks anything out over it. Put it away like any other and start again under another name, or keep it: copy what is missing yourself and run `git worktree unlock PATH`.
+
+## Put a worktree away
+
+`kirx worktree put-away BRANCH` moves the whole folder to your desktop's Trash, in one step. Nothing is copied or deleted, so uncommitted, untracked and ignored files all go along. The branch stays. If agents or other programs still run there, kirX names them all and asks before it closes their panes. It looks at each pane again just before it closes it, and leaves one alone that shows something you did not agree to. It cannot rule out the last instant: a program that starts between that look and the close ends with its pane.
+
+Bring it back with `kirx worktree restore BRANCH`, or restore it in your file manager and then run that command. It returns to its old place, or beside it with a number when something else is there. A rebase, merge or bisect you had started goes on where it stopped.
+
+**How long it is kept.** The folder stays until you empty the Trash. Some desktops empty it on a schedule, so check that setting. kirX never empties it.
+
+Git keeps its own record of the worktree in your repository: its branch, staged files and stopped operations. Git would normally drop that record three months after the folder is gone, or at once with `git worktree prune`. kirX locks it, so it stays until you unlock it.
+
+Commits that only this worktree knew, such as ones you reset away or amended, normally go after 30 days. Putting it away gives each of them a ref under `refs/kirx/put-away/`, and they stay from then on, also after a restore. When kirX stopped a program there, it looks for such commits once more after the program has ended. `git log --all` shows them. kirX never removes these refs. When you no longer need them, list them with `git for-each-ref refs/kirx` and remove one with `git update-ref -d REF`.
+
+**What kirX refuses.** A folder with something mounted in it, because emptying the Trash would reach into the mount. A folder that holds a submodule, another worktree, or a repository with worktrees of its own, because Git would lose track of those. The main checkout and bare repositories. A worktree kirX did not make, unless you give its full path. A folder that is no longer the one Git's record belongs to. A Trash, `.worktrees` or `.git/info/exclude` that is a link or is reached through one. If the Trash is on another disk and the worktree's own disk cannot hold one, nothing is moved and kirX says so.
+
+**If you moved the project** while a worktree was in the Trash, `restore` tells you the one `git worktree repair` command to run first.
+
+**After you emptied the Trash.** The branch and Git's record are still there. To drop the record, run `git worktree unlock PATH` and then `git worktree prune`. Afterwards `git worktree add PATH BRANCH` opens the branch in a new folder.
+
+kirX only sees agents in the kitty you run the command from. One in another terminal keeps working in the Trash.
+
+[See the commands](/docs/users/cli-reference#kirx-worktree).
+
 ## Find an agent with pick
 
 Use `kirx pick` as a standalone launcher from a shell or window manager. Inside kitty, start with the [command palette](#the-command-palette).
@@ -99,6 +137,8 @@ The [drawn sidebar](/docs/users/the-tab-bar#rex-windows) shows windows under the
 ## Reopen what you closed
 
 Press `ctrl+alt+shift+u`, or run `kirx reopen`. It reopens the agent conversation you closed last, in a new tab in its directory, through the same prompt as any restore. It reads the journal, so it also works after a crash or a closed kitty. `kirx pick` lists the last eight.
+
+Right after a close, both keys bring the very same program back: see [Undo a close](/docs/users/tabs-and-panes#undo-a-close).
 
 `ctrl+alt+shift+backspace` (or `kirx focus reopen`) reopens the pane you closed last, of any kind: a shell in its folder, in its tab, beside the pane it was next to. It brings back the place, not the program that ran there; an agent's conversation comes back with `ctrl+alt+shift+u`. It remembers the last twenty panes this kitty closed in the last six hours.
 

@@ -155,11 +155,22 @@ def have_slangc(env=None) -> bool:
     return (os.path.isfile(exe) and os.access(exe, os.X_OK)) if "/" in exe else shutil.which(exe) is not None
 
 
+def shader_support():
+    if have_slangc():
+        return True
+    try:
+        return _import_here("kittymux_glsl").enable(SHADERS)
+    except Exception:
+        return False
+
+
 def _import_here(name: str):
     """Import a neighbour. This file is a geninclude: its directory is not on sys.path, and it must not raise."""
     import sys
     folder = os.path.dirname(os.path.realpath(__file__))
-    if folder and folder not in sys.path:
+    if folder and sys.path[:1] != [folder]:
+        if folder in sys.path:
+            sys.path.remove(folder)
         sys.path.insert(0, folder)
     return __import__(name)
 
@@ -179,6 +190,9 @@ def _cards_pipeline(sdir: str):
     try:
         if _switches().enabled("cards", sdir):
             cards = _import_here("kittymux_cards")
+            if os.path.dirname(cards.PIPE) != SHADERS:
+                import importlib
+                cards = importlib.reload(cards)
             if cards.available():
                 return cards.PIPE
     except Exception:
@@ -238,12 +252,6 @@ def set_header_mode(mode: str, sdir: str) -> str:
         f.write(mode + "\n")
     return mode
 CURSOR_TRAIL_CONF = ("cursor_trail 3", "cursor_trail_decay 0.1 0.35", "cursor_trail_start_threshold 3")
-_MAX_CONF_BYTES = 262_144                     # 256 KiB cap: never do unbounded reads on kitty's main thread
-_MAX_GLOB_MATCHES = 64                        # a globinclude naming more files than this is not read (padding unknown)
-_MAX_GLOB_ENTRIES = 4096                      # nor one that would examine more directory entries than this
-_MAX_GLOB_DEPTH = 64                          # nor one whose ** would go deeper than this many folders
-
-
 def _parse_pad_directive(text: str, directive: str, default: tuple[float, float, float, float],
                          allow_negative: bool = False) -> tuple[float, float, float, float]:
     pad = default
@@ -281,118 +289,8 @@ def parse_single_window_padding(text: str) -> tuple[float, float, float, float]:
     return _parse_pad_directive(text, "single_window_padding_width", (-1.0, -1.0, -1.0, -1.0), allow_negative=True)
 
 
-_MAX_INCLUDE_DEPTH = 8
-
-
-class _TooBig(Exception):
-    pass
-
-
-def _bounded_glob(pattern: str) -> list[str]:
-    """Files a globinclude names, sorted, matched one path segment at a time as kitty's Path.glob does (`*` within a name,
-    `**` any depth including none, symlinked folders not followed); raises _TooBig past _MAX_GLOB_ENTRIES directory entries
-    examined, _MAX_GLOB_DEPTH folders deep (never Python's recursion limit) or _MAX_GLOB_MATCHES files, so kitty's main thread never waits on a big folder."""
-    import fnmatch
-    import glob as _glob
-    parts = []
-    for p in pattern.split(os.sep):
-        if p and not (p == "**" and parts and parts[-1] == "**"):
-            parts.append(p)
-    if len(parts) > _MAX_GLOB_DEPTH:
-        raise _TooBig
-    hits: list[str] = []
-    examined = 0
-
-    def entries(d: str) -> list:
-        nonlocal examined
-        out = []
-        try:
-            with os.scandir(d) as it:
-                for e in it:
-                    examined += 1
-                    if examined > _MAX_GLOB_ENTRIES:
-                        raise _TooBig
-                    out.append(e)
-        except OSError:
-            return []
-        return out
-
-    def walk(base: str, i: int, depth: int = 0) -> None:
-        if depth > _MAX_GLOB_DEPTH:
-            raise _TooBig
-        if i == len(parts):
-            if os.path.isfile(base):
-                hits.append(base)
-                if len(hits) > _MAX_GLOB_MATCHES:
-                    raise _TooBig
-            return
-        part = parts[i]
-        if part == "**":
-            walk(base, i + 1, depth)
-            for e in entries(base):
-                if e.is_dir(follow_symlinks=False):
-                    walk(os.path.join(base, e.name), i, depth + 1)
-            return
-        if not _glob.has_magic(part):
-            walk(os.path.join(base, part), i + 1, depth + 1)
-            return
-        for e in entries(base):
-            if fnmatch.fnmatchcase(e.name, part):
-                walk(os.path.join(base, e.name), i + 1, depth + 1)
-
-    walk(os.sep if os.path.isabs(pattern) else os.curdir, 0)
-    return sorted(set(hits))
-
-
 def _read_conf_state(cfg_dir: str | None = None) -> tuple[str | None, bool]:
-    """(text, complete): kitty.conf with its `include` and `globinclude` files spliced in where kitty reads them (a relative
-    path against the directory of the file that names it, `**` as kitty's Path.glob, `~` and variables expanded; `geninclude`
-    and `envinclude` are not run). (None, True) when kitty.conf is missing or unreadable; (None, False) when any file would take
-    the whole past `_MAX_CONF_BYTES`, so the padding is unknown, not zero. A missing or unreadable included file is skipped, as kitty does."""
-    cdir = cfg_dir or os.environ.get("KITTY_CONFIG_DIRECTORY") or os.path.expanduser("~/.config/kitty")
-    seen: set[str] = set()
-    used = 0
-
-    def where(arg: str, base: str) -> str:
-        p = os.path.expanduser(os.path.expandvars(arg))
-        return p if os.path.isabs(p) else os.path.join(base, p)
-
-    def read(path: str, depth: int) -> str:
-        nonlocal used
-        real = os.path.realpath(path)
-        if real in seen or depth > _MAX_INCLUDE_DEPTH:
-            return ""
-        seen.add(real)
-        budget = _MAX_CONF_BYTES - used
-        if os.stat(path).st_size > budget:
-            raise _TooBig
-        with open(path, encoding="utf-8", errors="replace") as f:
-            text = f.read(budget + 1)
-        used += len(text.encode("utf-8", errors="replace"))
-        if used > _MAX_CONF_BYTES:
-            raise _TooBig
-        out = []
-        for raw in text.splitlines(keepends=True):
-            parts = raw.split("#", 1)[0].split(None, 1)
-            if len(parts) == 2 and parts[0] in ("include", "globinclude"):
-                arg = parts[1].strip()
-                base = os.path.dirname(os.path.abspath(path))
-                target = where(arg, base)
-                for p in (_bounded_glob(target) if parts[0] == "globinclude" else [target]):
-                    try:
-                        out.append(read(p, depth + 1) + "\n")
-                    except OSError:
-                        pass
-                continue
-            out.append(raw)
-        return "".join(out)
-
-    try:
-        return read(os.path.join(cdir, "kitty.conf"), 0), True
-    except _TooBig:
-        return None, False
-    except OSError:
-        return None, True
+    return _import_here("kittymux_confread").read_conf_state(cfg_dir)
 
 
 SINGLE_INHERITS = -0.1          # kitty: a single_window_padding_width side at or below this inherits window_padding_width
@@ -468,15 +366,16 @@ def pxbar_padding_conf(existing: tuple[float, float, float, float] | None = None
 
 
 def _read_theme_text(sdir: str) -> str:
-    """Read kirX's persisted theme override (`$KITTYMUX_STATE/theme.conf`) bounded to `_MAX_CONF_BYTES`, else ''."""
+    """Read kirX's persisted theme override, subject to the same size cap as kitty.conf."""
+    limit = _import_here("kittymux_confread").MAX_CONF_BYTES
     if not sdir:
         return ""
     path = os.path.join(sdir, "theme.conf")
     try:
-        if os.stat(path).st_size > _MAX_CONF_BYTES:
+        if os.stat(path).st_size > limit:
             return ""
         with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read(_MAX_CONF_BYTES)
+            return f.read(limit)
     except OSError:
         return ""
 
@@ -487,6 +386,8 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
     """Config lines for features the asking kitty supports. `version` is that kitty's (major, minor, patch);
     `slangc` says the shader compiler is installed (custom shaders cannot build without it)."""
     lines = []
+    if version >= (0, 49, 0):
+        lines.append("tab_title_max_lines 4")
     if version >= DETECT_URL_MIN:
         lines.append(f"detect_url_regex {DETECT_URL_REGEX}")
     if version >= PANE_TITLE_MIN:
@@ -937,18 +838,21 @@ def kitty_pid() -> int:
     return os.getpid()
 
 
-def hold_shaders(conf: str) -> str:
-    """While kitty starts, its shaders wait until the window is open (kittymux_start.py): the names are left where that module
-    finds them. On a reload, and outside kitty, the config is printed as it is."""
+def hold_shaders(conf: str, sdir: str) -> str:
+    """While kitty starts, shaders that still have to be built wait until the window is open (kittymux_start.py): the names are
+    left where that module finds them. Built ones, a reload, and a reader outside kitty: the config is printed as it is."""
     try:
         from kitty.fast_data_types import get_boss
     except ImportError:
         return conf
-    rt = sys.modules.setdefault("_kittymux_start_rt", types.SimpleNamespace(shaders=(), helper=None, timer=None, pictures=False))
+    rt = sys.modules.setdefault("_kittymux_start_rt", types.SimpleNamespace(shaders=(), helper=None, timer=None))
     if get_boss() is not None and not rt.shaders:
         return conf
     lines = conf.splitlines(keepends=True)
-    rt.shaders = tuple(name for line in lines if line.startswith("custom_shaders ") for name in line.split()[1:])
+    names = tuple(name for line in lines if line.startswith("custom_shaders ") for name in line.split()[1:])
+    if get_boss() is None and names and _shaders_ready(names, sdir):
+        return conf
+    rt.shaders = names
     return "".join(line for line in lines if not line.startswith("custom_shaders "))
 
 
@@ -963,6 +867,13 @@ def reopen_conf(sdir: str) -> str:
         return ""
 
 
+def _shaders_ready(names, sdir: str) -> bool:
+    try:
+        return _import_here("kittymux_start").ready(names, sdir)
+    except Exception:
+        return False
+
+
 def main() -> int:
     """geninclude entry point: print this instance's layout as kitty config. Must
     return (never sys.exit): it runs in kitty's process."""
@@ -973,10 +884,12 @@ def main() -> int:
     if layout is not None:                     # nothing saved → print nothing, change nothing
         sys.stdout.write(render_conf(layout))
     sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
-    gated = gated_conf(kitty_version(), sdir, have_slangc())
-    if "kittymux-pxbar-cards.pipeline" in gated and layout and layout.edge == "left" and layout.mode != "hidden":
+    gated = gated_conf(kitty_version(), sdir, shader_support())
+    cfg = os.environ.get("KITTY_CONFIG_DIRECTORY") or os.path.join(os.getenv("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "kitty")
+    chosen = layout or base_layout(sdir, pid, cfg)
+    if "kittymux-pxbar-cards.pipeline" in gated and chosen.edge == "left" and chosen.mode != "hidden":
         sys.stdout.write("tab_bar_min_tabs 1\n")
-    sys.stdout.write(hold_shaders(gated))
+    sys.stdout.write(hold_shaders(gated, sdir))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))
     sys.stdout.write(reopen_conf(sdir))
     return 0

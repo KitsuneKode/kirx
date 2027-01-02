@@ -20,6 +20,7 @@ from urllib.parse import unquote
 
 import kittymux_kept
 import kittymux_logos
+import kittymux_rexssh as rexssh
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _SESSION = re.compile("session:" + _UUID)
@@ -102,6 +103,8 @@ class Host:
     sessions: tuple[Session, ...] = ()
     endpoint: str = ""
     offline: bool = False
+    far: str = ""                                       # behind ssh and not linked now: why. A person can connect it
+    lag: float = 0.0                                    # seconds there and back, where somebody would notice
     why: str = ""                                       # one sentence for the person, when it cannot be opened as it is saved
 
 
@@ -405,7 +408,8 @@ class Client:
         return None
 
     def can_read(self) -> bool:
-        return _local_available(self.endpoint) if self.local or self.endpoint.startswith("unix://") else True
+        at = rexssh.reach(self.endpoint)                # a machine behind ssh can be read while it is linked. Nothing dials it for that
+        return _local_available(at) if self.local or at.startswith("unix://") else True
 
     def status(self) -> dict | None:
         return self.json("server", "status", "--json")
@@ -414,6 +418,8 @@ class Client:
         return self.json("ls", "--json")
 
     def view(self, session: str) -> dict | None:
+        if rexssh.is_address(self.endpoint):
+            return rexssh.rows(self.endpoint).get("views", {}).get(session)
         return self.json("api", "call", "-s", session, "session.view") if valid_session_id(session) else None
 
     def records(self, session: str, block: str) -> list:
@@ -444,7 +450,7 @@ class Client:
             if hid == host:
                 for endpoint in addresses:
                     client = Client(self.binary, endpoint, local=False)
-                    if client.can_read() and client.status():
+                    if client.can_read() and (rexssh.is_address(endpoint) or client.status()):
                         return client
         return None
 
@@ -463,7 +469,9 @@ class Client:
 
 def cli_endpoint(value: str) -> str:
     """The external Rex CLI can handle TLS itself. Normalize local TCP before delegating."""
-    if value.startswith(("https://", "ssh://", "unix:///")):
+    if rexssh.is_address(value):
+        return rexssh.reach(value)
+    if value.startswith(("https://", "unix:///")):
         return value
     from kittymux_rexattach import Endpoint
     ep = Endpoint.parse(value)
@@ -473,8 +481,8 @@ def cli_endpoint(value: str) -> str:
 
 
 def _allowed_address(value) -> bool:
-    # Never spawn an SSH helper from background discovery.
-    if (not isinstance(value, str) or not 0 < len(value) <= 512 or value.startswith(("-", "ssh://"))
+    # A machine behind ssh is listed, but discovery never dials it (Client.can_read): a person does, or a link that is up already.
+    if (not isinstance(value, str) or not 0 < len(value) <= 512 or value.startswith("-")
             or any(ch.isspace() or not ch.isprintable() for ch in value)):
         return False
     try:
@@ -533,6 +541,7 @@ def server_summary() -> ServerSummary:
 
 class Follower:
     """One bounded connection worker. Callbacks receive immutable display data."""
+    addresses = ()
 
     def __init__(self, client: Client, host_id: str, label: str, notify, addresses=()):
         self.client, self.host_id, self.label, self.notify = client, host_id, label, notify
@@ -550,9 +559,22 @@ class Follower:
             if self.proc is not None:
                 self.proc.kill()
 
+    @property
+    def behind(self) -> str:
+        """The ssh:// address of this machine, if it has one."""
+        return next(filter(rexssh.is_address, self.addresses), "")
+
+    def _linked(self) -> Host | None:
+        """What the process that keeps the link wrote down. Reading it costs the far machine nothing."""
+        if not self.behind or (found := rexssh.rows(self.behind)).get("host_id") != self.host_id:
+            return None
+        sessions = tuple(Session(**{**s, "block_states": tuple(map(tuple, s["block_states"])),
+                                    "rows": tuple(Window(**{**w, "marks": tuple(w["marks"])}) for w in s["rows"])}) for s in found["sessions"])
+        return Host(self.host_id, self.label, sessions, self.behind, lag=found["lag"] if found["lag"] >= rexssh.FAR else 0.0)
+
     def _publish(self, host: Host | None) -> None:
-        if host is None and self.host_id != "local" and self.host is not None:
-            host = replace(self.host, offline=True)
+        if host is None and self.host_id != "local" and (self.host is not None or self.behind):
+            host = replace(self.host or Host(self.host_id, self.label), offline=True, far=rexssh.state(self.behind).why if self.behind else "")
         if host != self.host and not self.stop.is_set():
             self.host = host
             self.notify()
@@ -561,7 +583,8 @@ class Follower:
         if self.host_id != "local" and not self.addresses:
             return self._publish(Host(self.host_id, self.label, offline=True, why=only_plain(self.label)))
         while not self.stop.is_set():
-            candidates = (Client(self.client.binary, addr, local=False) for addr in self.addresses) if self.addresses else (self.client,)
+            direct = [addr for addr in self.addresses if addr != self.behind]
+            candidates = (Client(self.client.binary, addr, local=False) for addr in direct) if self.addresses else (self.client,)
             for client in candidates:
                 if self.stop.is_set():
                     return
@@ -580,8 +603,8 @@ class Follower:
                 except (OSError, ValueError, subprocess.SubprocessError):
                     self._publish(None)
             else:
-                self._publish(None)
-            self.stop.wait(_RETRY)
+                self._publish(self._linked())
+            self.stop.wait(_RETRY if direct or not self.behind else 1)
 
     def _read(self, client: Client, exit_empty: bool) -> None:
         with self.lock:

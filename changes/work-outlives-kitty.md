@@ -1,0 +1,3 @@
+### Added
+
+- **Work outlives kitty.** With a Rex server running on this computer, kirX asks once: **Keep tabs running when kitty closes?** Say **Keep running** and new shells and agents live in that server. Close the window, update kitty or lose it to a crash: they keep running, and the next kitty opens the same tabs and splits with the same programs. Closing a tab still ends what runs in it, after the time for undo. After a reboot nothing runs on, and kirX says so: layout, folders and agent conversations come back as before. Without Rex, or with one that does not answer, tabs open as ordinary ones, and **Keep tabs running** in Settings says what is missing. kirX never installs or starts Rex. An earlier yes or no to `rex-persist` stays. Open tabs are not changed.

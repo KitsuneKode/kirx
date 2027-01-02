@@ -101,6 +101,8 @@ class WithoutRex(Keep):
         self.assertLess(took, limit)
         with open(f"/proc/{p.pid}/comm") as f:
             self.assertIn(f.read().strip(), ("sh", "sleep"))   # the pane is the program, not a client around it
+        with open(f"/proc/{p.pid}/status") as f:
+            self.assertIn("SigBlk:\t0000000000000000\n", f.read())   # nor one that cannot be told to stop
         return took
 
     def unwell(self):

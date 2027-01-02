@@ -351,6 +351,21 @@ class Closing(Folder):
         self.E.closing([self.window], kept_goes_on=True)                                       # kitty says both, one after the other
         self.assertEqual(self.hangup.call_count, 2)
 
+    def test_a_tab_closed_on_purpose_ends_with_kitty_and_an_open_one_goes_on(self):
+        import kittymux_undo as U
+        boss = types.SimpleNamespace(window_id_map={5: self.window}, os_window_map={})
+        for hidden, sent in ((set(), 0), ({"5"}, 2)):
+            with mock.patch.object(U, "windows", return_value=hidden), mock.patch.object(U, "leaving") as left:
+                self.E.leaving(boss)
+                left.assert_called_once_with(boss, 0)
+            self.assertEqual((self.hangup.call_count, self.path.exists()), (sent, not hidden))
+
+    def test_undo_may_take_it_out_of_sight(self):
+        import kittymux_undo as U
+        tab, other = [self.window], []
+        self.window.overlay_parent = None
+        self.assertTrue(U._may(types.SimpleNamespace(), types.SimpleNamespace(tabs=[tab, other]), tab, None))
+
     def test_the_question_knows_the_difference(self):
         import kittymux_ask as Q
         for whole, said in ((False, "It will be lost."), (True, "It keeps running.")):

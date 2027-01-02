@@ -6,8 +6,9 @@
 #
 # The herd workflow: one branch per agent so parallel agents never trip over each
 # other's working tree. Worktrees live in <repo>/.worktrees/<branch> (added to the repo's
-# local .git/info/exclude, never to your tracked .gitignore). Remove one later with
-#   git worktree remove .worktrees/<branch>
+# local .git/info/exclude, never to your tracked .gitignore). Put one away later with
+#   kirx worktree put-away <branch>        (to the Trash; restore brings it back)
+# One made from an existing branch, with --cmd or with --no-launch needs its full path there.
 #
 # Options:
 #   --agent NAME    claude|codex|cursor-agent|gemini|opencode|amp|devin|agy|aider|crush|grok
@@ -30,7 +31,7 @@ while (( $# )); do
         --base)      base="${2:-}"; shift 2 ;;
         --cmd)       cmd="${2:-}"; shift 2 ;;
         --no-launch) launch=0; shift ;;
-        -h|--help)   sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help)   sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "mux-agent-new: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -83,13 +84,20 @@ if [[ -z "$base" ]]; then
     [[ -n "$base" ]] || base="$(git -C "$main_repo" rev-parse --abbrev-ref HEAD)"
 fi
 
+# The interactive key and palette use the same prepared worktree as the CLI.
+# Existing branches, explicit custom commands and a separate Git directory retain the original checkout flow.
+if (( launch )) && [[ -z "$cmd" && -d "$main_repo/.git" && ! -L "$main_repo/.git" ]] && ! git -C "$main_repo" show-ref --verify --quiet "refs/heads/$branch"; then
+    "$SCRIPT_DIR/kirx" worktree new "$branch" "$agent" "$base" || die "could not start the worktree"
+    exit 0
+fi
+
 # keep worktrees out of `git status` without touching the tracked .gitignore
 exclude="$common/info/exclude"
 mkdir -p "$(dirname "$exclude")"
 grep -qxF '/.worktrees/' "$exclude" 2>/dev/null || printf '/.worktrees/\n' >> "$exclude"
 
 if git -C "$main_repo" show-ref --verify --quiet "refs/heads/$branch"; then
-    git -C "$main_repo" worktree add "$wt" "$branch" >/dev/null 2>&1 || die "git worktree add failed for existing branch $branch"
+    git -C "$main_repo" worktree add "$wt" "$branch" >/dev/null 2>&1 || die "git worktree add failed for existing branch $branch (if you put it away: kirx worktree restore $(printf %q "$wt"))"
 else
     git -C "$main_repo" worktree add -b "$branch" "$wt" "$base" >/dev/null 2>&1 || die "git worktree add failed (base: $base)"
 fi

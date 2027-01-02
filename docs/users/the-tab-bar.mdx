@@ -30,7 +30,7 @@ A program that reports progress shows a percentage. A name that is too long fade
 
 ## Rex windows
 
-The drawn sidebar lists each Rex window once under its session name. A remote session also shows its machine name. When a machine goes offline, its last windows fade and the first heading says **Offline**. The tiles, folder and state mark use what Rex has reported so far.
+The drawn sidebar lists each Rex window once under its session name. A remote session also shows its machine name, and how long an answer takes if you would notice it, such as **far away, 0.4 s**. When a machine goes offline, its last windows fade and the first heading says **Offline**. The tiles, folder and state mark use what Rex has reported so far.
 
 Click a window open here to focus its tab. Click another window to see the session details. Large groups of idle windows fold just like projects. To find an empty session, [search by name](/docs/users/launch-and-find-agents).
 
@@ -45,14 +45,24 @@ Press `ctrl+alt+shift+b`, or click the list button in the header. The same tabs 
 | To | Do this |
 | --- | --- |
 | Go to a tab | Click its row |
-| Close a tab | Move over the row and click the cross, or click the row with the middle button. A busy agent asks first, and the middle button always asks about an agent. |
+| Close a tab | Move over the row and click the cross, or click the row with the middle button. Double-clicking the cross leaves the next tab open. A busy agent asks first, and the middle button always asks about an agent. |
 | Rename, split, mute or close a tab | Right-click its row |
 | Search | Click the magnifier in the header |
 | Fold the sidebar to the rail | Click the left button in the header. In the rail, click the top to open it again. |
 
+## Right-click menus
+
+With the drawn sidebar on kitty 0.51.1, right-click a row or a compact tile to rename the tab, split right or down, open the tab in a separate window, mark it read, mute it or copy the folder path. **Close other tabs** keeps this tab and affects only the same window. The menu only shows available actions.
+
+Right-click a project name to open a tab there, fold or unfold the group, or close all its tabs. Folded projects keep their counts across config reloads. Blue counts show requests and red counts show failures. Right-click empty space to open a tab or agent, switch the order or change the sidebar width. Ticks show whether **Group by activity** and **Compact** are on.
+
+With pane cards on, right-click a pane header to split, float or return the pane, maximise a split, copy its folder path or close the pane. A floating window also offers **Minimise**. Right-click inside the terminal works as before.
+
+Use Up or Down to wrap through the list. Type the first letter to jump and repeat it to cycle through matches. Enter chooses the action. Escape cancels. All menu closes use the same **Ask before closing** setting as the keyboard. When confirmation is needed, **Close other tabs** and **Close all** ask once beside the menu. The question names a single tab or counts the tabs and counts agents who need you first, then those still working. If a tab moves or its panes or agents change before you confirm, kirX leaves it open. One desktop notice tells you why, even if an agent has just finished.
+
 ## When closing would stop something
 
-If an agent is working or needs you, a small card asks before the tab or pane closes. It says what would close and why it asks, such as "Claude Code is working." The card opens under the tab's row, or under the close button of a pane, and everything else stays visible. When you close one pane with a shortcut, it opens over that pane. Enter or `y` closes. So does pressing the shortcut again. `n`, Escape or a click outside keeps it. Use the arrow keys or Tab to move between the two buttons.
+Automatic asks about working or waiting agents, running programs and results you haven’t seen. Always asks on every close. Never leaves the decision to kitty. It says what would close and why it asks, such as "Claude Code is working." The card opens under the tab's row, or under the close button of a pane, and everything else stays visible. When you close one pane with a shortcut, it opens over that pane. Cancel is selected first. Enter keeps everything open until you select Close. Press `y` or repeat the shortcut to close. `n`, Escape or a click outside keeps it. Use the arrow keys or Tab to move between the two buttons.
 
 When kitty itself asks about a running program, for a tab, a window or quitting, you get the same card. It needs kitty 0.51.1 and the drawn sidebar. Otherwise a busy agent asks in its row, and kitty asks in its own way.
 
@@ -85,7 +95,7 @@ kirx layout default             # start new windows like this one; "default clea
 
 The drawn rail shows a tile and a short title for each tab. A long title shows just its first word. Only an unusually long first word fades out. A number counts the panes. The first agent in pane order keeps its place on the tile as you change focus. A green dot means finished. A short line separates projects.
 
-Click the top button to switch widths. Search, activity and new tab sit at the bottom when there is room. The dot by activity means something needs you. Right-click a tile for its tab menu. Right-click another one and the menu moves there.
+Click the top button to switch widths. Search, activity and new tab sit at the bottom when there is room. A blue dot at the top means an agent needs you. A red dot means a failure. Right-click a tile for its tab menu. Right-click another one and the menu moves there.
 
 ## Resize with the mouse
 

@@ -113,8 +113,8 @@ def parse_pwd(raw: str) -> str:
 
 def query_block_pwd(ctrl: RA.RexControl, session_id: str, block_id: str) -> str:
     """Rex requires attachment. A rejected request must not become the viewer's cwd."""
-    ctrl.call("session.attach", {"session_id": session_id})
     args = {"session_id": session_id, "block_id": block_id, "args": {}}
+    RA.attach_to(ctrl, session_id, *((f"{RA.TERMINAL_CREATOR}.{name}", args) for name in ("pwd", "process")))
     pwd = parse_pwd(ctrl.call(f"{RA.TERMINAL_CREATOR}.pwd", args).get("pwd"))
     if not pwd:  # No OSC 7 from this shell. Ask the server about its running process.
         process = ctrl.call(f"{RA.TERMINAL_CREATOR}.process", args)
@@ -525,7 +525,7 @@ def resolve_or_create_session(ctrl: RA.RexControl, query: str | None = None, *,
 def create_window(ctrl: RA.RexControl, session_id: str, *, label: str = "", cwd: str = "",
                   command: list[str] | tuple[str, ...] | None = None,
                   theme: dict | None = None, interactive: bool = False) -> tuple[str, str]:
-    ctrl.call("session.attach", {"session_id": session_id})
+    RA.attach_to(ctrl, session_id)
     payload: dict = {
         "session_id": session_id,
         "layout": _shell_layout(cwd, command=command, theme=theme, interactive=interactive),
@@ -547,7 +547,7 @@ def create_split(ctrl: RA.RexControl, session_id: str, anchor_block_id: str | No
                  theme: dict | None = None, interactive: bool = False) -> str:
     if direction not in ("horizontal", "vertical"):
         raise ValueError("direction must be horizontal or vertical")
-    ctrl.call("session.attach", {"session_id": session_id})
+    RA.attach_to(ctrl, session_id)
     payload: dict = {
         "session_id": session_id,
         "direction": direction,
@@ -599,7 +599,7 @@ def close_idle_shell(ctrl: RA.RexControl, sid: str, bid: str) -> bool:
 
 
 def close_block(ctrl: RA.RexControl, session_id: str, block_id: str, *, undoable: bool = True) -> dict:
-    ctrl.call("session.attach", {"session_id": session_id})
+    RA.attach_to(ctrl, session_id)
     return ctrl.call("block.close", {"session_id": session_id, "block_id": block_id, **(ctrl.undoable(UNDO_TTL_S) if undoable else {})})
 
 
@@ -608,17 +608,17 @@ def undo_close(ctrl: RA.RexControl) -> dict:
 
 
 def rename_window(ctrl: RA.RexControl, session_id: str, window_id: str, label: str) -> dict:
-    ctrl.call("session.attach", {"session_id": session_id})
+    RA.attach_to(ctrl, session_id)
     return ctrl.call("session.set_window_label", {"session_id": session_id, "window_id": window_id, "label": label})
 
 
 def rename_session(ctrl: RA.RexControl, session_id: str, label: str) -> dict:
-    ctrl.call("session.attach", {"session_id": session_id})
+    RA.attach_to(ctrl, session_id)
     return ctrl.call("session.set_label", {"session_id": session_id, "label": label})
 
 
 def zoom_block(ctrl: RA.RexControl, session_id: str, block_id: str, zoom: bool | None = None) -> dict:
-    ctrl.call("session.attach", {"session_id": session_id})
+    RA.attach_to(ctrl, session_id)
     payload: dict = {"session_id": session_id, "block_id": block_id}
     if zoom is not None:
         payload["zoom"] = bool(zoom)
@@ -627,7 +627,7 @@ def zoom_block(ctrl: RA.RexControl, session_id: str, block_id: str, zoom: bool |
 
 def float_block(ctrl: RA.RexControl, session_id: str, block_id: str,
                 bounds: tuple[float, float, float, float] = (0.15, 0.12, 0.70, 0.76)) -> dict:
-    ctrl.call("session.attach", {"session_id": session_id})
+    RA.attach_to(ctrl, session_id)
     return ctrl.call("session.float_block", {"session_id": session_id, "block_id": block_id, "bounds": list(bounds)})
 
 
