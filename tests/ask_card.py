@@ -279,17 +279,24 @@ move(*REST)
 wid, tab = new_tab()
 
 # the menu lies over the strip where the sidebar hides the pane headers' pixels: closing it must never show them, not for one frame
+last = lambda: (seen := list(swaps())) and seen[-1][1]                                # noqa: E731
 for turn in range(8):
     frames.write_bytes(b"")
-    move(*middle())
-    settle(.15)
     record.touch()
-    drawn(lambda: click(3), .15)
-    at = drawn(lambda: key("Escape"), .2)
+    move(*middle())
+    until("the row did not answer the pointer", last)
+    settle(.15)
+    row = last()
+    click(3)
+    until("the menu did not open", lambda: box(row, last()))
+    settle(.15)
+    menu, at = last(), key("Escape")
+    until("the menu did not close", lambda: box(menu, last()))                       # a busy machine shows the same picture again first
+    settle(.25)
     record.unlink()
     seen = list(swaps())
-    menu, closed = [p for t, p in seen if t < at][-1], seen[-1][1]
-    assert box(menu, closed), "the menu did not close"
+    closed = seen[-1][1]
+    assert not box(row, closed), f"closing the menu left something (turn {turn}), at {box(row, closed)}"
     wrong = [p for t, p in seen if t >= at and not same(p, menu) and not same(p, closed)]
     if wrong:
         wrong[0].convert("RGB").save(out / f"{theme}-menu-close-wrong.png")
