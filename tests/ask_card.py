@@ -90,8 +90,9 @@ def strip(label, pictures, bounds):
     sheet.save(out / f"{theme}-{label}-strip.png")
 
 
-def new_tab(command=("bash", "-c", "printf '\\033[?25l'; exec -a tail sleep 600")):
-    """A tab with one program that is not a shell and no agent: what kitty asks about. Its cursor is off: a pane's cursor leaves while any card has the keyboard."""
+def new_tab(command=("python3", "-c", "import time; print(end='\\033[?25l', flush=True); time.sleep(600)")):
+    """A tab with one program that is not a shell and no agent: what kitty asks about. Its cursor is off: a pane's cursor leaves while any card has the
+    keyboard. It has one name from the start: the pane header shows it, and a bash that turns into something else changes the pictures we compare."""
     wid = int(kitty("launch", "--type=tab", "--tab-title", "logs", "--cwd", "/", *command))
     until("the tab never came", lambda: active() == wid)
     time.sleep(.4)
