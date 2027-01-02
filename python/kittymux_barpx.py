@@ -170,11 +170,6 @@ def _stroke(pt: dp.Painter, color, width, *lines) -> None:
 
 def _mark(pt: dp.Painter, x, cy, name: str, color, side=MARK) -> None:
     """A program's own mark in one ink; a chevron and an underscore for a shell."""
-    if name == "list":
-        for y in (cy - STEP / 2, cy, cy + STEP / 2):
-            pt.dot(x + 3, y, 1.1, color)
-            _stroke(pt, color, 1.4, ((x + 6, y), (x + 14, y)))
-        return
     if name and pt.icon(name, x + 1, cy - side / 2 + 1, side - 2, color):
         return
     k = side / 16
@@ -232,17 +227,14 @@ def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
         cr.move_to(x * s, cy * s - logical.height / 2)
         dp.PangoCairo.show_layout(cr, lo)
         return logical.width / s
-    left, start, end = x * s, x + max(0, room - FADE), x + room
-    if dp.Pango.find_base_dir(text, -1) == dp.Pango.Direction.RTL:      # it starts at the right, so its end is on the left
-        left, start, end = (x + room) * s - logical.width, x + min(FADE, room), x
-    grad = cairo.LinearGradient(start * s, 0, end * s, 0)
+    grad = cairo.LinearGradient((x + max(0, room - FADE)) * s, 0, (x + room) * s, 0)
     grad.add_color_stop_rgba(0, *dp.rgb(color))
     grad.add_color_stop_rgba(1, *dp.rgb(color, 0.0))
     cr.save()
     cr.rectangle(x * s, (cy - LINE) * s, room * s, 2 * LINE * s)
     cr.clip()
     cr.set_source(grad)
-    cr.move_to(left, cy * s - logical.height / 2)
+    cr.move_to(x * s, cy * s - logical.height / 2)
     dp.PangoCairo.show_layout(cr, lo)
     cr.restore()
     return room

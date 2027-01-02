@@ -529,6 +529,7 @@ class ComposerTests(unittest.TestCase):
                        f"{box}  [me@host repo:main] [a model]\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"],
             "codex": ["● Hello\n\n› Ask Codex to do anything\n\n  default · /work\n\n", "• Working (3s • esc to interrupt)\n\n› draft\n\n  default",
                       "› old words\n\n• Done\n\n› \n\n  default", "• Done\n\n› 1. Fix it\n\n  default · /work\n  97% context left · ? for shortcuts"],
+            "agy": [IdleComposerTest.AGY_IDLE],
         }.items():
             for screen in screens:
                 with self.subTest(agent=agent, screen=screen):
@@ -547,6 +548,7 @@ class ComposerTests(unittest.TestCase):
             "codex": ["Pick a layout\n\n› 1. Grid\n  2. List\n\n  enter selects", "› an old message\n\n• Pick\n    Grid\n    List",
                       "› Grid\n  List\n\n  enter selects", "  1. Grid\n\n› 2. List\n\n  enter selects", "Pick\n\n› 1. Grid\n\n  2. List\n\n  enter selects",
                       "› only an old message", "", "\n› old\n\n  Grid\n  List"],
+            "agy": [AGY_QUESTION, AGY_TRUST, IdleComposerTest.AGY_IDLE + "  Choose a mode\n  Yes\n  No\n"],
             "devin": [box],
         }.items():
             for screen in screens:
