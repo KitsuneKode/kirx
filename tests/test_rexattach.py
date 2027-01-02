@@ -27,6 +27,14 @@ def welcome(nonce=27):
 
 
 class WebSocketTests(unittest.TestCase):
+    def test_plain_tcp_is_local_only(self):
+        for addr in ("localhost:42", "tcp://127.1.2.3:42/", "http://127.0.0.1:42", "ws://[::1]:42", "/run/lab", "unix:///run/lab"):
+            rex.Endpoint.parse(addr)
+        for addr in ("lab:42", "tcp://192.0.2.1:42", "http://0.0.0.0:42", "ws://[2001:db8::1]:42",
+                     "[::ffff:192.0.2.1]:42", "localhost.example:42", "127.0.0.1.example:42"):
+            with self.subTest(addr=addr), self.assertRaisesRegex(ValueError, "SSH"):
+                rex.Endpoint.parse(addr)
+
     def test_upgrade_requires_accept_and_subprotocol(self):
         key = base64.b64encode(bytes(16)).decode()
         accept = base64.b64encode(hashlib.sha1(
@@ -110,6 +118,43 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(keys.feed(b"\x1c", 1), ("", False))
         self.assertEqual(keys.feed(b"\x1c", 1.2), ("", True))
 
+    def test_paste_at_every_split(self):
+        start, end = b"\x1b[200~", b"\x1b[201~"
+        paste = start + b"x" * 4096 + b"\x11\x1c\x1ctail\r" + end
+        for row in Path(__file__).with_name("rex_paste_cases.txt").read_text().splitlines():
+            if row.startswith("#"):
+                continue
+            left, change, right, expect = row.split()
+            for i in range(len(paste) + 1):
+                keys = rex.TerminalInput()
+                a, detached = keys.feed(paste[:i], 0, offline=left == "down")
+                self.assertFalse(detached, (row, i))
+                if change == "timer":
+                    tick, detached = keys.feed(b"", 1)
+                    self.assertFalse(detached)
+                    a += tick
+                if change in ("gap", "drop"):
+                    keys.interrupt()
+                b, detached = keys.feed(paste[i:], 10, offline=right == "down")
+                self.assertFalse(detached, (row, i))
+                if i in (0, len(paste)):
+                    want = paste if (left if i else right) == "live" else b""
+                elif expect == "prefix" and i >= len(start):
+                    want = paste[:min(i, len(paste) - len(end))]
+                else:
+                    want = paste if expect == "whole" else b""
+                self.assertEqual((a + b).encode(), want, (row, i))
+                self.assertEqual(keys.feed(b"z", 20), ("z", False), (row, i))
+
+    def test_escape_before_a_drop_is_no_cut_paste(self):
+        for offline in (False, True):
+            keys = rex.TerminalInput()
+            keys.feed(b"\x1b", 0, offline=offline)
+            keys.interrupt()
+            self.assertFalse(keys.cut)
+            keys.feed(b"[200~rm", 1)                       # it was the start of a paste after all
+            self.assertTrue(keys.cut)
+
     def test_lone_detach_key_is_forwarded(self):
         keys = rex.TerminalInput()
         self.assertEqual(keys.feed(b"\x1c", 0), ("", False))
@@ -123,7 +168,7 @@ class OwnerTests(unittest.TestCase):
         a = rex.Attachment(None, 0, 1)
         a.target = {"session_id": "s", "block_id": "b"}
         a.control = Mock(client_id="me")
-        a.control.call.side_effect = lambda method, payload: {"blocks": [{"block_id": "b", "owner": "me"}]}
+        a.control.call.side_effect = lambda method, payload, *beside: {"blocks": [{"block_id": "b", "owner": "me"}]}
         a.status_event({"type": "event", "payload": {"type": "session_event", "payload": {"session_id": "s", "event": {
             "type": "block_owner_changed", "payload": {"block_id": "b", "owner": owner}}}}})
         return a

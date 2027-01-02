@@ -382,6 +382,8 @@ class ValidateTests(unittest.TestCase):
                {"op": "spawn", "agent": "Claude;rm", "where": "tab"}, {"op": "spawn", "agent": "claude", "where": "elsewhere"},
                {"op": "spawn", "agent": "--help", "where": "tab"}, {"op": "run", "id": "rm -rf"}, {"op": "run"}, {"op": "run", "id": ["join"]},
                {"op": "kitty", "id": "evil"}, {"op": "kitty"}, {"op": "undo-close"}, {"op": "left-end"}, {"op": "left-end", "pid": 7}, {"op": "left-end", "start": 7},
+               *({"op": "rex-event", "id": v} for v in (None, 5, "", "../x", "a b", ["a"])), {"op": "rex-event"}, {"op": "rex-connect"},
+               *({"op": "rex-connect", "host": v} for v in ("local", None, 5, "", "ssh://studio", "host:x", "host:../x", ["local"])),
                *({"op": "undo-close", "id": v} for v in (0, -1, True, "4", 1.5, None, [4], 2 ** 41)),
                *({"op": "left-end", "pid": v, "start": 5} for v in (1, 0, -1, True, "7", 1.5, None, 2 ** 41)),
                *({"op": "left-end", "pid": 7, "start": v} for v in (-1, True, "5", 1.5, None, [5], 2 ** 41))]

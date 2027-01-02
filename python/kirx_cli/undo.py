@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import time
@@ -9,6 +10,8 @@ from . import HOME_DIR
 from .common import BAD, OK, c
 from .sockets import _no_socket, _own_kitty_socket, _run, _socket_pid
 
+KIT = os.path.join(HOME_DIR, "python", "focus-kit.py")
+
 
 def kept(sock) -> list[dict]:
     pid = str(_socket_pid(sock) or os.environ.get("KITTY_PID", ""))          # a socket of your own may have no number in its name
@@ -17,9 +20,24 @@ def kept(sock) -> list[dict]:
 
 def bring_back(sock, number: int) -> bool:
     """Only the request that restored this entry may report success. Expiry also removes it from the list."""
-    kit = os.path.join(HOME_DIR, "python", "focus-kit.py")
-    status, reply = _run(["kitty", "@", "--to", sock, "kitten", kit, "undo", str(number)], 6)
+    status, reply = _run(["kitty", "@", "--to", sock, "kitten", KIT, "undo", str(number)], 6)
     return status == 0 and reply.strip() == str(number)
+
+
+def panes(sock) -> list[dict] | None:
+    """The panes a closed tab or pane still keeps running, as `kitty @ ls` gives the others. None when kitty did not say."""
+    status, reply = _run(["kitty", "@", "--to", sock, "kitten", KIT, "kept"], 6)
+    try:
+        found = json.loads(reply) if status == 0 else None
+    except ValueError:
+        return None
+    return found if isinstance(found, list) else None
+
+
+def end(sock, window: int, pid: int) -> bool:
+    """End that pane now, as it would end when its time is up."""
+    status, reply = _run(["kitty", "@", "--to", sock, "kitten", KIT, "end", str(window), str(pid)], 6)
+    return status == 0 and reply.strip() == str(window)
 
 
 def undo_cmd(argv: list[str]) -> int:
@@ -33,7 +51,7 @@ def undo_cmd(argv: list[str]) -> int:
     rows = kept(sock)
     if argv == ["list"]:
         for r in rows:
-            left = f"{r['what']}, ends in {max(0, round(r['until'] - time.time()))} s"
+            left = f"{r['what']}, {max(0, round(r['until'] - time.time()))} s left"
             print(f"  {r['id']:<4} {r['name']:<30} {c('2', left)}")
         if not rows:
             print("Nothing closed is still running.")

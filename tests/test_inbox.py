@@ -266,6 +266,22 @@ class StoreTests(unittest.TestCase):
             self.assertTrue(agents.publish(self.d, 123, [], 1))
             self.assertTrue(journal.flush(self.d, {}, 1))
 
+    def test_inbox_never_appends_to_or_reads_a_symlink(self):
+        from pathlib import Path
+        other = Path(self.d, "other")
+        other.write_text(json.dumps(ev()) + "\n")
+        before = other.read_bytes()
+        path = Path(I.store_path(self.d))
+        path.symlink_to(other)
+        I.add(self.d, ev())
+        self.assertEqual(other.read_bytes(), before)
+        self.assertEqual(I.load(self.d), [])
+        path.unlink()
+        Path(I.snapshot_path(self.d) + f".{os.getpid()}.tmp").symlink_to(other)
+        I.add(self.d, ev())
+        self.assertEqual(other.read_bytes(), before)
+        self.assertTrue(Path(I.snapshot_path(self.d)).is_file())
+
     def test_add_only_folds_once_even_on_merge(self):
         first = ev()
         I.add(self.d, first)

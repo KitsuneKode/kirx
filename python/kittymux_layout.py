@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass
 EDGES = ("left", "right", "bottom", "top")
 MODES = ("full", "compact", "hidden")
 WIDTH_MIN, WIDTH_MAX, WIDTH_STEP = 8, 60, 2      # tab_title_max_length; bar cols = value + 8
-COMPACT_WIDTH = 1                                # → a 9-column rail
+COMPACT_WIDTH = 1                                # compact sentinel, fit_rail sets native padding
 DEFAULT_WIDTH = 20                               # → 28 columns (kitty's own default)
 
 
@@ -48,7 +48,7 @@ BUILTIN = Layout("left", "full", DEFAULT_WIDTH)
 
 PRESETS: dict[str, tuple[Layout, str]] = {
     "sidebar":       (Layout("left", "full"),                "vertical list: title, branch, status"),
-    "rail":          (Layout("left", "compact"),             "slim rail — tile, short title, status"),
+    "rail":          (Layout("left", "compact"),             "slim rail — app, pane count, status"),
     "right-sidebar": (Layout("right", "full"),               "the sidebar on the right edge"),
     "bottom":        (Layout("bottom", "full"),              "classic horizontal bar at the bottom"),
     "top":           (Layout("top", "full"),                 "horizontal bar at the top"),
@@ -87,41 +87,6 @@ PANE_TITLE_TEMPLATE = '"{custom or title}"'
 SHADER_MIN = (0, 49, 2)              # custom shaders learnt central_area / active_window_padding here (custom_shaders itself is 0.49.0)
 SHADERS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "shaders")   # by absolute path: kitty resolves a pipeline's shaders next to it
 PXBAR_PIPELINE = os.path.join(SHADERS, "kittymux-pxbar.pipeline")          # the sidebar's hover and the terminal's card
-PANEFOCUS_SLANG = os.path.join(SHADERS, "kittymux-panefocus.slang")
-
-
-def panefocus_pipeline_text(rgb: int) -> str:
-    """Rex's active-pane outline in this highlight colour (gamma-encoded 0..1 floats, as the shader blends in that space)."""
-    r, g, b = ((rgb >> 16) & 255) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255
-    return ("# kittymux panefocus, written by the geninclude with your highlight colour (active_border_color)\n"
-            "startgroup\n    animation_step 0\n"
-            f"    var float HL_R = {r:.4f}\n    var float HL_G = {g:.4f}\n    var float HL_B = {b:.4f}\n"
-            "    shaders kittymux-panefocus\nendgroup\n")
-
-
-def panefocus_pipeline(sdir: str, rgb: int) -> str | None:
-    """Write the pipeline into `sdir`/shaders beside a link to the shipped slang (kitty finds a pipeline's shaders next to it);
-    rewritten only when the text changes. None on any I/O failure: the panes then keep kitty's own square border."""
-    try:
-        dest = os.path.join(sdir, "shaders")
-        os.makedirs(dest, mode=0o700, exist_ok=True)
-        link = os.path.join(dest, "kittymux-panefocus.slang")
-        if not (os.path.islink(link) and os.path.realpath(link) == os.path.realpath(PANEFOCUS_SLANG)):
-            if os.path.lexists(link):
-                os.unlink(link)
-            os.symlink(PANEFOCUS_SLANG, link)
-        path, text = os.path.join(dest, "kittymux-panefocus.pipeline"), panefocus_pipeline_text(rgb)
-        try:
-            old = open(path, encoding="utf-8").read()
-        except OSError:
-            old = None
-        if old != text:
-            with open(path + ".tmp", "w", encoding="utf-8") as f:
-                f.write(text)
-            os.replace(path + ".tmp", path)
-        return path
-    except OSError:
-        return None
 
 # POSIX-ERE for `path/to/file.py:42[:7]`; kittymux_openref.DETECT_REGEX must stay identical (a unit test pins it —
 # this file runs as a geninclude script and cannot import its neighbours)
@@ -394,7 +359,6 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
         lines.append(f"window_title_template {PANE_TITLE_TEMPLATE}")
     if version >= CURSOR_TRAIL_MIN and _trail_on(sdir):
         lines.extend(CURSOR_TRAIL_CONF)               # the trail switch: kitty's own cursor_trail, nothing runs while the cursor rests
-    shaders = []                                     # ONE custom_shaders line: a second one would replace the first
     if version >= PANE_TITLE_MIN:
         conf_text, conf_complete = _read_conf_state()
         theme_text = _read_theme_text(sdir)
@@ -406,12 +370,9 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
     if version >= SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
         # the pane you are in has a soft outline in the text's own colour; the accent is kept for a pane that needs you
         known = all(re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in (bg, fg))
-        focus = panefocus_pipeline(sdir, int(_mix(fg, bg, FOCUS_INK)[1:], 16) if known else 0x5A5A5A)
-        if focus:
-            shaders.append(focus)
-            lines.append("active_border_color none")
-        shaders.append((version >= (0, 51, 1) and _cards_pipeline(sdir)) or PXBAR_PIPELINE)
-        lines.append("custom_shaders " + " ".join(shaders))
+        lines.append("active_border_color none")
+        # ONE custom_shaders line (a second one would replace the first) with ONE pipeline: another one is another pass over the window
+        lines.append("custom_shaders " + ((version >= (0, 51, 1) and _cards_pipeline(sdir)) or PXBAR_PIPELINE))
         if known:                                    # a margin makes kitty draw every window's border: here it vanishes instead of boxing each pane
             lines.append("inactive_border_color " + bg)
         lines.append("window_border_width 0")            # the outline is the shader's; a pane that needs you says so in its header

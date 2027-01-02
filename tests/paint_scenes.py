@@ -65,6 +65,68 @@ def rail(theme, scale, n=0, **kw):
     return kittymux_barpx.render(groups(n), palette(theme), 72, 660, scale=scale, **kw)
 
 
+STATES = ("waiting", "limited", "error", "working", "done", "unread", "idle")
+
+
+def compact(theme, scale, n=0, **kw):
+    """The narrowest rail: every badge, a pane count, the row you are on."""
+    import kittymux_barpx
+    import kittymux_groups as G
+    rows = tuple(G.Row(i, f"Task {i}", "web", mark=mark, state=state, active=i == 3, stack=("codex",) * (i % 3))
+                 for i, (state, mark) in enumerate(zip(STATES, ("claude", "codex", "gemini", "opencode", "neovim", "docker", "")), 1))
+    wide = round(48 * scale)
+    return kittymux_barpx.render([G.Group("web", "main", rows[:4]), G.Group("api", "main", rows[4:])], palette(theme), (wide + wide % 2) / scale, 480,
+                                 scale=scale, **kw)
+
+
+def activity(theme, scale, n=0, **kw):
+    """The sidebar by activity, with every state mark."""
+    import kittymux_barpx
+    import kittymux_groups as G
+    rows = [G.Row(i, f"Task {i}", "web", mark="claude", state=state, age="4m", message="Reading the plan", muted=i == 7)
+            for i, state in enumerate((*STATES[:-1], "waiting"), 1)]
+    return kittymux_barpx.render(G.by_activity(rows), palette(theme), 300, 620, scale=scale, activity=True, **kw)
+
+
+def preview(theme, scale):
+    """What the pointer shows beside a row of the rail."""
+    import types
+    import kittymux_groups as G
+    import kittymux_peek
+    row = G.Row(1, "Build the onboarding flow with the new sign-up steps", "site", state="waiting", age="4m")
+    panes = [("Claude Code", row.title), ("Shell", "Run the checks"), ("Neovim", SCRIPTS[0])]
+    png, _ = kittymux_peek.render(row, panes, "Claude Code", "Needs you", "Run the migration on the staging database? It rewrites the accounts table.",
+                                  palette(theme), round(kittymux_peek.WIDTH * scale), round(600 * scale), scale, None)
+    return types.SimpleNamespace(png=png, hits=())
+
+
+def page(theme, scale, rows, index, **kw):
+    import kittymux_cardpx
+    return kittymux_cardpx.render(rows, "", index, 0, palette(theme), int(900 * scale), int(640 * scale), scale, **kw)
+
+
+def request(theme, scale):
+    import kittymux_pages
+    offer = {"agent": "claude", "request": {"what": "Bash\n$ make migrate && make check\nRuns the migration tests", "cwd": "/srv/web"}, "state": "waiting"}
+    return page(theme, scale, kittymux_pages.request({"agent": "claude", "tab": "Migration"}, offer=offer), 5, title="Migration", keys="Enter picks it")
+
+
+def reply(theme, scale):
+    import kittymux_pages
+    said = "Not sent: its prompt is not empty"
+    return page(theme, scale, kittymux_pages.reply("Use the staging copy, and keep the old column until Friday."), 1, title="Reply to Claude Code",
+                keys=said, said=said)
+
+
+def load(theme, scale):
+    """Activity: what a pane takes, beside its row."""
+    from kittymux_palette import _item as item
+    rows = [item("Needs you", "Migration", "Run the migration?", right="api", agent="codex"), item("Working", "Redesign the pricing page", "", right="web", agent="claude"),
+            item("The rest", "fish", "", right="web")]
+    return page(theme, scale, [r | {"load": t} for r, t in zip(rows, ("812 MiB · 104%", "1.4 GiB · 7%", "9 MiB · 0%"))], 1, title="Activity", placeholder="Search",
+                keys="Enter goes there")
+
+
 def card(theme, scale, query="", **kw):
     import kittymux_cardpx
     return kittymux_cardpx.render(items(), query, 2, 0, palette(theme), int(900 * scale), int(640 * scale), scale,
@@ -146,4 +208,5 @@ class Ink:
 
 
 SCENES = {"sidebar": sidebar, "rail": rail, "card": card, "find": find, "undo": undo, "undo-rail": undo_rail, "question": question, "menu": menu,
-          "ideas": ideas, "ideas-narrow": ideas_narrow}
+          "ideas": ideas, "ideas-narrow": ideas_narrow, "compact": compact, "activity": activity, "preview": preview, "request": request,
+          "reply": reply, "load": load}

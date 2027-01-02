@@ -523,7 +523,7 @@ touch "$HOME/verified"
             raise AssertionError("tried to compile a shipped shader")
 
         slang = SimpleNamespace(build_custom_shader_pipeline_glsl=unexpected,
-                                parse_pipeline=lambda path: {"groups": [{"shaders": (Path(path).stem,)}]})
+                                parse_pipeline=lambda path: {"groups": ({"shaders": (Path(path).stem,)},), "pipeline_dir": str(Path(path).parent)})
         fake = {"kitty.constants": SimpleNamespace(version=(0, 51, 1)),
                 "kitty.shaders": SimpleNamespace(slang=slang)}
         with patch.dict(sys.modules, fake), patch.object(layout, "have_slangc", return_value=False):
@@ -542,10 +542,8 @@ touch "$HOME/verified"
                 # The geninclude is fresh while the helper imported by kitty is still cached.
                 with patch.object(layout, "SHADERS", str(folder)):
                     self.assertTrue(layout.shader_support())
-                focus = dict(shaders=("kittymux-panefocus",), pipeline_dir=str(folder),
-                             vars={key: ("float", "0.5") for key in glsl.RGB})
-                bar = dict(shaders=(glsl.NAMES[0],), pipeline_dir=str(folder))
-                vertex, _, _ = slang.build_custom_shader_pipeline_glsl(dict(groups=[focus, bar], textures=()))
+                ours = slang.parse_pipeline(str(folder / (glsl.NAMES[0] + ".pipeline")))
+                vertex, _, _ = slang.build_custom_shader_pipeline_glsl(ours)
                 self.assertEqual(vertex, str(n))
                 with self.assertRaises(AssertionError):
-                    slang.build_custom_shader_pipeline_glsl(dict(groups=[bar], textures=()))
+                    slang.build_custom_shader_pipeline_glsl(dict(ours, groups=ours["groups"] * 2))

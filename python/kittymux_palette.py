@@ -191,7 +191,7 @@ def from_tabs(tabs) -> list:
     known = [t for t in tabs if isinstance(t, dict) and isinstance(t.get("id"), int) and not isinstance(t.get("id"), bool)] if isinstance(tabs, list) else []
     for t in sorted(known, key=lambda t: 2 if t.get("current") else 0 if t.get("state") in kittymux_agents.NEEDS_YOU else 1):
         state = t.get("state") if t.get("state") in ("waiting", "limited", "error", "working", "done") else ""
-        tone = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "calm", "done": "calm"}.get(state, "muted")
+        tone = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "calm", "done": "ok"}.get(state, "muted")
         glyph = kittymux_agents.state_glyph(state) if state else "▸"
         n = t.get("panes") if isinstance(t.get("panes"), int) and not isinstance(t.get("panes"), bool) else 1
         cwd = _text(t.get("cwd"), 80)
@@ -219,7 +219,7 @@ def from_rows(rows) -> list:
             urgent = r.get("tone") == "urgent"
             head, _dash, said = body.partition(" — ")                                  # "codex Fix the tests — Run them?"
             head = head[len(agent) + 1:] if agent and head.lower().startswith(agent + " ") else head
-            it = _item("Needs you" if urgent else "Inbox", head or agent, said, (kittymux_agents.state_glyph("waiting"), "warm") if urgent else (kittymux_agents.state_glyph("done"), "calm"), agent, "", dict(a))
+            it = _item("Needs you" if urgent else "Inbox", head or agent, said, (kittymux_agents.state_glyph("waiting"), "warm") if urgent else (kittymux_agents.state_glyph("done"), "ok"), agent, "", dict(a))
             it["extra"] = not urgent                     # what finished has its own page
             out.append(it)
         elif kind == "closed":
@@ -263,26 +263,31 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
     number = 0
     for host in hosts:
         section = f"Rex · {R.machine(host.id, host.label)}"
-        if host.offline:
+        if host.lag:
+            section += f" · far away, {host.lag:.1f} s"
+        if host.offline and not host.far:
             section += " · Offline"
         for session in host.sessions:
             if session.windows == 0:
-                action = {"op": "rex-workspace", "id": session.id, "empty": True} if host.id == "local" else {}
+                action = {"op": "rex-workspace", "host": "local", "id": session.id, "empty": True} if host.id == "local" else {}
                 out.append(dict(_item("Sessions", session.label, "empty", action=action), section=section, extra=True))
                 continue
             if host.offline:
                 out.append(dict(_item("Sessions", session.label, session.counts), section=section))
                 continue
             number += 1
-            tone = {"waiting": "warm", "error": "hot", "working": "calm", "done": "calm"}.get(session.state, "muted")
+            tone = {"waiting": "warm", "error": "hot", "working": "calm", "done": "ok"}.get(session.state, "muted")
             glyph = kittymux_agents.state_glyph(session.state) if session.state else "○"
             item = _item("Sessions", session.label, session.counts, (glyph, tone),
                          right=str(number) if number <= 9 else "",
                          action={"op": "rex-session", "host": host.id, "id": session.id})
             item["section"] = section
             out.append(item)
-        if not host.sessions:
-            item = _item("Sessions", "No sessions")
+        if host.far:                                     # nobody has signed in to it, or it was let go
+            why = host.far.removeprefix(host.label + " ")            # the heading names it, and the row is short
+            out.append(dict(_item("Sessions", "Connect", why, action={"op": "rex-connect", "host": host.id}), section=section))
+        elif not host.sessions:
+            item = _item("Sessions", "Add it to Rex as ssh://HOST") if host.why else _item("Sessions", "No sessions")
             item["section"] = section
             out.append(item)
     return out
@@ -303,13 +308,13 @@ def running_items(rows: list) -> list:
     return items
 
 
-def rex_details(title: str, view: dict | None, message: str = "") -> list:
+def rex_details(title: str, view: dict | None, message: str = "", *, host: str) -> list:
     if message:
         return [_item("Sessions", message)]
     if not view:
         return [_item("Sessions", "Session unavailable")]
     sid = view.get("session_id") if R.valid_session_id(view.get("session_id")) else ""
-    act = {"op": "rex-workspace", "id": sid} if sid else {}
+    act = {"op": "rex-workspace", "host": host, "id": sid} if sid else {}
     out = []
     for window in R.windows(view):
         label, blocks = window
@@ -544,11 +549,11 @@ class Cursor:
     """The query and the picked row, with the keys' semantics (the kitten maps keys to these)."""
 
     def __init__(self):
-        self.query, self.index, self.count = "", 0, 0
+        self.query, self.index, self.count, self.limit = "", 0, 0, 200
 
     def type(self, text: str) -> None:
-        self.query += "".join(ch for ch in text if ch.isprintable())[:200]
-        self.query = self.query[:200]
+        self.query += "".join(ch for ch in text if ch.isprintable())[:self.limit]
+        self.query = self.query[:self.limit]
         self.index = 0
 
     def backspace(self) -> None:
@@ -593,9 +598,11 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         return {"op": op, "id": obj["id"], "host": obj["host"]}
     if op == "rex-block" and R.valid_target(obj.get("session_id"), obj.get("window_id"), obj.get("block_id"), allow_unplaced=True):
         return {k: obj[k] for k in ("op", "session_id", "window_id", "block_id")}
-    if op == "rex-workspace" and R.valid_session_id(obj.get("id")):
-        action = {"op": op, "id": obj["id"]}
+    if op == "rex-workspace" and R.valid_session_id(obj.get("id")) and R.valid_host_id(obj.get("host")):
+        action = {"op": op, "host": obj["host"], "id": obj["id"]}
         if obj.get("empty") is True:
+            if obj["host"] != "local":             # it would start a shell in a folder of this computer
+                return None
             action["empty"] = True
         return action
     if op == "rex-create" and isinstance(obj.get("name"), str) and _SESSION.fullmatch(obj["name"]):
@@ -609,6 +616,10 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         if isinstance(obj.get("ack"), str) and _ID.fullmatch(obj["ack"]):
             out["ack"] = obj["ack"]
         return out
+    if op == "rex-event" and isinstance(obj.get("id"), str) and _ID.fullmatch(obj["id"]):
+        return {"op": op, "id": obj["id"]}
+    if op == "rex-connect" and R.valid_host_id(obj.get("host")) and obj["host"] != "local":
+        return {"op": op, "host": obj["host"]}
     if op == "reopen" and isinstance(obj.get("key"), str) and _KEY.fullmatch(obj["key"]) and ".." not in obj["key"]:
         return {"op": op, "key": obj["key"]}
     if op == "spawn" and isinstance(obj.get("agent"), str) and _AGENT.fullmatch(obj["agent"]) and obj.get("where") in _WHERE:
@@ -757,6 +768,7 @@ def _mark(kit: U.Kit, it: dict, bg: int) -> list:
 
 METER = 10
 AWAY_DETAIL_MAX = 48
+LOAD_SLOT = 14
 
 
 def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> list:
@@ -789,6 +801,8 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
         right.append(U.S(" ›", kit.ink(p.faint, bg, 3.0), bg))
     tail = right + [U.S("  ", None, bg)]
     rw = U.line_cells(tail, kit.cells)
+    if it.get("load") and U.line_cells(left, kit.cells) + max(kit.cells(it["load"]), LOAD_SLOT) + rw + 4 <= cols:      # else the row's own words need the room
+        tail = [U.S(it["load"] + ("   " if right else ""), kit.ink(p.faint, bg, 3.0), bg)] + tail
     # A tab's project, an away status and an action's key stay; elsewhere the right column goes first (a running pane's state is on the left).
     if (project or it.get("icon") or it.get("away_state")) and right and cols - rw >= 16 and U.line_cells(left, kit.cells) + rw + 1 > cols:
         left = kit.fit_line(left, cols - rw - 2, bg)

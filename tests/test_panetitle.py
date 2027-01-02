@@ -24,7 +24,7 @@ def plain(s: str) -> str:
 
 
 BG = 0x2A2B3C
-MARKS = {"working": "⋯", "waiting": "●", "limited": "●", "error": "✕", "done": "•"}
+MARKS = {"working": "⋯", "waiting": "●", "limited": "●", "error": "!", "done": "✓"}
 PAL = types.SimpleNamespace(alert=0xFF4444, waiting=0xE6C384)
 
 
@@ -134,7 +134,7 @@ class LayoutTests(unittest.TestCase):
     def test_a_long_name_is_cut_in_the_middle_after_the_place_yields(self):
         f = P.facts("/work/kittymux", REPO, HOME)
         out = plain(render(f, 24, name="a very long agent task title here", state="done"))
-        self.assertTrue(out.endswith("•"), out)
+        self.assertTrue(out.endswith("✓"), out)
         self.assertIn("…", out)
         self.assertNotIn("main", out)
         self.assertIn("kittymux", out)

@@ -163,17 +163,44 @@ def pick(argv: list[str]) -> int:
 
 
 def activity_cmd(argv: list[str]) -> int:
-    """`kirx activity [--json]` — every agent in every kitty, needs-you first. Without --json it opens the card over this pane."""
+    """`kirx activity [--json [--all-panes]]` — every agent in every kitty, needs-you first. Without --json it opens the card over this pane."""
     want_json = "--json" in argv
-    if [a for a in argv if a != "--json"]:
-        print("usage: kirx activity [--json]", file=sys.stderr)
+    if any(a not in ("--json", "--all-panes") for a in argv) or ("--all-panes" in argv and not want_json):
+        print("usage: kirx activity [--json [--all-panes]]", file=sys.stderr)
         return 2
     if not want_json:
         from .modal import modal_cmd
         return modal_cmd(["activity"])
     now = time.time()
-    events, windows, _closed, _installed = _pick_data(now)
+    import kittymux_resources as resources
+    panes = {}
+
+    def listing(sock):
+        data = _ls(sock) or []
+        pid = _socket_pid(sock)
+        for osw in data:
+            for tab in osw.get("tabs", []):
+                for w in tab.get("windows", []):
+                    client = next((c for p in w.get("foreground_processes") or () if (c := resources.attached(p.get("cmdline")))), None)
+                    if not client and (w.get("user_vars") or {}).get("kittymux_rex_block"):
+                        client = resources.attached(w.get("cmdline")) or "rex"
+                    panes[pid, w["id"]] = client or w.get("pid")
+        return data
+
+    sockets, state_dir = _sockets(), kittymux_layout.state_dir()
+    if "--all-panes" in argv:
+        for sock in sockets:
+            listing(sock)
+        readings = resources.sample(panes, state_dir)
+        print(json.dumps({"panes": [{"pid": pid, "w": w, "resources": readings.get((pid, w))} for pid, w in panes]}))
+        return 0
+
+    events, windows, _, _ = kittymux_pick.collect(state_dir, now, sockets, listing)
+    agents = {(w["pid"], w["w"]) for w in windows}
+    readings = resources.sample({key: panes.get(key) for key in agents}, state_dir, {pid for pid, _ in panes})
+    for w in windows:
+        w["resources"] = readings.get((w["pid"], w["w"]))
     keep = ("id", "pid", "w", "severity", "t")
-    print(json.dumps({"windows": [{k: w.get(k) for k in ("pid", "w", "agent", "state", "tab", "cwd", "session", "asks", "since")} for w in windows],
+    print(json.dumps({"windows": [{k: w.get(k) for k in ("pid", "w", "agent", "state", "tab", "cwd", "session", "asks", "since", "resources")} for w in windows],
                       "events": [{k: e.get(k) for k in keep} for e in events]}))
     return 0

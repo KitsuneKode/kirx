@@ -227,9 +227,9 @@ def budget(arms, rates):
     delta = lean.memory()[0] - plain.memory()[0]
     print("extra voluntary switches/s, private MiB", round(wake, 2), round(delta, 2))
     failures = []
-    if wake > 4:
+    if wake > 6:                                   # 3.4 to 4.4 at rest on five machines, 80 in the control
         failures.append("wake-ups")
-    if delta > 90:          # measured 75 to 81 in January 2027. It only goes down: lower it with every saving, never raise it
+    if delta > 74:          # measured 65 in January 2027, 86 before all shaders were one pass. It only goes down: lower it with every saving, never raise it
         failures.append("memory")
     return failures
 

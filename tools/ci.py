@@ -17,6 +17,7 @@ PR = {
     "install": 12,       # clean install, reinstall and uninstall (upgrade)
     "start": 12,         # built shaders are on at once, the compiler is not run (timers)
     "state": 16,         # screen verdicts and spinner cadence (inbox)
+    "resources": 2,      # resource accounting for isolated pane processes (state)
     "scroll": 6,         # classify live output behind scrollback (state)
     "psp": 2,            # OSC relay and no-relay control (state)
     "resume": 23,        # agent-specific resume argv, pruning (exit_save)
@@ -27,6 +28,9 @@ PR = {
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "painter": 15,       # no cairo: kirX's own library, a new and a wrong build (reload)
+    "compact": 20,       # narrow rail dwell, dismissal, drop and close (toggle)
+    "frames": 60,        # one frame for a typed letter, by count (cost)
+    "windows": 45,       # a window without the focus after a reload, and beside larger ones (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
     "ask": 67,           # the close question from every door, keys and clicks (closeguard)
     "menus": 50,         # row, project, pane and sidebar targets, close and undo (ask)
@@ -45,12 +49,14 @@ PR = {
     "reload": 14,        # repeated reload of stale helpers (upgrade)
     "upgrade": 13,       # whole old release, existing CLI link (reload)
     "answer": 7,         # reject changed permission before typing (inbox)
+    "answers": 40,       # card allow, deny, reply, hook consent by effect (answer)
     "board": 4,          # one panel, one paste without Enter, and every agent in a saved session
     "palette": 28,       # search, activation, hostile payloads (above)
     "projects": 11,      # save, reuse and rebuild splits (resume)
     "closeguard": 40,    # key confirmation, held keys, lapse, disable (card_clicks)
     "ending": 30,        # leftovers of a closed pane, detached work survives (closeguard)
     "close_actions": 45, # disappearing row, menu teardown and mixed close sequences (undo)
+    "rail_windows": 45,  # one rail width shared by OS windows with different fonts (compact)
     "undo": 35,          # the same program back in the same place, every way it ends (ending)
     "exit_save": 4,      # quit before autosave settles (resume)
     "workflow_argv": 7,  # newline paths and stale owners (workflows)
@@ -87,11 +93,13 @@ FULL = {
     "rexattach": 0,      # second client resizes a live PTY (conformance)
     "rexclient": 0,      # reconnect after kitty dies (rexattach)
     "rexsessions": 0,    # undo, bookmark, same PID after close (resume)
+    "rexremote": 0,      # a remote row opens on its own server (rexclient)
+    "rexlost": 0,        # a silent line, and the way back (rexattach)
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 PICTURES = re.compile(r"\bkittymux_(?:paint|barpx|cardpx|findpx|cards|rail|pxbar|findview)\b")
-OPTIONAL = {"rexattach", "rexclient", "rexsessions", "ports"}
-NEWEST = {"close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "cards", "cards_ink", "toggle", "agents", "rest"}
+NEWEST = {"compact", "rail_windows", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "cards", "cards_ink", "windows", "toggle", "agents", "rest"}
+OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "ports"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 
@@ -111,7 +119,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz", "painter", "cost", "start", "close_actions", "ask", "menus", "again", "rest"})}
+             "cargo": bool(set(names) & {"compact", "rail_windows", "close_actions", "card_clicks", "cards", "cards_ink", "windows", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "start", "rest", "painter"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 
@@ -124,7 +132,7 @@ def display(version, full, shard):
         script = "test_install" if name == "install" else f"smoke_{name}"
         print(f"::group::{script}", flush=True)
         start = time.monotonic()
-        result = subprocess.run(["flock", "/tmp/kirx-rigs.lock", "bash", f"tests/{script}.sh"],
+        result = subprocess.run(["flock", "-o", "/tmp/kirx-rigs.lock", "bash", f"tests/{script}.sh"],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         print(result.stdout, end="")
         print(f"::endgroup::\n{script} {time.monotonic()-start:.1f}s", flush=True)

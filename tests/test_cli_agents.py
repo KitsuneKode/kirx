@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -151,6 +152,8 @@ class InboxCliTests(unittest.TestCase):
         self.assertIn("resets in 2h 30m", line)
         line = self.m.format_event(self.add("done", w=3, source="screen", confidence="low"), self.now)
         self.assertIn("judged from the screen", line)
+        for kind, mark in (("permission", "●"), ("error", "!"), ("done", "✓")):
+            self.assertTrue(self.m.format_event(self.add(kind, w=4), self.now).startswith(mark), kind)
         self.assertTrue(self.m.format_event({"kind": "info"}, 0.0))          # a bare event still formats
 
     def test_ack_clear_and_usage_errors(self):
@@ -178,6 +181,7 @@ class InboxCliTests(unittest.TestCase):
         with mock.patch.object(self.m, "_inbox_socket", lambda pid: "unix:/tmp/mykitty-4321"), \
                 mock.patch.object(sockets, "_run", lambda cmd, t=3.0: (calls.append(cmd) or (0, ""))), mock.patch.object(shutil, "which", lambda n: None):
             self.assertEqual(self.m.inbox(["jump"]), 0)
+        self.assertIn(["scroll-window", "--match", "id:1", "end"], [c[4:] for c in calls])
         self.assertEqual(calls[0][-2:], ["--match", "id:1"])                  # window 1: the one that needs you
         self.assertEqual([e["status"] for e in self.I.load(self.tmp.name)], ["unread", "read"])
 
@@ -338,10 +342,20 @@ class SessionsCliTests(unittest.TestCase):
         recs2[f"claude:{sid}"]["argv"] = ["/usr/bin/claude", "--api-key", filler]
         J.flush(self.tmp.name, recs2, now)
         self.assertNotIn(filler, self.run_cli(self.m.sessions_history, ["--json"])[1])             # pasted output carries no secret
+        from pathlib import Path
+        Path(self.sdir).mkdir(exist_ok=True)
+        victim = Path(self.tmp.name, "untouched")
+        victim.write_text("original")
+        Path(self.sdir, "recovered.kitty-session").symlink_to(victim)
         with mock.patch.object(self.m, "agent_enabled", lambda n, a, *k: True):
             rc, out, _ = self.run_cli(self.m.sessions_recover, ["--since", "1h"])
         self.assertEqual(rc, 0)
         text = open(os.path.join(self.sdir, "recovered.kitty-session")).read()
+        self.assertEqual(victim.read_text(), "original")
+        self.assertNotIn(filler, text)
+        self.assertNotIn("<redacted>", text)
+        self.assertNotIn("--api-key", text)
+        self.assertIn(sid, text)
         self.assertIn("new_tab api work", text)
         self.assertIn("resume-prompt", text)
         self.assertNotIn("/gone/dir", text)                                          # a directory that no longer exists is not recovered
@@ -425,7 +439,7 @@ class LifecycleCliTests(unittest.TestCase):
         for since_kept, back in ((5, False), (-5, True)):
             recs = self.J.load(self.tmp.name)
             recs[self.keys[1]]["closed"] = self.now - 30 + since_kept                  # last seen days ago, closed just now
-            self.J._write(self.tmp.name, recs)
+            self.J._write(self.tmp.name, {"version": 1, "records": recs})
             row = {"id": 3, "name": "api", "agent": True, "closed": self.now - 30, "until": self.now + 9}
             with self.subTest(back=back), mock.patch.object(self.m, "_focused_socket", return_value="unix:/x"), mock.patch.object(undo, "kept", return_value=[row]), \
                     mock.patch.object(undo, "bring_back", return_value=True) as bring, mock.patch.object(self.m, "reopen_entry", return_value=True) as start:
@@ -433,6 +447,25 @@ class LifecycleCliTests(unittest.TestCase):
                 self.assertEqual((bring.called, start.called), (back, not back))
                 if not back:
                     self.assertEqual(start.call_args.args[0]["key"], self.keys[1])
+
+    def test_reopen_passes_over_a_record_whose_close_time_is_damaged(self):
+        recs = self.J.load(self.tmp.name)
+        recs[self.keys[0]]["closed"], recs[self.keys[1]]["closed"] = "soon", self.now - 30
+        self.J._write(self.tmp.name, {"version": 1, "records": recs})
+        with mock.patch.object(self.m, "_focused_socket", return_value="unix:/x"), mock.patch("kirx_cli.undo.kept", return_value=[]), mock.patch.object(self.m, "reopen_entry", return_value=True) as start:
+            self.assertEqual(self.run_cli(self.m.reopen, [])[0], 0)
+        self.assertEqual(start.call_args.args[0]["key"], self.keys[1])
+        self.assertIn("1 damaged record", " ".join(self.J.health(self.tmp.name)))
+
+    def test_reopen_says_what_it_leaves_out_of_the_command(self):
+        """The prompt in the tab looks the words up by the session: without one, only this can say it."""
+        recs = {"claude:w9.1": {"agent": "claude", "sid": "", "cwd": self.work, "argv": ["claude", "--api-key", "x" * 12], "last": self.now, "kitty_pid": 2 ** 22 + 9, "wid": 3}}
+        self.J.flush(self.tmp.name, recs, self.now)
+        row = next(r for r in self.m._reopenable(self.now) if r["key"] == "claude:w9.1")
+        with mock.patch.object(self.m, "_launch_tab_before_scratch", return_value=True):
+            rc, _out, err = self.run_cli(self.m.reopen_entry, row, "unix:/x")
+        self.assertTrue(rc)
+        self.assertIn("started without --api-key", err)
 
     def test_closed_conversations_are_recent_or_settled_by_age_and_a_pin_beats_age(self):
         life = {e["key"]: e["lifecycle"] for e in self.m._reopenable(self.now)}
@@ -479,7 +512,8 @@ class LifecycleCliTests(unittest.TestCase):
 
 
 class FanoutCliTests(unittest.TestCase):
-    """`kittymux fanout` against a real repository, fake agents on PATH, and kitty's launch replaced by a recorder."""
+    """`kittymux fanout` against a real repository, fake agents on PATH (fake_reader.py), and kitty's launch replaced by a recorder."""
+    AGENTS = ("claude", "codex", "devin", "opencode", "cursor-agent", "grok", "droid", "agy")
 
     @classmethod
     def setUpClass(cls):
@@ -498,9 +532,8 @@ class FanoutCliTests(unittest.TestCase):
             f.write("one\n")
         subprocess.run(["git", "add", "."], cwd=self.repo, check=True)
         subprocess.run(self.git + ["commit", "-qm", "init"], cwd=self.repo, check=True)
-        for a in ("claude", "codex", "devin", "opencode"):
-            with open(os.path.join(self.bin, a), "w") as f:
-                f.write("#!/bin/sh\n")
+        for a in self.AGENTS:
+            shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_reader.py"), os.path.join(self.bin, a))
             os.chmod(os.path.join(self.bin, a), 0o755)
         self.env = mock.patch.dict(os.environ, {"KITTYMUX_STATE": self.state, "XDG_CONFIG_HOME": os.path.join(self.tmp.name, "xdg"), "PATH": self.bin + ":" + os.environ["PATH"]})
         self.env.start()
@@ -520,7 +553,7 @@ class FanoutCliTests(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    def run_cli(self, *argv):
+    def invoke(self, *argv):
         import io
         from contextlib import redirect_stderr, redirect_stdout
         out, err = io.StringIO(), io.StringIO()
@@ -528,23 +561,76 @@ class FanoutCliTests(unittest.TestCase):
             rc = self.m.fanout(list(argv))
         return rc, out.getvalue(), err.getvalue()
 
-    def test_one_tab_per_agent_in_its_own_worktree_with_the_prompt_in_each_clis_own_form(self):
-        rc, out, err = self.run_cli("fix the login bug", "claude,devin,opencode", "--name", "fix", "--cwd", self.repo)
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(len(self.launched), 3)
-        by_title = {a[a.index("--tab-title") + 1]: a for a in self.launched}
-        self.assertEqual(sorted(by_title), ["claude · fix", "devin · fix", "opencode · fix"])
-        tail = lambda a: a[a.index("--") + 1:]                                  # noqa: E731
-        self.assertEqual(tail(by_title["claude · fix"])[1:], ["fix the login bug"])
-        self.assertEqual(tail(by_title["devin · fix"])[1:], ["--", "fix the login bug"])
-        self.assertEqual(tail(by_title["opencode · fix"])[1:], ["--prompt", "fix the login bug"])
-        for title, a in by_title.items():
-            path = next(x[len("--cwd="):] for x in a if x.startswith("--cwd="))
-            self.assertTrue(os.path.isdir(path) and path.endswith(f".worktrees/fix-{title.split(' ')[0]}"), path)
-        self.assertEqual(sorted(self.m.kittymux_fanout.load(self.state)["fix"]["agents"][i]["agent"] for i in range(3)), ["claude", "devin", "opencode"])
-        self.assertIn("fanout compare fix", out)
-        for a in self.launched:
-            self.assertNotIn("mux-pty", " ".join(a))                       # the relay stays off until its switch is on
+    run_cli = invoke
+
+    def start(self, launched):
+        """Run what kitty was asked to run, in that folder: what the agent got, and whether it had to ask."""
+        import subprocess
+        log = tempfile.mkdtemp(dir=self.tmp.name)
+        cwd = next(x[len("--cwd="):] for x in launched if x.startswith("--cwd="))
+        subprocess.run(launched[launched.index("--") + 1:], cwd=cwd, env={**os.environ, "FANOUT_LOG": log}, stdin=subprocess.DEVNULL, check=True, timeout=20)
+        with open(os.path.join(log, os.listdir(log)[0])) as f:
+            return json.load(f)
+
+    def test_every_agent_reads_the_whole_task_without_asking_and_it_is_in_no_command_line(self):
+        task = "fix the login bug\nkeep `tests` green"
+        for words, stdin in ((task, ""), ("-", task + "\n")):                        # the short form, and the one for secrets
+            self.launched.clear()
+            with mock.patch.object(sys, "stdin", io.StringIO(stdin)):
+                rc, out, err = self.invoke(words, "claude,codex,devin,opencode,cursor-agent,grok,droid", "--name", "s" if stdin else "w", "--cwd", self.repo)
+            self.assertEqual((rc, err), (0, ""))
+            self.assertEqual(len(self.launched), 7)
+            for a in self.launched:
+                got = self.start(a)
+                self.assertEqual((got["task"], got["asked"]), (task + "\n", False), got)
+                self.assertNotIn("login bug", str(a))
+                self.assertTrue(got["cwd"].endswith(f".worktrees/{'s' if stdin else 'w'}-{got['agent']}"), got)
+        self.assertIn("fanout compare s", out)
+        self.assertNotIn("login bug", json.dumps(self.m.kittymux_fanout.load(self.state)))
+
+    def test_an_agent_that_cannot_be_given_a_file_gets_the_task_in_its_prompt_unsent(self):
+        placed, why = [], ["Antigravity is not at its normal prompt", ""]
+
+        def put(key, agent, reply_id, text, sock):
+            placed.append((key, agent, reply_id, text))
+            return why.pop(0)
+        window = {"id": 9, "cwd": os.path.join(self.repo, ".worktrees", "g-agy"), "user_vars": {"kittymux_agent": "agy"}}
+        with mock.patch.object(self.m, "put_in_prompt", put), mock.patch.object(self.m, "_ls", lambda sock, fresh=False: [{"tabs": [{"windows": [window]}]}]), \
+             mock.patch.object(self.m, "_socket_pid", lambda sock: 4242), mock.patch.object(self.m.time, "sleep", lambda s: None):
+            rc, out, err = self.invoke("fix it all", "agy", "--name", "g", "--cwd", self.repo)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(placed, [("w4242.9", "agy", None, "fix it all")] * 2)        # waited for the prompt, then put it there once
+        self.assertEqual(self.launched[0][-1], os.path.join(self.bin, "agy"))         # nothing on its command line
+        self.assertIn("Press Enter there to send", out)
+
+    def test_the_task_goes_to_the_kitty_that_was_asked_whatever_its_socket_is_called(self):
+        from kirx_cli import answer as A
+        window, asked = {"id": 9, "cwd": os.path.join(self.repo, ".worktrees", "g-agy"), "user_vars": {"kittymux_agent": "agy"}}, []
+        with mock.patch.object(self.m, "_ls", lambda sock, fresh=False: [{"tabs": [{"windows": [window]}]}]), mock.patch.object(A, "_run", lambda cmd, _t: (asked.append(cmd), (0, '{"ok": true}'))[1]):
+            rc, _out, err = self.invoke("fix it all", "agy", "--name", "g", "--cwd", self.repo)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(asked[0][:7], ["kitty", "@", "--to", "unix:/fake", "kitten", "--match", "id:9"])
+
+    def test_a_task_no_prompt_can_take_is_refused_before_anything_is_made(self):
+        for task in ("x", "123", "fix\u00a0it"):
+            rc, _out, err = self.invoke(task, "claude,agy", "--name", "p", "--cwd", self.repo)
+            self.assertEqual((rc, self.launched, os.path.exists(os.path.join(self.repo, ".worktrees"))), (2, [], False), task)
+            self.assertIn("agy", err)
+        self.assertEqual(self.invoke("x", "claude", "--name", "p", "--cwd", self.repo)[0], 0)          # a file takes any task
+
+    def test_an_agent_that_can_get_the_task_neither_way_is_not_started(self):
+        import subprocess
+        os.mkdir(os.path.join(self.repo, ".kirx"))                                   # the project's own: never written into
+        with open(os.path.join(self.repo, ".kirx", "notes"), "w") as f:
+            f.write("theirs")
+        subprocess.run(["git", "add", ".kirx"], cwd=self.repo, check=True)
+        subprocess.run(self.git + ["commit", "-qm", "theirs"], cwd=self.repo, check=True)
+        put = []
+        with mock.patch.object(self.m, "_put_tasks", lambda sock, items, prompt: (put.extend(i["agent"] for i in items), 0)[1]):
+            rc, _out, err = self.invoke("fix it all", "devin,claude,opencode", "--name", "k", "--cwd", self.repo)
+        self.assertEqual((rc, len(self.launched), put), (1, 1, ["claude"]))
+        self.assertIn(".kirx", err)
+        self.assertEqual([w in err for w in ("devin", "opencode", "claude")], [True, True, False])
 
     def test_fanout_starts_the_status_relay_when_the_switch_is_on(self):
         os.environ.pop("KITTYMUX_RELAY", None)
@@ -557,15 +643,20 @@ class FanoutCliTests(unittest.TestCase):
         self.assertEqual(a[i + 1:i + 3], [relay, "--"])
         self.assertTrue(a[i + 3].endswith("/claude"), a)
 
-    def test_a_hostile_prompt_reaches_the_agent_as_one_argument(self):
+    def test_a_hostile_prompt_stays_in_a_private_file_until_clean(self):
         evil = 'x"; touch /tmp/pwned; `id` $(id)'
         self.assertEqual(self.run_cli(evil, "claude", "--name", "h", "--cwd", self.repo)[0], 0)
-        a = self.launched[0]
-        self.assertEqual(a[a.index("--") + 2:], [evil])
+        self.assertNotIn(evil, str(self.launched[0]))
+        task = os.path.join(self.repo, ".worktrees", "h-claude", ".kirx", "task.md")
+        self.assertEqual(stat_mode(task), 0o600)
+        with open(task) as f:
+            self.assertEqual(f.read(), evil + "\n")
+        self.assertEqual(self.run_cli("clean", "h", "--yes")[0], 0)
+        self.assertFalse(os.path.exists(task))
         self.assertFalse(os.path.exists("/tmp/pwned"))
 
     def test_refusals_change_nothing(self):
-        cases = [(("p", "nosuch"), 2), (("p", "claude,agy"), 1), (("-x", "claude"), 2), (("", "claude"), 2), (("p",), 2),
+        cases = [(("p", "nosuch"), 2), (("p", "claude,gemini"), 1), (("-x", "claude"), 2), (("", "claude"), 2), (("p",), 2),
                  (("p", "claude", "--name", "bad name"), 2), (("p", "claude", "--base", "nosuchref"), 1), (("p", "claude", "--bogus"), 2)]
         for args, want in cases:
             rc, _o, err = self.run_cli(*args, "--cwd", self.repo) if "--bogus" not in args else self.run_cli(*args)
@@ -611,10 +702,41 @@ class FanoutCliTests(unittest.TestCase):
         self.assertNotIn("c", self.m.kittymux_fanout.load(self.state))
 
 
-class AnswerOrderTests(unittest.TestCase):
-    """CodeRabbit on #51: kitty's send-text takes no condition, so the gap between the last screen read and the keys is kept as short
-    as the calls allow: the width first, the screen last, and send-text straight after the check."""
+def in_a_terminal(argv, env, *steps, limit=20):
+    """(exit code, all it printed) of a program in a terminal of its own. `steps`: (the words to wait for, what is typed then). It never outlives this call,
+    and one that waits for more fails the test after `limit` seconds."""
+    import pty
+    import select
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(argv[0], argv, env)
+    said, until, status = b"", time.monotonic() + limit, None
+    try:
+        for words, keys in (*steps, (None, b"")):
+            while words is None or words not in said:
+                if not select.select([fd], [], [], max(0, until - time.monotonic()))[0]:
+                    raise AssertionError(f"still waiting after {limit} s: {said}")
+                try:
+                    new = os.read(fd, 4096)
+                except OSError:                                                  # it closed the terminal
+                    new = b""
+                if not new:
+                    break
+                said += new
+            os.write(fd, keys)
+        while status is None and time.monotonic() < until:
+            done, got = os.waitpid(pid, os.WNOHANG)
+            status = got if done else time.sleep(0.01)
+        return os.waitstatus_to_exitcode(status) if status is not None else None, said
+    finally:
+        os.close(fd)
+        if status is None:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
 
+
+class AnswerOrderTests(unittest.TestCase):
+    """A screen check can only navigate, even if a replacement takes over after the read."""
     SCREEN = " Bash command\n   rm -rf node_modules\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
 
     def setUp(self):
@@ -636,87 +758,134 @@ class AnswerOrderTests(unittest.TestCase):
         self.pin = kittymux_answer.event_expect(ev)
         self.calls = []
 
-    def run_answer(self, *extra, real_send=False):
-        def fake_run(cmd, timeout=3.0):
-            self.calls.append(cmd[4])
-            if cmd[4] == "ls":
-                return 0, json.dumps([{"tabs": [{"windows": [{"id": 7, "columns": 80}]}]}])
-            return 0, self.SCREEN
+    def test_a_prompt_on_screen_opens_its_pane_and_gets_no_keys(self):
+        for action in (["allow"], ["deny"], ["text", "go", "on"]):
+            calls = []
+            with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), \
+                 mock.patch.object(self.K, "_run", side_effect=lambda cmd, timeout=3.0: (calls.append(cmd), (1, ""))[1]), \
+                 mock.patch.object(inbox, "inbox_jump", return_value=0) as jump, \
+                 redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                rc = self.K.answer_cmd(["w4242.7", *action, "--prompt-id", self.pin])
+            self.assertEqual((rc, calls), (3, []))
+            jump.assert_called_once()
 
-        def fake_input(cmd, data, timeout=4.0):
-            self.calls.append(cmd[4])
-            return True, 0
+    def test_deny_without_a_hook_names_the_request_on_screen_and_sends_nothing_else(self):
+        from pathlib import Path
+        row = {"key": "w4242.7", "agent": "claude", "state": "waiting", "menu_id": "c" * 16, "menu_fp": "e" * 16, "question": "Do you want to proceed?", "published_at": time.time()}
+        Path(self.state, "agents.json").write_text(json.dumps({"agents": [row]}))
+        asked = []
+
+        def kitten(cmd, timeout=3.0):
+            asked.append(json.loads(Path(cmd[-1]).read_text()))
+            return 0, json.dumps({"ok": True, "why": ""})
+        for argv, rc, says in ((["deny"], 3, "--request-id " + "c" * 16 + ". Its pane is open."), (["deny", "--request-id", "d" * 16], 3, "Another request"), (["allow", "--request-id", "c" * 16], 3, "not sent"),
+                               (["deny", "--request-id", "c" * 16, "--dry-run"], 0, "Nothing sent"), (["deny", "--request-id", "c" * 16], 0, "Cancelled with Escape")):
+            said = io.StringIO()
+            with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), mock.patch.object(self.K, "_run", side_effect=kitten), \
+                 mock.patch.object(inbox, "inbox_jump", return_value=0), mock.patch.object(sys, "stdin", io.StringIO("")), redirect_stdout(said), redirect_stderr(said):
+                self.assertEqual(self.K.answer_cmd(["w4242.7", *argv]), rc, argv)
+            self.assertIn(says, said.getvalue())
+        self.assertEqual(asked, [{"window": 7, "agent": "claude", "id": "c" * 16}])
+
+    def test_words_travel_in_a_private_file_and_are_never_called_sent(self):
+        from pathlib import Path
+        said, seen = "keep going " + "x" * 5, {}
+        row = {"key": "w4242.7", "agent": "claude", "state": "idle", "reply_id": "a" * 16, "published_at": time.time()}
+        Path(self.state, "agents.json").write_text(json.dumps({"agents": [row]}))
+
+        def kitten(cmd, timeout=3.0):
+            seen["argv"], path = " ".join(cmd), Path(cmd[-1])
+            seen["mode"], seen["ask"] = path.stat().st_mode & 0o777, json.loads(path.read_text())
+            return 0, json.dumps({"ok": True, "why": ""})
 
         out = io.StringIO()
-        with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), \
-             mock.patch.object(self.K, "_run", side_effect=fake_run), \
-             mock.patch.object(self.K, "_run_input", side_effect=None if real_send else fake_input, wraps=self.K._run_input if real_send else None), \
-             redirect_stdout(out), redirect_stderr(err := io.StringIO()):
-            rc = self.K.answer_cmd(["w4242.7", "allow", "--prompt-id", self.pin, *extra])
-        self.err = err.getvalue()
-        return rc, out.getvalue()
+        with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), mock.patch.object(self.K, "_run", side_effect=kitten), \
+             mock.patch.object(inbox, "inbox_jump", return_value=0), mock.patch.object(sys, "stdin", io.StringIO(said)), redirect_stdout(out):
+            self.assertEqual(self.K.answer_cmd(["w4242.7", "text", "-", "--reply-id", "a" * 16]), 0)
+            self.assertEqual(seen["ask"], {"window": 7, "agent": "claude", "id": "a" * 16, "text": said, "stay": False})
+            self.assertNotIn(said, seen["argv"])
+            self.assertEqual(seen["mode"], 0o600)
+            self.assertEqual(out.getvalue(), "In Claude's prompt. Press Enter to send.\n")
+            self.assertEqual([n for n in os.listdir(self.state) if n.startswith(".reply-")], [])
+            seen.clear()
+            with redirect_stderr(io.StringIO()) as err:                                    # the conversation you saw is not this one
+                self.assertEqual(self.K.answer_cmd(["w4242.7", "text", "go", "on", "--reply-id", "b" * 16]), 3)
+            self.assertEqual(seen, {})
+            self.assertIn("moved on", err.getvalue())
 
-    def fake_kitty(self, body):
-        """A `kitty` first on PATH for send-text: it stores what it was given (the keys delivered), then does `body`."""
-        bindir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, bindir, True)
-        self.got = os.path.join(bindir, "got")
-        with open(os.path.join(bindir, "kitty"), "w", encoding="utf-8") as f:
-            f.write(f'#!/bin/sh\ncat > "{self.got}"\n{body}\n')
-        os.chmod(os.path.join(bindir, "kitty"), 0o755)
-        return mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ.get("PATH", "")})
+    def test_a_binding_that_is_no_longer_checked_is_refused_not_dropped(self):
+        from pathlib import Path
+        row = {"key": "w4242.7", "agent": "claude", "state": "idle", "reply_id": "a" * 16, "published_at": time.time()}
+        Path(self.state, "agents.json").write_text(json.dumps({"agents": [row]}))
+        for flag in ("--expect", "--prompt-id"):
+            with mock.patch.object(self.K, "put_in_prompt", side_effect=AssertionError(flag)), mock.patch.object(inbox, "inbox_jump", return_value=0), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(self.K.answer_cmd(["w4242.7", "text", "yes please", flag, "old"]), 3)
+            self.assertIn("--reply-id. Its pane is open.", err.getvalue())
 
-    def test_a_sender_that_delivers_then_hangs_is_sent_unconfirmed_not_refused(self):
-        # CodeRabbit on #51: once send-text has started, a timeout may follow keys that were delivered
-        with self.fake_kitty("sleep 30"), mock.patch.object(self.A, "SEND_S", 0.5):
-            started = time.monotonic()
-            rc, out = self.run_answer(real_send=True)
-        self.assertLess(time.monotonic() - started, 10)
-        with open(self.got, encoding="utf-8") as f:
-            self.assertEqual(f.read(), "1")                                      # the keys did land
-        self.assertEqual(rc, 4)
-        self.assertIn("sent, unconfirmed", self.err)
-        self.assertNotIn("did not take", self.err)
+    KEY = "w4242.7"
 
-    def test_a_sender_that_fails_after_starting_is_sent_unconfirmed(self):
-        with self.fake_kitty("exit 1"):
-            rc, _ = self.run_answer(real_send=True)
-        self.assertEqual((rc, "sent, unconfirmed" in self.err), (4, True))
+    def hold(self, rid, **more):
+        import kittymux_requests as Q
+        from pathlib import Path
+        asks = Path(self.state, "asks")
+        asks.mkdir(mode=0o700, exist_ok=True)
+        req = dict(version=Q.VERSION, key=self.KEY, agent="codex", tool="Bash", what="Run: make", cwd="/work", secret="ab" * 32, at=time.time() - 1, until=time.time() + 30, id=rid,
+                   hook_pid=os.getpid(), **more)
+        (asks / (self.KEY + ".json")).write_text(json.dumps(req))
+        return req, asks / (self.KEY + ".answer")
 
-    def test_a_sender_killed_by_a_signal_after_delivering_is_sent_unconfirmed(self):
-        # CodeRabbit on #51: a signal's negative returncode is not "could not start"
-        for sig in ("HUP", "TERM", "KILL"):
-            with self.subTest(sig=sig), self.fake_kitty(f"kill -{sig} $$"):
-                rc, _ = self.run_answer(real_send=True)
-                with open(self.got, encoding="utf-8") as f:
-                    self.assertEqual(f.read(), "1")
-                self.assertEqual(rc, 4)
-                self.assertIn("sent, unconfirmed", self.err)
-                self.assertNotIn("did not take", self.err)
+    def submit(self, how, *rid, why="", yes=True, piped=()):
+        import kittymux_requests as Q
+        said = io.StringIO()
+        with mock.patch.object(Q, "nobody", return_value=why), mock.patch.object(self.K.os, "isatty", lambda fd: fd not in piped), mock.patch.object(self.K, "_confirm", return_value=yes) as asked, redirect_stdout(said), redirect_stderr(said):
+            rc = self.K.answer_cmd([self.KEY, how, *(("--request-id", *rid) if rid else ())])
+        return rc, said.getvalue(), asked.call_count
 
-    def test_only_a_sender_that_never_started_is_not_taken(self):
-        empty = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, empty, True)
-        with mock.patch.dict(os.environ, {"PATH": empty}):
-            rc, _ = self.run_answer(real_send=True)
-        self.assertEqual(rc, 1)
-        self.assertIn("did not take the keys", self.err)
+    def test_same_pane_reused_and_two_successive_requests(self):
+        import kittymux_requests as Q
+        first, second = "a" * 16, "b" * 16
+        _, reply = self.hold(first)
+        self.assertEqual(self.submit("allow", first)[0], 0)
+        self.assertEqual(self.submit("allow", first)[0], 3)
+        reply.unlink()
+        now, _ = self.hold(second)
+        self.assertEqual(self.submit("allow", first)[0], 3)
+        self.assertFalse(reply.exists())
+        self.assertEqual(self.submit("allow", second)[0], 0)
+        self.assertEqual(reply.read_bytes(), Q.seal(now, "allow"))
 
-    def test_the_width_is_read_first_and_the_keys_follow_the_screen_read(self):
-        rc, out = self.run_answer()
-        self.assertEqual(rc, 0)
-        self.assertEqual(self.calls, ["ls", "get-text", "send-text"])
-        self.assertTrue(out.startswith("sending allow to w4242.7\n"), out)       # said before the keys, for a caller that stops waiting
+    def test_allow_always_asks_a_person_and_deny_by_its_id_does_not(self):
+        _, reply = self.hold("a" * 16)
+        for why, yes, says, asked in (("an agent started this", True, "not sent: an agent started this.", 0), ("", False, "not sent.", 1)):
+            rc, said, n = self.submit("allow", "a" * 16, why=why, yes=yes)
+            self.assertEqual((rc, n, reply.exists()), (3, asked, False))
+            self.assertIn(says, said)
+        for fd in (0, 1):                                    # a tool of an agent nobody listed has that pane's terminal, and pipes
+            self.assertEqual((self.submit("allow", "a" * 16, piped=(fd,))[::2], reply.exists()), ((3, 0), False))
+        self.assertEqual(self.submit("deny", "a" * 16, why="an agent started this"), (0, "Sent to the permission hook.\n", 0))
 
-    def test_reads_past_their_deadline_type_nothing(self):
-        with mock.patch.object(self.A, "READ_S", -1.0):
-            rc, out = self.run_answer()
-        self.assertEqual(rc, 3)
-        self.assertNotIn("send-text", self.calls)
-        self.assertNotIn("sending", out)
+    def test_no_single_command_allows_without_a_person(self):
+        """The real program: with no terminal, in a session of its own, and in a terminal it was given together with a typed yes (`script` does that)."""
+        _, reply = self.hold("a" * 16)
+        cmd = [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "kirx"), "answer", self.KEY, "allow", "--request-id", "a" * 16]
+        env = {**os.environ, "KITTYMUX_SOCKET_DIRS": self.state}
+        for own in (False, True):
+            r = subprocess.run(cmd, input="y\n", env=env, capture_output=True, text=True, start_new_session=own, timeout=10)
+            self.assertEqual((r.returncode, reply.exists()), (3, False), r)
+            self.assertIn("not sent: ", r.stderr)
+        code, said = in_a_terminal(cmd, env, (b"", b"y\n"))
+        self.assertEqual((code, reply.exists()), (3, False), said)
+        self.assertIn(b"not sent: ", said)
 
-    def test_the_inbox_waits_longer_than_a_run_can_take(self):
-        self.assertGreater(self.A.WAIT_S, self.A.READ_S + self.A.SEND_S + 1.0)       # + the CLI's own start
+    def test_the_question_takes_only_what_is_typed_after_it(self):
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); from kirx_cli import answer; time.sleep(.3)\n"
+                "print('yes' if answer._confirm('k', 'allow', 'i', {'agent': 'claude', 'what': 'Run: make'}) else 'no')")
+        for late, says in ((b"y\n", b"yes"), (b"\n", b"no"), (b"\x04", b"no")):
+            argv = [sys.executable, "-c", code, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python")]
+            _, said = in_a_terminal(argv, dict(os.environ), (b"", b"y\n"), (b"[y/N] ", late))         # typed ahead: not an answer to a question nobody had read
+            self.assertIn(says, said.rpartition(b"[y/N] ")[2])
+            if late != b"y\n":
+                self.assertNotIn(b"yes", said.rpartition(b"[y/N] ")[2])
 
 
 class RestoreSpawnTests(unittest.TestCase):

@@ -48,6 +48,37 @@ class FoldAttention(unittest.TestCase):
                 self.assertNotEqual(seen[0][0], seen[1][0], "the header")
                 self.assertNotEqual(seen[0][1], seen[1][1], "the folded project")
 
+    def test_header_marks_are_whole_and_clear_of_the_columns_the_cards_cover(self):
+        """With pane cards on, the shader paints kittymux_atlas.margin columns at each side with the bar's own colour: a mark there is cut."""
+        import kittymux_atlas as atlas
+        import kittymux_theme as th
+        from tests.test_barpx import B, decode_png, pal
+        if B is None:
+            self.skipTest("needs the pixel renderer")
+        light = th.from_colors({"background": 0xFFFFFF, "foreground": 0x1F2328, "active_border_color": 0x0969DA, "color9": 0xCF222E})
+        for theme in (pal(), light):
+            for scale in (1.0, 1.25, 4 / 3, 1.375, 1.5, 2.0):
+                for width in (38, 40, 48, 56, 132, 200, 240, 330):
+                    with self.subTest(dark=theme is not light, scale=scale, width=width):
+                        px = round(width * scale)
+                        edge = atlas.margin(px, scale)
+
+                        def header(*states):
+                            rows = tuple(G.Row(i, "test", "web", state=state) for i, state in enumerate(states or ("idle", "idle"), 1))
+                            pic = B.render([G.Group("web", "", rows)], theme, width=px / scale, height=320, scale=scale)
+                            return [row[1:] for row in decode_png(pic.png)[2][4:round(B.HEADER_H * scale) - 4]]
+                        plain = header()
+                        icon = {(x, y) for y, row in enumerate(plain) for x, p in enumerate(row) if p != plain[0][px // 2]}
+                        for states, tall in ((("waiting", "idle"), 7), (("error", "idle"), 8.6), (("waiting", "error"), 16)):
+                            ink = [(x, y) for y, (a, b) in enumerate(zip(header(*states), plain)) for x in range(len(a)) if a[x] != b[x]]
+                            self.assertGreaterEqual(max(y for _, y in ink) - min(y for _, y in ink) + 1, int(tall * scale), states)
+                            self.assertLess(max(x for x, _ in ink) + 1, px - edge, (states, "under the cards' columns"))
+                            near = {(x + i, y + j) for x, y in ink for i in (-1, 0, 1) for j in (-1, 0, 1)}
+                            self.assertFalse(near & icon, (states, "on the icon"))
+                            if "waiting" in states:
+                                dot = [x for x, y in ink if y < min(y for _, y in ink) + 7 * scale - 1]
+                                self.assertGreaterEqual(max(dot) - min(dot) + 1, int(7 * scale), "the dot is whole")
+
     def test_attention_ink_in_header_and_fold_at_both_widths(self):
         from tests.test_barpx import B, decode_png, pal
         if B is None:

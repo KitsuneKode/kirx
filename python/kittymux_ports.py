@@ -26,6 +26,8 @@ def link(url):
 
 
 def remote(ep):
+    if ep.link or ep.tunnel:  # the local end of our ssh connection, or of a tunnel the person made
+        return True
     host = ep.host.rstrip(".").lower()
     if ep.path or host in ("", "localhost", socket.gethostname().lower()):
         return False
@@ -94,9 +96,9 @@ def header(window):
     return ""
 
 
-def command(binary, authority, port):
+def command(binary, server, port):
     import kittymux_rex
-    client = kittymux_rex.Client(binary, "http://" + authority, local=False)
+    client = kittymux_rex.Client(binary, server, local=False)
     return client.command("forward", "open", "--url-only", "--bind", "127.0.0.1", "--port", str(port), str(port))
 
 
@@ -272,7 +274,7 @@ def open_link(w, target, *, explicit=False):
         notice(port, "Reconnect to Rex and try again.")
         return True
     table = live(boss)
-    key = ep.authority, port
+    key = ep.link or ep.authority, port
     f = table.get(key)
     if not f:
         client = rex.Client.discover()
@@ -282,7 +284,7 @@ def open_link(w, target, *, explicit=False):
         if len(table) >= 64:
             notice(port, "Stop a forward to make room for another.")
             return True
-        cmd = command(client.binary, ep.authority, port)
+        cmd = command(client.binary, "unix://" + ep.path if ep.link else "http://" + ep.authority, port)
         channel = None
         try:
             channel, peer = socket.socketpair(type=socket.SOCK_SEQPACKET)
@@ -384,8 +386,12 @@ def attachments(data):
                     yield w, ep
 
 
+def machine(ep):
+    return ep.link.removeprefix("ssh://") or ep.host or "local"
+
+
 def detected(data):
-    return [row(w["id"], n, ep.host or "local") for w, ep in attachments(data)
+    return [row(w["id"], n, machine(ep)) for w, ep in attachments(data)
             for n in listed(w["user_vars"])]
 
 
@@ -405,7 +411,7 @@ def forwards(data, origin, snapshot):
     import kittymux_rex as rex
     import kittymux_remote as rm
     import kittymux_rexattach as ra
-    hosts = {w["id"]: ep.host or "local" for w, ep in attachments(data)}
+    hosts = {w["id"]: machine(ep) for w, ep in attachments(data)}
     items = [row(wid, n, hosts[wid], active=True) for wid, n in snapshot if wid in hosts]
     client = rex.Client.discover()
     if client and client.can_read():

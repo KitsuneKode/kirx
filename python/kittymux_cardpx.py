@@ -32,7 +32,6 @@ PALETTE_AWAY_ROW_H = 44          # two-line "Since you last looked" row (title +
 AWAY_TITLE_Y = 14                # first line centre from away row top
 AWAY_DETAIL_Y = 31               # second line centre from away row top
 AWAY_MARK_GAP = 6                # gap between state mark and right status text
-AWAY_DONE_DOT_R = 2.5            # finished dot radius (matches kittymux_barpx.state_mark)
 LABEL_H = B.LABEL_H              # other pages
 PALETTE_LABEL_H = 26             # palette group heading height
 LABEL_BOTTOM = 12
@@ -53,6 +52,8 @@ PALETTE_RIGHT_MAX_FRAC = 0.42
 PALETTE_MIN_TITLE = 48
 MIN_TITLE_ROOM = 10
 DETAIL_MIN_ROOM = 48
+LOAD_SLOT_SAMPLE = "999 MiB · 999%"
+LOAD_GAP = 2 * B.STEP
 TOP_FRAC = 7
 
 # Typography
@@ -111,7 +112,7 @@ TOGGLE_OFF_ALPHA = 0.20
 SUB_W, SUB_HALF_H, SUB_STROKE = 5, 4, 1.4
 SUB_TIP_INSET = 1
 SWATCH_R, SWATCH_STEP, SWATCH_MAX = 5, 14, 4
-STATE_OX, STATE_DOT_R, STATE_ADV = 4, 3.5, 16
+STATE_OX, STATE_ADV = 4, 16
 
 # Palette footer hints
 FOOT_LEFT = "↑↓ Move"
@@ -319,13 +320,8 @@ def _row_bg(base, dark, picked, pressed):
     return B.surface_bg(base, dark) if picked else base
 
 
-def _away_mark(pt, cx: float, cy: float, state: str, color: int) -> None:
-    if state == "error":
-        B.cross(pt, cx, cy, color)
-    elif state == "done":
-        pt.dot(cx, cy, AWAY_DONE_DOT_R, color)
-    else:
-        pt.dot(cx, cy, STATE_DOT_R, color)
+def _state_mark(pt, cx: float, cy: float, state: str, p, ink=None) -> None:
+    B.state_mark(pt, cx, cy, B.G.Row(0, "", "", state=state), p, ink)
 
 
 def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> None:
@@ -348,13 +344,13 @@ def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> 
         mw = min(pt.text_w(meta, B.T_META, family=B.UI, tnum=True), max_right)
         if right - left - mw - STATE_ADV - PALETTE_RIGHT_GAP >= PALETTE_MIN_TITLE:
             B._faded(pt, right - mw, y1, meta, B.T_META, state_ink, mw, family=B.UI, tnum=True)
-            _away_mark(pt, right - mw - AWAY_MARK_GAP - STATE_OX, y1, away_state, state_ink)
+            _state_mark(pt, right - mw - AWAY_MARK_GAP - STATE_OX, y1, away_state, p, state_ink)
             right -= mw + AWAY_MARK_GAP + STATE_ADV + PALETTE_RIGHT_GAP
         else:
-            _away_mark(pt, right - STATE_OX, y1, away_state, state_ink)
+            _state_mark(pt, right - STATE_OX, y1, away_state, p, state_ink)
             right -= STATE_ADV
     else:
-        _away_mark(pt, right - STATE_OX, y1, away_state, state_ink)
+        _state_mark(pt, right - STATE_OX, y1, away_state, p, state_ink)
         right -= STATE_ADV
     room = max(MIN_TITLE_ROOM, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=B.UI)
@@ -405,7 +401,7 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         _action_icon(pt, "float" if it["group"] == "Floating" else "folder", left + PALETTE_ICON_BOX / 2, cy, p.muted, row_bg)
         left += PALETTE_ICON_BOX + PALETTE_ICON_GAP
     if it.get("project_state") in ("limited", "waiting", "error", "working"):
-        B.state_mark(pt, right - STATE_OX, cy, B.G.Row(0, "", "", state=it["project_state"]), p)
+        _state_mark(pt, right - STATE_OX, cy, it["project_state"], p)
         right -= STATE_ADV
     meta = _palette_right_text(it, query)
     if meta:
@@ -415,7 +411,7 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
             B._faded(pt, right - mw, cy, meta, B.T_META, p.muted, mw, family=B.UI, tnum=True)
             right -= mw + PALETTE_RIGHT_GAP
     if it.get("state") == "error":
-        B.cross(pt, right - STATE_OX, cy, p.alert)          # beside the project: a failed tab reads without its colour
+        _state_mark(pt, right - STATE_OX, cy, "error", p)          # beside the project: a failed tab reads without its colour
         right -= STATE_ADV
     room = max(MIN_TITLE_ROOM, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=B.UI)
@@ -463,14 +459,19 @@ def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
         right = x - B.STEP
     state = {"warm": "waiting", "hot": "error"}.get(tone) if it["action"].get("op") in ("focus-tab", "jump") else None
     if state and it["group"] == "Tabs":
-        if state == "waiting":
-            pt.dot(right - STATE_OX, cy, STATE_DOT_R, p.accent)
-        else:
-            B.cross(pt, right - STATE_OX, cy, p.alert)
+        _state_mark(pt, right - STATE_OX, cy, state, p)
         right -= STATE_ADV
     family = dp.MONO_FONT if it.get("mono") else B.UI
     room = max(MIN_TITLE_ROOM, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=family)
+    if it.get("load"):
+        # A pane's memory and CPU: quiet, in a fixed-width slot so changing digits never shift the row, and only in free room.
+        w = pt.text_w(it["load"], T_PAGE_HINT, family=B.UI, tnum=True)
+        slot = max(w, pt.text_w(LOAD_SLOT_SAMPLE, T_PAGE_HINT, family=B.UI, tnum=True))
+        words = tw + (B.STEP + pt.text_w(it["detail"], B.T_META, family=B.UI) if it["detail"] and it["group"] == "Needs you" else 0)
+        if words + LOAD_GAP + slot <= room:
+            pt.text(right - w, cy, it["load"], T_PAGE_HINT, p.faint, family=B.UI, tnum=True)
+            room -= slot + LOAD_GAP
     if query and tw <= room:
         x = left
         for piece, hit in P.match_spans(it["title"], query):
@@ -549,9 +550,10 @@ def surface(pt, width: float, height: float) -> int:
 
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
-           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None) -> Card:
+           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None, said: str = "") -> Card:
     """The card for a pane of `pane_w` x `pane_h` device px. `palette=True` draws the 330 px command palette with 28 px rows,
-    plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px)."""
+    plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px).
+    `said` is what your Enter just did: it has the foot to itself."""
     s = scale
     palette = palette or menu
     head_h = PALETTE_HEAD_H if palette else HEAD_H
@@ -675,10 +677,11 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         _draw_palette_footer(pt, width, height, pal, keys, back)
     else:
         cy = height - foot / 2
+        keys = "" if said else keys
         kw = pt.text_w(keys, B.T_META, family=B.UI) if keys else 0
         if keys:
             pt.text(right - kw, cy, keys, B.T_META, pal.faint, family=B.UI)
-        help_ = shown[index].get("help") if 0 <= index < len(shown) else ""
+        help_ = said or (shown[index].get("help") if 0 <= index < len(shown) else "")
         if help_:
             B._faded(pt, left, cy, help_, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - left - kw - 2 * B.STEP), family=B.UI)
     x_px = _card_x(pane_w, W, int(round(MARGIN * s)), window_w, pane_x)

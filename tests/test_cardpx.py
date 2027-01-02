@@ -66,6 +66,13 @@ class PaletteMarksTest(unittest.TestCase):
 
 @unittest.skipIf(CP is None, "cairo/pango/rsvg not available")
 class CardTileRenderTest(unittest.TestCase):
+    def test_what_your_enter_did_has_the_foot_to_itself(self):
+        row = lambda help_: [dict(P._item("Answer", "Go to its pane", action={"op": "jump"}), help=help_)]              # noqa: E731
+        draw = lambda items, **kw: CP.render(items, "", 0, 0, dark_pal(), 900, 700, 1.0, title="web", **kw).png      # noqa: E731
+        said = "Claude uses it at once. No restart."
+        self.assertEqual(draw(row("only its pane can allow"), keys=said, said=said), draw(row(said)))
+        self.assertNotEqual(draw(row("only its pane can allow"), keys=said), draw(row(said)))
+
     def test_palette_and_activity_render_coloured_tiles_and_stacks(self):
         pal = dark_pal()
         tab_items = P.from_tabs([
@@ -130,13 +137,13 @@ class PaletteParityRenderTest(unittest.TestCase):
         for y0, y1, _idx in c2.hits:
             self.assertIn(y1 - y0, (int(28 * s), int(round(28 * s)), int(28 * s) + 1))
 
-    def test_a_failed_tab_shows_its_cross(self):
+    def test_a_failed_tab_shows_its_mark_and_never_a_cross(self):
         from unittest.mock import patch
         tab = {"id": 1, "title": "build", "cwd": "/code/api", "panes": 1, "marks": [""]}
-        for state, crosses in (("error", 1), ("", 0)):
-            with patch.object(CP.B, "cross", wraps=CP.B.cross) as cross:
+        for state, marks in (("error", 1), ("", 0)):
+            with patch.object(CP.B, "cross", wraps=CP.B.cross) as cross, patch.object(CP.B, "alert", wraps=CP.B.alert) as alert:
                 CP.render(P.build([dict(tab, state=state)], [], key_map={}), "", 0, 0, dark_pal(), 900, 700, 1.0, palette=True)
-            self.assertEqual(cross.call_count, crosses, state)
+            self.assertEqual((alert.call_count, cross.call_count), (marks, 0), state)
 
     def test_scale_for_uses_ui_scale(self):
         self.assertEqual(CP.scale_for(19, font_pt=10.5, display_scale=1.0), 1.0)

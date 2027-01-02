@@ -48,6 +48,20 @@ def _ended(window, panes: dict) -> str:
     return program(argv) if argv else ""
 
 
+def card(window) -> bool:
+    """A pager or a card of ours over a pane, or Ideas beside one: closing it takes nothing away."""
+    return getattr(window, "overlay_parent", None) is not None or ideas(window)
+
+
+def ideas(window) -> bool:
+    """The Ideas panel. It saves as you go, and a line still being typed when it ends."""
+    if not (getattr(window, "user_vars", None) or {}).get("kittymux_ideas_project"):
+        return False
+    from kittymux_board import is_board
+    from kittymux_cards import foreground
+    return is_board(foreground(window.child)[0])
+
+
 def check(windows, setting: str | None = None) -> tuple[dict, list]:
     """({window id (str): (state, its name)}, ids to ask about, the most urgent first) for the panes a close would take."""
     setting = setting or mode()
@@ -57,8 +71,9 @@ def check(windows, setting: str | None = None) -> tuple[dict, list]:
     import kittymux_ask
     import kittymux_closeguard as guard
     import kittymux_scan
+    import kittymux_undo
     from kittymux_cards import foreground
-    panes = [w for w in windows if not _rex(w)]
+    panes = [w for w in windows if not kittymux_undo.rex(w)]
     verdicts = guard.window_states(panes, closing=True)
     records, unread = kittymux_scan._panes(), getattr(sys.modules.get("_kittymux_scan_rt"), "unread", None) or ()
     out = {}
@@ -66,8 +81,8 @@ def check(windows, setting: str | None = None) -> tuple[dict, list]:
         key = str(w.id)
         state, agent = verdicts.get(key) or ("", "")
         name = kittymux_agents.product_label(agent) if agent else ""
-        if state not in guard.BUSY and getattr(w, "overlay_parent", None) is not None:
-            continue                              # a pager or a card over the pane: closing it takes nothing away
+        if state not in guard.BUSY and card(w):
+            continue
         if state not in guard.BUSY:
             command = [] if agent or w.at_prompt else foreground(w.child)[0]
             if agent:
@@ -87,8 +102,3 @@ def check(windows, setting: str | None = None) -> tuple[dict, list]:
         out = {str(w.id): ("nothing", "") for w in windows if getattr(w, "overlay_parent", None) is None}
     ids = [w.id for w in windows if str(w.id) in out]
     return out, sorted(ids, key=lambda i: ORDER.index(out[str(i)][0]))
-
-
-def _rex(window) -> bool:
-    uv = getattr(window, "user_vars", None) or {}
-    return bool(uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"))

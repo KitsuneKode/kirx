@@ -525,13 +525,22 @@ class PxbarPaddingTests(unittest.TestCase):
         last = {ln.split()[0]: ln.split(None, 1)[1] for ln in shaded}          # kitty's rule: a later line wins
         self.assertEqual((last["active_border_color"], last["inactive_border_color"], last["window_border_width"]), ("none", "#000000", "0"))
 
-    def test_the_outline_pipeline_carries_the_highlight_colour(self):
-        text = L.panefocus_pipeline_text(0x9AD98A)
-        self.assertIn("var float HL_R = 0.6039", text)
-        self.assertIn("shaders kittymux-panefocus", text)
-        d = tempfile.mkdtemp()
-        path = L.panefocus_pipeline(d, 0x9AD98A)
-        self.assertTrue(os.path.islink(os.path.join(os.path.dirname(path), "kittymux-panefocus.slang")))
+    def test_the_outline_has_the_same_ink_with_and_without_the_shader(self):
+        with open(os.path.join(L.SHADERS, "kittymux-panefocus.slang"), encoding="utf-8") as f:
+            self.assertIn(f"INK = {L.FOCUS_INK};", f.read())
+
+    def test_every_shader_runs_in_one_pass_over_the_window(self):
+        """Each pipeline, and each group in one, is another 16-bit copy of the whole window: 5 ms of every frame on a laptop's chip."""
+        with tempfile.TemporaryDirectory() as d:
+            for version in ((0, 50, 0), (0, 51, 1)):
+                lines = [ln for ln in L.gated_conf(version, d, slangc=True).splitlines() if ln.startswith("custom_shaders ")]
+                self.assertEqual([len(ln.split()) for ln in lines], [2], lines)
+        for name in ("kittymux-pxbar", "kittymux-pxbar-cards"):
+            with open(os.path.join(L.SHADERS, name + ".pipeline"), encoding="utf-8") as f:
+                words = [ln.split()[0] for ln in f if ln.strip() and not ln.startswith("#")]
+            self.assertEqual(words.count("startgroup"), 1, name)
+            self.assertNotIn("textures", words)             # a texture per window, as large as the largest window so far
+            self.assertNotIn("animation_start", words)      # a group that plays is a frame per tick
 
     def test_the_cursor_trail_is_opt_in_and_needs_kitty_0_37(self):
         d = tempfile.mkdtemp()

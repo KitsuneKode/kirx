@@ -113,6 +113,11 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     float4 box = d.active_window_geometry, room = d.central_area;
     float2 size = float2(d.viewport_size_pixels);
     float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
+    // A passive Preview preserves the real active window and its focus.
+    if (d.active_window_padding.x >= 2.0) {
+        float4 peek = round((d.active_window_padding - float4(2, 0, 0, 0)) * size.xyxy);
+        if (all(p >= peek.xy) && all(p < peek.zw)) return color;
+    }
     // Most of a window is settled here, in no read or one: the focused pane's cells, and the ground of the others, are not changed,
     // whether this picture has cards or not. Reads and arithmetic are what a laptop's GPU has least of, at 165 frames a second.
     float2 rim = min(t.pos - room.xy, room.xy + room.zw - t.pos) * size;
@@ -120,15 +125,16 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     if (min(rim.x, rim.y) > clearOf(size)) {
         // The active render rectangle contains only terminal cells (reshape
         // keeps the header, outline and padding outside it), or the floating
-        // reader. Neither is dimmed.
-        if (own) return color;
-        bool apart;
-        if (inside(t, size, p, (box.x + box.z * 0.5) * size.x, apart)) {
-            if (faint(d.background.rgb, color.rgb)) return color;
+        // reader. Neither is dimmed. Without cards the outline (kittymux-panefocus) is on the last pixels of a pane that has no padding.
+        float2 within = min(t.pos - box.xy, box.xy + box.zw - t.pos) * size;
+        if (min(within.x, within.y) > 6) return color;
+        bool away = max(-within.x, -within.y) > 120, apart;
+        if (!own && inside(t, size, p, (box.x + box.z * 0.5) * size.x, apart)) {
+            // Close to the focused pane this may be its outline, if the picture has no cards: then the row map is not one either.
+            if (faint(d.background.rgb, color.rgb)) { if (away || hasCards(t, size)) return color; }
             // Another pane's text. Nothing but cells is this far from the focused ones in the same pane. Not with a floating
             // reader, which tags the padding: that is rare and takes the long way.
-            if ((apart || any(max(box.xy - t.pos, t.pos - box.xy - box.zw) * size > 120)) &&
-                !reader(d) && hasCards(t, size))
+            else if ((apart || away) && !reader(d) && hasCards(t, size))
                 return float4(dimmed(d.background.rgb, color.rgb), color.a);
         }
     } else {

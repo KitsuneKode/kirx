@@ -96,6 +96,13 @@ class Painting(unittest.TestCase):
         self.assertEqual([[x for x in range(7) if data[y * stride + x]] for y in range(4)], [[], [2, 3, 4], [2, 3, 4], []])
         self.assertIn(data[stride + 2], (127, 128))
 
+    def test_a_canvas_says_what_it_draws_on(self):
+        """The header's marks and the slim rail are placed from the picture's own width."""
+        for surf in (dp.Surface(96, 5), dp.Coverage(64, 4)):
+            cr = dp.Canvas(surf)
+            cr.scale(1.33, 1.33)
+            self.assertEqual((cr.get_target().get_width(), cr.get_target().get_height()), (surf.get_width(), surf.get_height()))
+
     def test_only_shipped_artwork_is_parsed(self):
         from kittymux_logos import mark_data
         for folder in ("icons", "logos"):

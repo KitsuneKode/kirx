@@ -2,6 +2,7 @@ import os
 import sys
 import types
 import unittest
+from unittest import mock
 from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
@@ -115,7 +116,7 @@ def _load_palette():
         "kittens.tui.loop": dict(Loop=MagicMock(), MouseButton=types.SimpleNamespace(LEFT=1)),
         "kittens.tui.operations": dict(MouseTracking=types.SimpleNamespace(full=1), set_cursor_position=lambda *a: "", set_cursor_visible=lambda on: "", styled=lambda t, **kw: t),
         "kitty.fast_data_types": dict(wcswidth=len),
-        "kitty.key_encoding": dict(EventType=types.SimpleNamespace(RELEASE="release")),
+        "kitty.key_encoding": dict(EventType=types.SimpleNamespace(RELEASE="release", REPEAT="repeat")),
         "kitty.rgb": dict(Color=MagicMock()),
         "kitty.typing_compat": dict(BossType=object),
     }
@@ -156,7 +157,7 @@ class RequestFitTests(unittest.TestCase):
                 p.draw_screen()                                   # a plain redraw: nothing was typed or resized
                 s = CP.scale_for(25, font_pt=14.5, display_scale=scale)
                 self.assertEqual(self.drawn[-1], s)
-                self.assertEqual(req.call_args.args[1:], (CP.mono_columns(880 / s), CP.list_room(600 / s)))
+                self.assertEqual(req.call_args.args[1:3], (CP.mono_columns(880 / s), CP.list_room(600 / s)))
             calls = req.call_count
             p.draw_screen()
             self.assertEqual(req.call_count, calls)               # nothing moved: nothing is wrapped again
@@ -177,6 +178,24 @@ class RequestFitTests(unittest.TestCase):
             p._rebuild()
             p.draw_screen()
         self.assertEqual((p.px, len(cells), render.call_count), (False, 2, 1))
+
+
+class TextCardTests(unittest.TestCase):
+    def test_what_your_enter_did_is_shown_whole_and_not_lost_beside_the_rows_help(self):
+        import kittymux_theme as T
+        import kittymux_ui as U
+        pal = T.from_colors({"background": 0x1a1b26, "foreground": 0xc0caf5, "active_border_color": 0xbb9af7})
+        pk = _load_palette()
+        p, shown = pk.Palette("request", {"id": "1", "body": "run it", "pid": 1, "w": "1"}), []
+        p.px, p.pal, p.kit, p.items = False, pal, U.Kit(pal, len), [dict(pk.P._item("Answer", "Go to its pane", action={"op": "jump"}), help="help " * 20)]
+        p.shown, p.screen_size = p.items, types.SimpleNamespace(cols=100, rows=30)
+        p.write, p._ansi = shown.append, lambda line: "".join(s.text for s in line)
+        for note, there in (("Claude uses it at once. No restart.", True), ("", False)):
+            shown.clear()
+            p.note = note
+            p._draw_cells(pk.PG.PAGES["request"], note or "Esc Close", "")
+            self.assertEqual("No restart." in "".join(shown), there)
+            self.assertEqual("help help" in "".join(shown), not there)
 
 
 class FontSizeTests(unittest.TestCase):
@@ -861,7 +880,53 @@ class AboveTests(unittest.TestCase):
         ui.draw_screen = lambda: seen.append(ui.pressed)
         for kind in ("PRESS", "RELEASE"):
             ui.on_mouse_event(types.SimpleNamespace(type=types.SimpleNamespace(name=kind), buttons=1, pixel_x=60, pixel_y=20))
-        self.assertEqual(seen, [0, None])
+        self.assertEqual([bool(p) for p in seen], [True, False])
+
+    def asking(self, viewport=True):
+        """The request page with Allow on its fourth row, as its reader fills it; `held` is the record of the request that waits."""
+        mod = _load_palette()
+        ui = mod.Palette("request", {"pid": 4242, "w": "7", "agent": "claude", "kind": "permission", "body": "Allow Bash?"})
+        ui.viewport, ui.px, ui.rect, ui.hits = [800, 640, 1, 0, 0] if viewport else None, True, (0, 0, 208, 156), tuple((28 * i, 28 * i + 28, i) for i in range(5))
+        ui.draw_screen, ui._measure, ui._request_room, ui.quit_loop, picked = (lambda: None), (lambda: None), (lambda: (56, 99)), MagicMock(), []
+
+        def show(**held):
+            offer = {"agent": "claude", "request": {"id": "a" * 16, "what": "Run: make lint", "cwd": "/work", **held}, "menu": "", "reply": "", "state": "waiting"}
+            ui.data["request"] = {"offer": offer, "plan": None, "since": 0.0, "asked": True}
+            ui._rebuild()
+
+        def mouse(kind, row=3):
+            ui.on_mouse_event(types.SimpleNamespace(type=types.SimpleNamespace(name=kind), buttons=1, pixel_x=60, pixel_y=28 * row + 9, cell_x=60, cell_y=28 * row + 9))
+        patch = mock.patch.object(mod.AC, "choose", lambda card, action, state: picked.append(action) or True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        show()
+        self.assertEqual(ui.shown[3]["title"], "Allow")
+        return ui, show, mouse, picked
+
+    def test_a_press_holds_its_request_and_never_lands_on_another(self):
+        for viewport in (True, False):
+            for row in (2, 3, 4):                                 # its pane, Allow, Deny
+                for other in ({"id": "b" * 16, "what": "Run: make test"}, {"what": "Run: rm -rf /srv"}, {"cwd": "/srv"}):
+                    ui, show, mouse, picked = self.asking(viewport)
+                    mouse("PRESS", row)
+                    show(**other)
+                    mouse("RELEASE", row)
+                    self.assertEqual((picked, ui.quit_loop.called), ([], False), (viewport, row, other))
+                ui, show, mouse, picked = self.asking(viewport)
+                mouse("PRESS", row)
+                show()                                            # read again, and still the same
+                mouse("RELEASE", row)
+                self.assertEqual(len(picked), 1)
+
+    def test_a_key_held_down_picks_once(self):
+        ui, show, _mouse, picked = self.asking()
+        ui.cur.index, ui.moved = 3, True
+        ui.on_key_event(types.SimpleNamespace(type="press", key="ENTER", mods=0, text=""))
+        show(id="b" * 16, what="Run: make test")
+        ui.cur.index = 3
+        for _ in range(3):
+            ui.on_key_event(types.SimpleNamespace(type="repeat", key="ENTER", mods=0, text=""))
+        self.assertEqual([a["request"]["id"] for a in picked], ["a" * 16])
 
     def test_only_a_new_position_can_steer_the_pick(self):
         import kittymux_above as above

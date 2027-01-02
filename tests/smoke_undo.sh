@@ -20,7 +20,9 @@ for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep .1; done
 DISP=:$(cat "$T/display")
 rig=undo_rig
 if [[ ${1:-} == actions ]]; then rig=close_actions; fi
+if [[ ${1:-} == windows ]]; then rig=rail_windows; fi
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa \
-  LIBGL_ALWAYS_SOFTWARE=1 DISPLAY="$DISP" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent python3 "$HOME_DIR/tests/$rig.py" tree "$T" \
-  || { grep -Eh "Fatal Python|File .*\.py|Segmentation|Traceback|Error:" "$T"/*/log | tail -45; echo "FAIL: what was closed did not come back as it was, or did not end when it should"; exit 1; }
-echo "PASS: undo close brings the same program back to the same place, and ends what nobody wants back"
+  LIBGL_ALWAYS_SOFTWARE=1 DISPLAY="$DISP" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent python3 "$HOME_DIR/tests/$rig.py" tree "$T" "${@:2}" \
+  || { grep -Eh "Fatal Python|File .*\.py|Segmentation|Traceback|Error:" "$T"/*/log | tail -45; echo "FAIL: $rig"; exit 1; }
+if [[ $rig == rail_windows ]]; then echo "PASS: every window's rail fits it, whatever the others' fonts"
+else echo "PASS: undo close brings the same program back to the same place, and ends what nobody wants back"; fi

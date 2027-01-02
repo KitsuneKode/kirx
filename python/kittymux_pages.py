@@ -3,14 +3,17 @@
 off) and `help` (one line shown at the foot while the row is picked)."""
 from __future__ import annotations
 
+import json
 import time
 from typing import NamedTuple
 
 import kittymux_agents
 import kittymux_answer
+import kittymux_inbox
 import kittymux_meters as M
 import kittymux_palette as P
 import kittymux_place
+import kittymux_reply
 import kittymux_switches as SW
 from kittymux_modal import ALIAS  # noqa: F401 (the card reads it here)
 
@@ -29,6 +32,8 @@ PAGES = {
     "palette": Page("", "Search tabs, agents and actions", ""),
     "activity": Page("Activity", "Search", "Enter goes there", "No agent is running."),
     "request": Page("Request", "", "", "This request is gone."),
+    "answers": Page("Allow and deny from here", "", "", "Nothing to change."),
+    "reply": Page("Reply", "", "Enter puts it in the prompt. You send it there.", "Type your reply."),
     "usage": Page("Usage", "Search", "", "No usage data yet."),
     "settings": Page("Settings", "Search", "Enter switches it"),
     "keys": Page("Keys", "Search", ""),
@@ -102,19 +107,62 @@ def usage(data, now: float | None = None) -> list:
     return out
 
 
-def request(ev: dict, width: int = 56, room: int = 99) -> list:
-    """One agent's whole request, then what you can do about it. Opening its pane is first: an answer is never one key away, and
-    none is offered when the request does not fit `room` rows, so you never allow what you could not see."""
-    lines = kittymux_answer.request_lines(str(ev.get("body") or ev.get("title") or ""), width, P.wide)
-    out = [dict(P._item("", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True) for more, line in lines]      # as drawn: not one space changes
-    go = {"op": "jump", "pid": int(ev.get("pid") or 0), "w": str(ev.get("w") or ""), "ack": str(ev.get("id") or "")}
-    out.append(P._item("Answer", "Go to its pane", "", action=go))
-    if kittymux_answer.can_allow_deny(ev) and len(out) + 2 <= room:
-        out.append(P._item("Answer", "Allow", "", action={"op": "answer", "how": "allow"}))
-        out.append(P._item("Answer", "Deny", "", action={"op": "answer", "how": "deny"}))
-    else:
-        out[-1]["help"] = kittymux_answer.jump_only_reason(ev)
+def _lines(text, width) -> list:
+    """Words as they are, wrapped: [(continued, text)] as rows that do nothing when picked."""
+    return [dict(P._item("", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True) for more, line in kittymux_answer.request_lines(text, width, P.wide)]
+
+
+def _row(title, action, help_="") -> dict:
+    return dict(P._item("Answer", title, "", action=action), help=help_)
+
+
+def request(ev: dict, width: int = 56, room: int = 99, offer: dict | None = None, plan: dict | None = None) -> list:
+    """One agent and what you can do about it from here (`offer`: kittymux_requests.offer, `plan`: kirx hooks --for). Opening its pane is first: an
+    answer is never one key away. Allow and Deny stand under the whole request that a hook holds. Under words read off a screen only Deny does, and only while the
+    screen still shows that very request."""
+    offer = offer or {}
+    held, who = offer.get("request"), kittymux_reply.name(offer.get("agent") or ev.get("agent") or "")
+    out = _lines(held["what"] + "\nin " + held["cwd"] if held else str(ev.get("body") or ev.get("title") or ""), width)
+    out = [it for it in out if it["title"].strip() or len(out) > 1]
+    first = _row("Go to its pane", {k: v for k, v in kittymux_inbox.action(ev).items() if v}, kittymux_answer.jump_only_reason(ev))
+    out.append(first)
+    if held and len(out) + 2 <= room:
+        out += [_row(how.capitalize(), {"op": "answer", "how": how, "request": held}, f"Goes to {who}'s permission hook") for how in ("allow", "deny")]
+    elif held:
+        first["help"] = "This request is too long for the card: open its pane to answer"
+    if offer.get("menu") and offer.get("menu_fp") == ev.get("prompt_fp") and kittymux_answer.event_expect(ev) and ev.get("body") and len(out) < room:
+        out.append(_row("Deny", {"op": "answer", "how": "deny", "id": offer["menu"]}, f"Presses Escape in {who}'s menu. That cancels, and never allows"))
+    if plan and plan.get("state") == "off" and not plan.get("declined"):
+        first["help"] = f"{who} has no permission hook, so only its pane can allow"
+        out.append(_row("Allow and deny from here", {"op": "answers"}, f"Needs a hook in {who}'s settings. Shows the change first"))
+    elif plan and plan.get("state") == "on":
+        first["help"] = "This one was asked in the pane, so only the pane can allow it"
+    elif plan and plan.get("state") == "blocked":
+        first["help"] = f"No permission hook: {plan.get('why')}"
+    elif offer.get("reply"):
+        out.append(_row("Reply", {"op": "reply"}, f"Puts your words in {who}'s prompt. You send them there"))
+    elif offer.get("state") in ("idle", "done") and offer["agent"] not in kittymux_reply.PROMPTS:
+        first["help"] = f"Reply there: kirX does not know {who}'s prompt"
     return out
+
+
+def answers(plan: dict, width: int = 56) -> list:
+    """The one question before an agent's settings are touched: which file, what happens to it, and when it works."""
+    who = kittymux_reply.name(plan["agent"])
+    if plan.get("lines"):
+        why = _lines(f"{plan['why'][:1].upper()}{plan['why'][1:]}.\nThis is copied. Add it to the file yourself:\n{plan['file']}", width)
+        return [dict(it, mono=False) for it in why] + _lines(json.dumps(json.loads(plan["lines"])), width)
+    out = _lines(f"Adds kirX's permission hook to {who}'s settings:\n{plan['file']}\n"
+                 + ("A backup is kept beside it.\n" if plan["exists"] else "The file is new.\n") + plan["starts"], width)
+    for it in out:
+        it["mono"] = False
+    return out + [_row("Add the hook", {"op": "hook", "do": "--install", "file": plan["file"], "was": plan["was"]}, f"While you are in another pane, {who} waits for your answer here"),
+                  _row("Not now", {"op": "hook", "do": "--no"}, "The card will not offer it again")]
+
+
+def reply(text: str, width: int = 56) -> list:
+    """What you have typed so far, whole, with the caret after it."""
+    return _lines(text + "▏", width) if text else []
 
 
 def settings(sdir: str | None = None, env=None, asking: str = "") -> list:

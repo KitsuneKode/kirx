@@ -144,6 +144,9 @@ class Canvas:
 
     _STATE = ("_ox", "_oy", "_k", "_rgba", "_picture", "_width", "_cap", "_join", "_op", "_rect", "_shape", "_clip", "_clip_n")
 
+    def get_target(self) -> Surface:
+        return self._surf
+
     def save(self):
         self._stack.append([getattr(self, name) for name in self._STATE])
 

@@ -34,6 +34,17 @@ class PromptFormTests(unittest.TestCase):
         self.assertEqual(a("agy"), ["--prompt-interactive", "fix the login bug"])
         self.assertIsNone(a("nosuchagent"))                                          # never guessed
 
+    def test_the_task_is_handed_over_by_name_in_each_clis_documented_way(self):
+        a = lambda agent: L.task_args(self.FORMS, agent, ".kirx/task.md")        # noqa: E731
+        said = "Read .kirx/task.md in this folder and carry out the task in it."
+        self.assertEqual(a("claude"), ["Carry out the task in @.kirx/task.md"])
+        self.assertEqual(a("devin"), ["--prompt-file", ".kirx/task.md"])
+        self.assertEqual(a("opencode"), ["--prompt", said])
+        for agent in ("codex", "cursor-agent", "grok", "droid"):
+            self.assertEqual(a(agent), [said])
+        self.assertIsNone(a("agy"))                                                  # put in its prompt instead
+        self.assertIsNone(a("nosuchagent"))
+
     def test_unusable_prompts_are_refused_and_shell_text_is_just_text(self):
         for bad in ("", "   ", None, 5, "-x --stdin", "- a bullet", "a" * (L.PROMPT_MAX + 1), "has\0nul"):
             self.assertIsNone(L.validate_prompt(bad), repr(bad)[:30])
@@ -78,6 +89,35 @@ class GitCase(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.t, ignore_errors=True)
+
+
+class HandOverTests(GitCase):
+    def test_the_task_is_private_in_the_worktree_and_git_does_not_see_it(self):
+        (it,), err = F.create(self.repo, "t", self.base, ["claude"])
+        self.assertIsNone(err)
+        self.assertTrue(F.hand_over(it["path"], "fix `it`\nall"))
+        path = os.path.join(it["path"], F.TASK_FILE)
+        with open(path) as f:
+            self.assertEqual(f.read(), "fix `it`\nall\n")
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=it["path"], capture_output=True, text=True).stdout, "")
+        sh(["git", "add", "-A"], it["path"])
+        self.assertEqual(subprocess.run(["git", "diff", "--cached", "--name-only"], cwd=it["path"], capture_output=True, text=True).stdout, "")
+        self.assertEqual(F.remove(self.repo, [it], name="t"), ["removed claude (t-claude)"])
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_projects_own_folder_is_never_touched_and_a_failed_write_leaves_nothing(self):
+        os.mkdir(os.path.join(self.repo, ".kirx"))
+        with open(os.path.join(self.repo, ".kirx", "notes"), "w") as f:
+            f.write("theirs")
+        sh(["git", "add", ".kirx"], self.repo)
+        sh(GIT + ["commit", "-qm", "theirs"], self.repo)
+        (it,), _ = F.create(self.repo, "t", F.resolve_base(self.repo, None), ["claude"])
+        self.assertFalse(F.hand_over(it["path"], "mine"))
+        self.assertEqual(os.listdir(os.path.join(it["path"], ".kirx")), ["notes"])
+        (other,), _ = F.create(self.repo, "u", self.base, ["claude"])
+        self.assertFalse(F.hand_over(other["path"], "not \ud800 text"))
+        self.assertFalse(os.path.exists(os.path.join(other["path"], ".kirx")))
 
 
 class CreateTests(GitCase):
@@ -161,7 +201,7 @@ class CompareAndCleanTests(GitCase):
 
     def test_compare_reports_each_agents_work_committed_or_not_relative_to_the_base(self):
         made, _ = F.create(self.repo, "fix", self.base, ["claude", "codex", "devin"])
-        F.save(self.state, "fix", self.repo, self.base, "do the thing", made)
+        F.save(self.state, "fix", self.repo, self.base, made)
         with open(os.path.join(made[0]["path"], "a.txt"), "a") as f:
             f.write("x\ny\n")                                                              # claude: uncommitted +2
         with open(os.path.join(made[1]["path"], "new.py"), "w") as f:
@@ -175,7 +215,7 @@ class CompareAndCleanTests(GitCase):
 
     def test_a_missing_worktree_is_reported_not_crashed_on(self):
         made, _ = F.create(self.repo, "fix", self.base, ["claude"])
-        F.save(self.state, "fix", self.repo, self.base, "p", made)
+        F.save(self.state, "fix", self.repo, self.base, made)
         shutil.rmtree(made[0]["path"])
         row = F.compare(self.state, F.load(self.state)["fix"])[0]
         self.assertEqual((row["exists"], row["summary"]), (False, None))
@@ -197,7 +237,7 @@ class CompareAndCleanTests(GitCase):
         items, _ = F.create(self.repo, "fix", self.base, ["claude", "codex"])
         for it in items:
             sh(GIT + ["commit", "--allow-empty", "-qm", it["agent"]], it["path"])
-        F.save(self.state, "fix", self.repo, self.base, "task", items)
+        F.save(self.state, "fix", self.repo, self.base, items)
         cmd = [sys.executable, os.path.join(ROOT, "bin", "kittymux"), "fanout", "clean", "fix", "--yes"]
         env = dict(os.environ, KITTYMUX_STATE=self.state)
         result = subprocess.run(cmd, capture_output=True, text=True, env=env)
@@ -259,7 +299,7 @@ class CompareAndCleanTests(GitCase):
 
     def test_the_record_is_private_bounded_and_a_corrupt_file_is_empty(self):
         for i in range(60):
-            F.save(self.state, f"n{i}", self.repo, self.base, "p", [], now=1000.0 + i)
+            F.save(self.state, f"n{i}", self.repo, self.base, [], now=1000.0 + i)
         self.assertEqual(len(F.load(self.state)), F.KEEP)
         self.assertEqual(oct(os.stat(F._path(self.state)).st_mode & 0o777), "0o600")
         F.forget(self.state, "n59")

@@ -12,11 +12,13 @@ import os
 import re
 import unicodedata
 
+import kittymux_inbox
+
 # the order agents are offered to spawn, and the names people type
 SPAWN_ORDER = ["claude", "codex", "devin", "cursor-agent", "opencode", "agy", "grok", "droid", "gemini", "amp"]
 ALIASES = {"cursor": "cursor-agent", "antigravity": "agy", "c": "claude", "x": "codex", "d": "devin", "u": "cursor-agent", "o": "opencode", "a": "agy", "g": "grok"}
 _AGENT_NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
-STATE_GLYPH = {"limited": "⊘", "waiting": "◆", "error": "✕", "working": "◐", "done": "✓", "idle": "·", "": "·"}
+STATE_GLYPH = {"limited": "⊘", "waiting": "◆", "error": "!", "working": "◐", "done": "✓", "idle": "·", "": "·"}
 STATE_RANK = {"limited": 0, "waiting": 1, "error": 2, "done": 3, "working": 4, "idle": 5, "": 6}
 
 
@@ -132,6 +134,17 @@ def prompt_args(forms: dict, agent: str, prompt: str) -> list[str] | None:
     return [flag, prompt] if re.fullmatch(r"--[a-z][a-z-]{0,30}", flag) else None
 
 
+def task_args(forms: dict, agent: str, file: str) -> list[str] | None:
+    """The arguments that start `agent` on the task in `file` (a name in its own folder, so it needs no permission to read it), or None when the task has
+    to be put in its prompt. Never the task itself: a command line can be read with `ps` for as long as the agent runs."""
+    how = str((forms.get(agent) or {}).get("task") or "")
+    if how == "type":
+        return None
+    if re.fullmatch(r"--[a-z][a-z-]{0,30}", how):
+        return [how, file]
+    return prompt_args(forms, agent, f"Carry out the task in @{file}" if how == "@" else f"Read {file} in this folder and carry out the task in it.")
+
+
 # ── the rows ──────────────────────────────────────────────────────────────────
 def clean_text(value, limit: int = 120) -> str:
     """Text from a terminal (a window title, an agent's message, a path) made safe to put in ONE line of a menu. Any program can set a window title with an escape
@@ -183,7 +196,7 @@ def build_rows(events: list[dict], windows: list[dict], closed: list[dict], inst
         glyph = "◆" if e.get("severity") == "needs-you" else "✓"
         body = clean_text(e.get("body") or e.get("title") or "", 70)
         rows.append({"kind": "event", "agent": e.get("agent", ""), "tone": "urgent" if e.get("severity") == "needs-you" else "",
-                     "event": e.get("id"), "action": {"op": "jump", "pid": e.get("pid"), "w": e.get("w"), "ack": e.get("id")},
+                     "event": e.get("id"), "action": kittymux_inbox.action(e),
                      "text": f"{glyph}  {clean_text(e.get('agent', 'agent'), 24)}  {clean_text(w.get('tab') or e.get('tab') or '', 60)} — {body}   {_age(now - float(e.get('t', now)))}"
                              + delta(w) + flag(e.get("agent", ""), w.get("argv", []))})
     for w in sorted(windows, key=lambda w: (not w.get("pinned"), STATE_RANK.get(w.get("state", ""), 9), w.get("tab", ""))):
@@ -214,6 +227,8 @@ def build_rows(events: list[dict], windows: list[dict], closed: list[dict], inst
         bits = [f"closed {_age(now - float(c.get('last', now)))} ago"]
         if c.get("turns"):
             bits.append(f"{c['turns']} runs")
+        if c.get("blocked"):
+            bits.append(f"opens a shell: {clean_text(c['blocked'], 24)} held a secret")
         rows.append({"kind": "closed", "agent": c.get("agent", ""), "tone": "", "jkey": c.get("key"), "pinned": life == "pinned", "settled": life == "settled",
                      "action": {"op": "reopen", "key": c.get("key")},
                      "text": f"{'★' if life == 'pinned' else '↺'}  {clean_text(c.get('agent', 'agent'), 24)}  {clean_text(c.get('tab') or '', 60)}   {_short(c.get('cwd', ''), home)}   {' · '.join(bits)}"

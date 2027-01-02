@@ -91,6 +91,64 @@ def os_windows():
             print(f"ok  OS window closed cleanly (last={wid == '1'}, kept={keep})", flush=True)
 
 
+def put_away(k):
+    """A worktree goes to the Trash while a tab you just closed still works in it: asked by name, and only that program ends."""
+    import pty
+    data, repo, tree = R.home / "data", R.home / "repo", R.home / "lake"
+    env = {**k["env"], "XDG_DATA_HOME": str(data), "GIT_CONFIG_GLOBAL": "/dev/null", "KITTY_LISTEN_ON": k["sock"], "KITTY_PID": str(k["proc"].pid), "KITTY_WINDOW_ID": "1"}
+    for args in (["init", "-q", str(repo)], ["-C", str(repo), "-c", "user.name=Tester", "-c", "user.email=test@example.invalid", "commit", "-qm", "x", "--allow-empty"],
+                 ["-C", str(repo), "worktree", "add", "-q", str(tree)]):
+        subprocess.run(["git", *args], env=env, check=True)
+    command = [str(ROOT / "bin/kirx"), "worktree", "put-away", str(tree)]
+    subprocess.run([command[0], "board", "ideas"], cwd=tree, env=env, check=True)
+    close(k, "window", next(w["id"] for o in ls(k) for t in o["tabs"] for w in t["windows"] if w["title"] == "Ideas"))      # saves as it goes: never named below
+    here = rc(k, "launch", "--type=tab", "--tab-title", "lake", "--cwd", str(tree), "sleep", "600")
+    other = rc(k, "launch", "--location=vsplit", "--cwd", "/", "sleep", "601")
+    pids = [pid_of(k, here), pid_of(k, other)]
+    close(k, "tab", here)
+    got = subprocess.run([*command, "--yes"], cwd=repo, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    assert got.returncode == 1 and " sleep in a tab you just closed is running there" in got.stderr and "," not in got.stderr.split(" is running")[0] and tree.exists() and runs(pids[0]), got
+    master, slave = pty.openpty()
+    said = R.home / "asked"
+    with said.open("w") as out:
+        asking = subprocess.Popen(command, cwd=repo, env=env, stdin=slave, stdout=out, stderr=out)
+    until("no question", lambda: "Type y or yes" in said.read_text())
+    os.write(master, b"yes\n")
+    assert asking.wait(10) == 0 and "sleep in a tab you just closed" in said.read_text(), said.read_text()
+    gone(time.monotonic(), pids[:1], "the program in the folder", 3)
+    assert not tree.exists() and (data / "Trash/files/lake/.git").exists() and runs(pids[1]), said.read_text()
+    undo(k, other)
+    assert pid_of(k, other) == pids[1]
+    gone(R.close(k, other), pids[1:], "fixture removed", 3)
+    probe(k, "expire")
+    until("Ideas is still kept", lambda: not probe(k)["kept"] and not probe(k)["ending"])
+    for fd in (master, slave):
+        os.close(fd)
+    print("ok  put away a worktree: a program in a tab you just closed is asked about, and only that one ends", flush=True)
+
+
+def hover_card():
+    """Quit, and a closed OS window, while the compact bar's hover card is open. kitty once crashed on every one of these."""
+    from subprocess import check_output, run
+    if b"0.51.1" not in check_output(["kitty", "--version"]):
+        return                                   # no hover card there
+    for how in ("quit", "close_os_window"):
+        k = R.start(f"peek-{how}", True, "tab_bar_edge left\ntab_bar_min_tabs 1\n", {"KITTYMUX_PXBAR": "on"})
+        rc(k, "launch", "--type=tab", "--keep-focus", "sleep", "600")       # one tab alone may have no bar
+        until("no sidebar under the card", lambda: probe(k)["drawn"])
+        probe(k, "compact")
+        xid = str(ls(k)[0]["platform_window_id"])
+        run(["xdotool", "windowfocus", "--sync", xid], check=True)
+
+        def rest(x=iter(range(16, 40))):         # a config still loading puts a card away: move a little and wait again
+            run(["xdotool", "mousemove", "--window", xid, str(next(x)), "62", "sleep", ".5"], check=True)
+            return probe(k)["peek"] == 1
+        until("no hover card", rest)
+        rc(k, "action", how)
+        R.clean_exit(k["proc"])
+        print(f"ok  {how} with a hover card open", flush=True)
+
+
 def main():
     k = R.start("kirx", True, "tab_bar_edge left\ntab_bar_min_tabs 1\n", {"KITTYMUX_PXBAR": "on"})
     (k["state"] / "closeguard-off").touch()                # the questions have a rig of their own (smoke_ask)
@@ -168,6 +226,8 @@ def main():
     assert [t for _i, t, _w in tabs(k)] == order and [pid_of(k, w) for w in (a, b, c)] == pids
     assert not file.exists() and cli(k).returncode == 1
     print("ok  a tab: the same programs, the same position, name and panes, also over a reload, by `kirx undo`", flush=True)
+
+    put_away(k)
 
     # the row at the foot of the sidebar, with a real click
     drawn = until("no sidebar", lambda: probe(k)["drawn"], 5)
@@ -272,6 +332,7 @@ def main():
     assert not bad, (R.home / "kirx/log").read_text()[-3000:]
     _ = first, last
     os_windows()
+    hover_card()
 
 
 if __name__ == "__main__":

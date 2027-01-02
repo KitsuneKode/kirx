@@ -13,13 +13,13 @@ from .common import OK, c
 from .sockets import _inbox_socket, _wm_run
 
 
-_GLYPH = {"needs-you": "!", "warn": "⊘", "info": "·"}
+_GLYPH = {"needs-you": "●", "warn": "⊘", "info": "·"}
 
 
 def format_event(ev: dict, now: float, width: int = 110) -> str:
-    """One inbox line: `! 12:03  claude  permission   <tab>  <what it said>  [agent+screen]`."""
+    """One inbox line: `● 12:03  claude  permission   <tab>  <what it said>  [agent+screen]`."""
     clock = time.strftime("%H:%M", time.localtime(float(ev.get("t", 0))))
-    mark = _GLYPH.get(ev.get("severity", "info"), "·") if ev.get("status") == "unread" else " "
+    mark = ({"error": "!", "done": "✓"}.get(ev.get("kind")) or _GLYPH.get(ev.get("severity", "info"), "·")) if ev.get("status") == "unread" else " "
     extra = ""
     if ev.get("kind") == "limit" and ev.get("reset_at"):
         left = max(0, int(ev["reset_at"] - now))
@@ -35,13 +35,16 @@ def format_event(ev: dict, now: float, width: int = 110) -> str:
 
 def inbox_jump(ev: dict) -> int:
     """Focus the window an event is about (kitty remote control, then the window manager), and mark that window's events read."""
+    if isinstance(ev.get("rex"), dict):
+        from .actions import open_far
+        return open_far(ev["rex"]["server"], ev["rex"]["session"], notice=ev["id"])
     sock = _inbox_socket(ev.get("pid"))
     if sock is None or not str(ev.get("w", "")).isdigit():
         print("kirx inbox: that kitty is no longer running (or has no control socket)", file=sys.stderr)
         return 1
     # kitty focuses the window (and its tab), then the compositor gets THAT OS window: one kitty often has several, on
     # other workspaces, and `focuswindow pid:` took whichever Hyprland listed first (kittymux_wmfocus).
-    if not kittymux_wmfocus.focus(sock, ev["w"], ev.get("pid"), run=_wm_run):
+    if not kittymux_wmfocus.focus(sock, ev["w"], ev.get("pid"), run=_wm_run, reveal=True):
         print("kirx inbox: that window is gone, or its OS window could not be raised", file=sys.stderr)
         return 1
     kittymux_inbox.ack(kittymux_layout.state_dir(), time.time(), window=ev["w"], pid=ev.get("pid"))

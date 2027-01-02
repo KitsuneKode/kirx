@@ -59,13 +59,14 @@ def _can_ask_inline(boss, ids) -> bool:
 
 
 def _rex_undoable_close_many(windows) -> None:
-    """Snapshot prompt evidence in kitty, then check the actual jobs off the main thread."""
+    """Snapshot prompt evidence in kitty, then check the actual jobs off the main thread. Nothing of another machine is ever ended."""
     try:
+        import kittymux_undo
         by_server: dict[str | None, list[tuple[str, str]]] = {}
         states = _states(windows)
         for window in windows:
             state, agent = states.get(str(window.id), ("", ""))
-            if not getattr(window, "at_prompt", False) or agent or state not in ("", "idle"):
+            if kittymux_undo.elsewhere(window) or not getattr(window, "at_prompt", False) or agent or state not in ("", "idle"):
                 continue
             uv = getattr(window, "user_vars", None) or {}
             sid = str(uv.get("kittymux_rex_session") or "")
@@ -109,19 +110,14 @@ def _rex_undoable_close_many(windows) -> None:
         pass
 
 
-def _is_rex_pane(window) -> bool:
-    uv = getattr(window, "user_vars", None) or {}
-    return bool(uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"))
-
-
 def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
     """Close as kitty's own action would. `answered`: the user already said yes to our question, so kitty does not ask again."""
+    import kittymux_undo
     if what == "tab" and tab is not None:
         wins = list(tab)
-        local = [w for w in wins if not _is_rex_pane(w)]
+        local = [w for w in wins if not kittymux_undo.rex(w)]
         if len(local) == len(wins):
             if answered:
-                import kittymux_undo
                 kittymux_undo.close_tab(boss, tab)
             else:
                 boss.close_tab(tab)
@@ -129,8 +125,8 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
 
         def finish(ok, *_):
             if ok:
-                _rex_undoable_close_many([w for w in wins if _is_rex_pane(w)])
-                boss.close_tab_no_confirm(tab)
+                _rex_undoable_close_many([w for w in wins if kittymux_undo.rex(w)])
+                kittymux_undo.close_tab(boss, tab)
 
         if local and not answered:
             # Apply kitty's threshold only to the panes that will actually stop.
@@ -150,13 +146,12 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
                 boss.confirm(Ask(f"Close this tab and stop {len(local)} local pane(s)?", *said, tab=tab.id), finish, window=window, title="Close tab?")
                 return
         finish(True)
-    elif _is_rex_pane(window):
+    elif kittymux_undo.rex(window):
         _rex_undoable_close_many([window])
-        boss.mark_window_for_close(window)
+        kittymux_undo.close_pane(boss, window)
     elif confirm and not answered:
         boss.close_window_with_confirmation()
     else:
-        import kittymux_undo
         kittymux_undo.close_pane(boss, window)
 
 

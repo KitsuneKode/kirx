@@ -32,9 +32,9 @@ export XDG_RUNTIME_DIR=$RUN KITTYMUX_SOCKET_DIRS=$RUN KITTYMUX_LEGACY_SOCKET_DIR
 export KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_REX_ENDPOINT=unix://$RUN/no-server KITTYMUX_PANETITLE_DUMP=1
 export LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa LP_NUM_THREADS=2
 server=http://192.0.2.2:8010
-xp="" kp="" rp="" busy="" dp="" decoy=""
+xp="" kp="" rp="" busy="" dp="" decoy="" relay=""
 cleanup() {
-    for p in "$dp" "$decoy" "$kp" "$rp" "$xp" "$busy"; do
+    for p in "$relay" "$dp" "$decoy" "$kp" "$rp" "$xp" "$busy"; do
         if [ -n "$p" ]; then kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; fi
     done
 }
@@ -66,6 +66,25 @@ ip link set there netns "$rp"
 R() { rex --autostart=false -S "$server" "$@"; }
 ready() { R ls --json >/dev/null; }
 wait_for ready
+# Model the local end of an existing tunnel. Both sides live in isolated
+# namespaces. Only the transport test fixture can reach the far end.
+python3 - <<'PYRELAY' >"$T/relay.log" 2>&1 & relay=$!
+import asyncio
+async def pump(reader, writer):
+    try:
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    finally:
+        writer.close()
+async def relay(reader, writer):
+    peer, target = await asyncio.open_connection("192.0.2.2", 8010)
+    await asyncio.gather(pump(reader, target), pump(peer, writer))
+async def main():
+    server = await asyncio.start_server(relay, "127.0.0.1", 8010)
+    await server.serve_forever()
+asyncio.run(main())
+PYRELAY
 cat >"$T/web" <<'PY'
 import http.server, sys
 class Web(http.server.BaseHTTPRequestHandler):
@@ -169,7 +188,7 @@ kitty -o linux_display_server=x11 --class kmx-ports sh -c 'echo http://localhost
 sock=unix:$RUN/mykitty-$kp
 K() { kitty @ --to "$sock" "$@"; }
 wait_for test -S "${sock#unix:}"
-wid=$(xdotool search --sync --onlyvisible --class kmx-ports | head -1)
+wid=$(timeout 20 xdotool search --sync --onlyvisible --class kmx-ports | head -1) && [ -n "$wid" ] || fail "kitty opened no window"
 xdotool windowsize "$wid" 1040 650 windowfocus "$wid"
 shot() {
     [ -n "$OUT" ] || return 0
@@ -198,7 +217,7 @@ click() {
     fi
 }
 attach() {
-    KITTY_LISTEN_ON="$sock" KITTY_WINDOW_ID=1 "$ROOT/bin/kirx" rex open web -S "${1:-$server}" --tab >/dev/null
+    KITTY_LISTEN_ON="$sock" KITTY_WINDOW_ID=1 "$ROOT/bin/kirx" rex open web -S "${1:-tunnel://127.0.0.1:8010}" --tab >/dev/null
     wait_for has_link
     sleep .35
     K ls | python3 "$ROOT/tests/check_rexattach.py"

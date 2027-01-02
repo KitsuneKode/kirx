@@ -110,7 +110,7 @@ class ServerTests(unittest.TestCase):
 
     def active_hook(self):
         (self.root / "asks").mkdir(exist_ok=True)
-        active = dict(version=2, id=PIN, key=KEY, at=time.time()-1, until=time.time()+40,
+        active = dict(version=mcp.requests.VERSION, secret="ab" * 32, hook_pid=os.getpid(), id=PIN, key=KEY, at=time.time()-1, until=time.time()+40,
                       what="Run: make", tool="Bash", cwd="/work", agent="claude")
         self.write("asks/"+KEY, **active)
         return active
@@ -121,7 +121,7 @@ class ServerTests(unittest.TestCase):
         with patch.object(mcp, "pane_text", return_value="Please approve my request"):
             self.call("read_pane", key=KEY)
         event = self.call("inbox")["events"][0]
-        for binding in (dict(prompt_id=event["prompt_id"]), dict(request_id=PIN)):
+        for binding in (dict(prompt_id=PIN+":80"), dict(request_id=PIN)):
             args = dict(key=event["key"], decision="allow", **binding)
             result = mcp.handle(request("tools/call", name="kirx_answer", arguments=args))["result"]
             self.assertTrue(result["isError"])
@@ -137,19 +137,31 @@ class ServerTests(unittest.TestCase):
         self.assertIn("kirx_answer", {t["name"] for t in mcp.handle(request("tools/list"))["result"]["tools"]})
         self.run_cmd.return_value.returncode = 1
         for decision in ("allow", "deny"):
-            for binding in (dict(prompt_id=PIN+":80"), dict(request_id=PIN)):
-                self.refused("answer", key=KEY, decision=decision, **binding)
-                cmd = self.run_cmd.call_args
-                self.assertEqual(cmd.args[0][0], "/usr/bin/zenity")
-                self.assertIn("--checkbox", cmd.args[0])
-                self.assertIn(decision, cmd.args[0][cmd.args[0].index("--checkbox")+1])
-                self.assertIn(KEY, cmd.kwargs["input"].decode())
-                self.assertIn("Run: make" if "request_id" in binding else EVENT["body"], cmd.kwargs["input"].decode())
-        self.assertEqual(self.run_cmd.call_count, 4)
+            self.refused("answer", key=KEY, decision=decision, request_id=PIN)
+            cmd = self.run_cmd.call_args
+            self.assertEqual(cmd.args[0][0], "/usr/bin/zenity")
+            self.assertIn("--checkbox", cmd.args[0])
+            self.assertIn(decision, cmd.args[0][cmd.args[0].index("--checkbox")+1])
+            self.assertIn(KEY, cmd.kwargs["input"].decode())
+            self.assertIn("Run: make", cmd.kwargs["input"].decode())
+        self.assertEqual(self.run_cmd.call_count, 2)
         for exc in (FileNotFoundError(), subprocess.TimeoutExpired("zenity", 30)):
             self.run_cmd.side_effect = exc
             self.refused("answer", key=KEY, decision="allow", request_id=PIN)
         self.assertFalse((self.root / "asks" / (KEY + ".answer")).exists())
+
+    def test_symlinked_request_and_dead_hook_are_refused_before_confirmation(self):
+        active = self.active_hook()
+        confirm = self.enable_answers()
+        for pid in (0, -1, 2**40):
+            self.write("asks/"+KEY, **dict(active, hook_pid=pid))
+            self.refused("answer", key=KEY, decision="allow", request_id=PIN)
+        self.write("asks/"+KEY, **active)
+        source = self.root / "asks" / (KEY + ".json")
+        source.rename(self.root / "other")
+        source.symlink_to(self.root / "other")
+        self.refused("answer", key=KEY, decision="allow", request_id=PIN)
+        confirm.assert_not_called()
 
     def test_replaced_hook_during_confirmation_is_refused(self):
         active = self.active_hook()
@@ -163,17 +175,14 @@ class ServerTests(unittest.TestCase):
         self.refused("answer", key=KEY, decision="allow", request_id=PIN)
         self.assertFalse((self.root / "asks" / (KEY + ".answer")).exists())
 
-    def test_menu_must_still_be_waiting_after_confirmation(self):
+    def test_screen_prompt_never_offers_confirmation(self):
         self.write("inbox-snapshot", events=[EVENT])
         confirm = self.enable_answers()
 
-        def withdraw(*args):
-            self.write("agents", agents=[])
-            return True
-
-        confirm.side_effect = withdraw
         self.refused("answer", key=KEY, decision="allow", prompt_id=PIN+":80")
-        confirm.assert_called_once()
+        error = mcp.call(dict(name="kirx_answer", arguments=dict(key=KEY, decision="allow", prompt_id=PIN+":80")))
+        self.assertIn("Open the pane", error["content"][0]["text"])
+        confirm.assert_not_called()
         self.run_cmd.assert_not_called()
 
     def enable_answers(self):
@@ -206,10 +215,42 @@ class ServerTests(unittest.TestCase):
         events = self.call("inbox")["events"]
         self.assertEqual(len(events), 20)
         self.assertNotIn("prompt_id", events[0])
-        self.assertEqual(events[1]["prompt_id"], PIN + ":80")
+        self.assertNotIn("prompt_id", events[1])
         self.assertEqual(events[1]["key"], KEY)
         self.assertEqual(len(self.call("inbox", limit=500)["events"]), 50)
         self.refused("inbox", limit=False)
+
+    def test_inbox_names_a_request_only_while_a_hook_holds_it(self):
+        self.write("inbox-snapshot", events=[EVENT])
+        (self.root / "asks").mkdir(mode=0o700, exist_ok=True)
+        ask = dict(version=mcp.requests.VERSION, secret="ab" * 32, id=PIN, key=KEY, agent="claude", tool="Bash", what="Run: make release", cwd="/work", at=time.time() - 1, until=time.time() + 300, hook_pid=os.getpid())
+        for more, held in (({}, True), ({"until": time.time() - 0.5}, False)):
+            (self.root / "asks" / (KEY + ".json")).write_text(json.dumps({**ask, **more}))
+            event, = self.call("inbox")["events"]
+            self.assertEqual((event.get("request_id"), event["body"]), (PIN, "Run: make release") if held else (None, EVENT["body"]))
+
+    def test_a_request_on_a_screen_can_be_denied_by_its_one_time_id_after_a_human_yes(self):
+        SEEN = "7" * 16
+        from kirx_cli import answer as cli
+        self.write("agents", agents=[dict(self.agent, state="waiting", menu_id=PIN, menu_fp=SEEN, question="Do you want to proceed?", published_at=time.time())])
+        self.write("inbox-snapshot", events=[dict(EVENT, prompt_fp=SEEN)])
+        event, = self.call("inbox")["events"]
+        self.assertEqual((event["request_id"], event["decisions"]), (PIN, ["deny"]))
+        self.write("inbox-snapshot", events=[dict(EVENT, prompt_fp="f" * 16)])
+        self.assertNotIn("request_id", self.call("inbox")["events"][0])
+        confirm = self.enable_answers()
+        with patch.object(cli, "cancel_menu", return_value="") as cancel:
+            self.refused("answer", key=KEY, decision="allow", request_id=PIN)
+            self.refused("answer", key=KEY, decision="deny", request_id="f" * 16)
+            confirm.return_value = False
+            self.refused("answer", key=KEY, decision="deny", request_id=PIN)
+            cancel.assert_not_called()
+            confirm.return_value = True
+            self.assertTrue(self.call("answer", key=KEY, decision="deny", request_id=PIN)["submitted"])
+            cancel.assert_called_once_with(KEY, self.agent["agent"], PIN)
+            self.assertIn("Escape", confirm.call_args.args[3]["sends"])
+            cancel.return_value = "that request is no longer on screen"
+            self.refused("answer", key=KEY, decision="deny", request_id=PIN)
 
     def test_bad_snapshots(self):
         self.write("agents", version=2, agents=[AGENT])
@@ -282,6 +323,10 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(self.call("read_pane", key=KEY, max_lines=3)["text"],
                              "[REDACTED]\n[REDACTED]\nfinished")
 
+    def test_short_gitlab_token_is_hidden(self):
+        secret = "glpat-" + "x" * 20
+        self.assertNotIn(secret, mcp.redact("log " + secret))
+
     def test_wait_state_and_since(self):
         self.assertFalse(self.call("wait_state", key=KEY, states=["waiting"])["timed_out"])
         self.assertFalse(self.call("wait_state", key=KEY, since=41)["timed_out"])
@@ -310,11 +355,11 @@ class ServerTests(unittest.TestCase):
             self.assertFalse(path.exists())
         self.write("asks/"+KEY, **active)
         self.call("answer", key=KEY, decision="deny", request_id=PIN)
-        self.assertEqual(path.read_text().strip(), "deny " + PIN)
+        self.assertEqual(path.read_bytes(), mcp.requests.seal(active, "deny"))
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.run_cmd.assert_called_once()
         self.refused("answer", key=KEY, decision="allow", request_id=PIN)
-        self.assertEqual(path.read_text().strip(), "deny " + PIN)
+        self.assertEqual(path.read_bytes(), mcp.requests.seal(active, "deny"))
         self.assertTrue(all(c.args[0][0] == "/usr/bin/zenity" for c in self.run_cmd.call_args_list))
 
     def test_incomplete_or_redacted_request_cannot_authorize_an_answer(self):
@@ -327,7 +372,8 @@ class ServerTests(unittest.TestCase):
         body = "word " * 100
         self.write("inbox-snapshot", events=[dict(EVENT, body=body)])
         event = self.call("inbox")["events"][0]
-        self.assertEqual((event["body"], event["prompt_id"]), (body, PIN + ":80"))
+        self.assertEqual(event["body"], body)
+        self.assertNotIn("prompt_id", event)
 
     def test_wait_reopens_snapshot(self):
         def change(_):
@@ -338,7 +384,7 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(result["timed_out"])
         self.assertEqual(result["agent"]["since"], 43)
 
-    def test_menu_uses_bound_cli_only(self):
+    def test_even_an_exact_menu_pin_never_reaches_the_cli(self):
         self.enable_answers()
         args = dict(key=KEY, decision="deny", prompt_id=PIN+":80")
         self.write("inbox-snapshot", events=[dict(EVENT, prompt_jump="long")])
@@ -349,8 +395,5 @@ class ServerTests(unittest.TestCase):
         self.run_cmd.assert_not_called()
         self.write("agents", agents=[self.agent])
         self.run_cmd.return_value.returncode = 0
-        self.call("answer", **args)
-        self.assertEqual(self.run_cmd.call_args.args[0][1:], ["answer", KEY, "deny", "--prompt-id", PIN+":80"])
-        self.run_cmd.return_value.returncode = 4
         self.refused("answer", **args)
-        self.assertEqual(self.run_cmd.call_count, 2)
+        self.run_cmd.assert_not_called()

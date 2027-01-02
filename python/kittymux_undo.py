@@ -7,8 +7,8 @@ the ordinary way, so kittymux_ending ends what ran in it. Closing its OS window 
 Nothing runs here unseen: the sidebar has one row for the newest (`row`), the palette and `kirx undo list` name each one (`items`, the file
 closed-<kitty>.json). One timer, for the one that goes first; none when nothing was closed.
 
-Not kept: what closes by itself or through `kitty @`, an overlay, a dock and a pane that has docks, a Rex view (the server has its own undo),
-and the last tab of an OS window.
+Not kept: what closes by itself or through `kitty @`, an overlay, a dock and a pane that has docks, a view of this computer's Rex server (it has
+its own undo), and the last tab of an OS window. A view of another machine is kept: only the view ends when its time is up, never what it shows.
 State lives in sys.modules["_kittymux_undo_rt"]; each entry holds kitty's own Tab and Window objects."""
 from __future__ import annotations
 
@@ -122,16 +122,30 @@ def _may(boss, tm, tab, window) -> bool:
         return False                             # the OS window goes with it
     if window is not None and (window.overlay_parent is not None or any(_docks(tab, window))):
         return False
-    for w in tab if window is None else [window]:
-        uv = getattr(w, "user_vars", None) or {}
-        if uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"):
-            return False
-    return True
+    return not any(rex(w) and not elsewhere(w) for w in (tab if window is None else [window]))
+
+
+def rex(window) -> bool:
+    """It shows a program of a Rex server. Closing it ends nothing there."""
+    uv = getattr(window, "user_vars", None) or {}
+    return bool(uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"))
+
+
+def elsewhere(window) -> bool:
+    """Its server is not surely on this computer: reached over ssh, or through a port, which may be the near end of a tunnel."""
+    server = (getattr(window, "user_vars", None) or {}).get("kittymux_rex_server") or "/"
+    return not server.startswith(("/", "unix:"))
 
 
 def _name(tab, window) -> str:
+    import kittymux_rex
     from kittymux_place import clean
     title = (tab.name or tab.title) if window is None else window.title
+    if kittymux_rex.generated_window(str(title or "")):                          # Rex's number for it: as the sidebar says it (kittymux_bartext.tab_name)
+        import kittymux_bartext
+        import kittymux_scan
+        agents = [(kittymux_scan._RT.verdicts.get(str(w.id)) or {}).get("agent") for w in (tab if window is None else [window])]
+        return next((kittymux_bartext.agent_label(a) for a in agents if a), "shell")
     return clean(str(title or ""))[:60] or ("a tab" if window is None else "a pane")
 
 
@@ -211,8 +225,8 @@ def undo(boss, number: int = 0, tm=None) -> bool:
         from kitty.fast_data_types import get_boss
         boss = get_boss()
     entry = next((e for e in kept() if e.number == number), None) if number else newest(boss, tm)
-    if entry is None or entry.until <= time.monotonic():
-        return False
+    if entry is None or entry.until <= time.monotonic() or any(getattr(w, "_kirx_ends", False) for w in entry.windows):
+        return False                             # the last: one pane of it was just ended, and kitty would close it again in the tab that came back
     tm = boss.os_window_map.get(entry.os_window)
     if tm is None:
         return False
@@ -232,6 +246,15 @@ def undo(boss, number: int = 0, tm=None) -> bool:
 def windows() -> set[str]:
     """The ids of the windows that are out of sight: to the scanner they are still there, so nothing says they closed."""
     return {str(w.id) for e in _RT.kept for w in e.windows}
+
+
+def panes() -> list[dict]:
+    """Every kept pane as `kitty @ ls` would give it, which does not see them, and whether its tab was closed or only the pane. For `kirx worktree
+    put-away`, which asks before it stops a program. Not Ideas, which loses nothing when it ends. It holds command
+    lines, so it is only ever said to who asks, never written to a file."""
+    from kittymux_closerule import ideas
+    found = [(e, w.as_dict()) for e in kept() for w in e.windows if not ideas(w)]
+    return [{**{k: d[k] for k in ("id", "pid", "cwd", "user_vars", "foreground_processes")}, "closed": e.what} for e, d in found]
 
 
 def _place(tm, tab, index: int) -> None:
@@ -310,10 +333,22 @@ def expire(timer_id=None) -> None:
     _changed(boss)
 
 
-def _end(boss, entry) -> None:
-    """Close it the ordinary way. It stays in the list of kept ones, unseen, until kitty has let go of its last window."""
-    entry.ending = True
-    for w in entry.windows:
+def end(boss, wid: int, pid: int) -> bool:
+    """End one kept pane before its time. The other panes of its tab can still come back. False when that program is not kept."""
+    entry, window = next(((e, w) for e in kept() for w in e.windows if w.id == wid and w.as_dict()["pid"] == pid), (None, None))
+    if entry is None:
+        return False
+    _end(boss, entry, (window,))
+    _changed(boss)
+    return True
+
+
+def _end(boss, entry, windows=()) -> None:
+    """Close it, or only these panes of it, the ordinary way. It stays in the list of kept ones, unseen, until kitty has let go of its last window."""
+    windows = windows or entry.windows
+    entry.ending = len(windows) == len(entry.windows)
+    for w in windows:
+        w._kirx_ends = True
         boss.mark_window_for_close(w)            # kittymux_ending writes down what runs there
     if not entry.windows:
         _RT.kept.remove(entry)
@@ -385,8 +420,8 @@ def _let_go(boss, entry, window) -> None:
             _end(boss, entry)
         elif entry.what == "tab":
             entry.tab.windows.remove_window(window)
-            for w in [w for dock in getattr(entry.tab.windows, "orphaned_docks", ()) for w in dock]:
-                boss.mark_window_for_close(w)              # as kitty does: a dock goes with the pane it is on
+            if docks := tuple(w for dock in getattr(entry.tab.windows, "orphaned_docks", ()) for w in dock):
+                _end(boss, entry, docks)                   # as kitty does: a dock goes with the pane it is on
     _changed(boss)
 
 

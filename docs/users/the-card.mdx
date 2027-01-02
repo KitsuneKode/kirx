@@ -56,11 +56,17 @@ Every agent in every kitty and every message that waits for you, what needs you 
 | Read the whole request | `Tab` |
 | Mark a message as seen | `delete` (`shift+delete`: all of them) |
 
-The **request** shows what the agent wants to do, in full. **Allow** and **Deny** are there only when kirX read that exact request from the agent's own screen and it is still there. Otherwise the card takes you to the pane. Nothing is typed into an agent unless you choose one of the two.
+`Tab` shows one agent: what it asks, and what you can do from here. **Go to its pane** is always first. With the agent's permission hook, **Allow** and **Deny** decide exactly the request you read. If the hook is missing, **Allow and deny from here** offers to add it, and for Claude Code and Codex **Deny** cancels the request with Escape. **Reply** puts your words in the agent's prompt for you to send. See [what works with each agent](/docs/users/notifications-and-inbox#what-works-with-each-agent).
 
 The sidebar has the same view: the list button in its header, or `ctrl+alt+shift+b`, sorts your tabs by what needs you.
 
-`kirx activity --json` prints the page for a script or a desktop widget.
+On Linux, the right side shows memory and CPU for each live agent, where there is room: what an agent asks always comes first. A reading of 100% means one full core. Several threads can use more. CPU is the work since the previous refresh, about two seconds earlier, and appears from the second refresh on. Under 1% the row shows memory alone. Only Activity and explicit JSON requests take samples, and the page stops while another tab is in front.
+
+When available and verified to hold only that pane’s process tree, the reading covers the pane’s systemd scope. Files it read once and no longer uses are left out, because Linux drops them first. A scope shared with another pane or a detached helper falls back to the pane’s own process tree, summing proportional set size (`Pss` from `/proc/<pid>/smaps_rollup`) so shared memory is not counted twice and a helper used by several panes is not blamed on one. CPU includes commands that finished since the last refresh.
+
+A pane running a nested kitty, tmux, screen, zellij or Rex client is named honestly (`nested kitty`, `tmux client`, `Rex client`, etc.) with no numbers, because its real programs live elsewhere. Over SSH you see the local client’s cost.
+
+`kirx activity --json` prints the page for a script or a desktop widget. Use `kirx activity --json --all-panes` for readings from ordinary panes too.
 
 ## Usage
 
@@ -83,6 +89,8 @@ The card and the sidebar are drawn as pictures. kirX uses cairo, Pango and librs
 ## Rex server
 
 Search **Still running** to see Rex terminals without a view in this kitty. Select one and press Enter to open it. To stop a program for every viewer, open the palette from its Rex pane, choose **End shell** and confirm.
+
+A session under another machine opens on that machine. If kirX cannot find or reach it, a message names the machine and nothing opens. kirX does not connect to another machine over a plain `http://`, `host:port` or `tailnet://` address. The palette lists such a machine with a note: add it to Rex as `ssh://HOST`. For one already saved, run `rex hosts edit NAME --endpoint ssh://HOST`. A machine saved that way opens like this one. If kirX is not connected to it, its section has one row, **Connect**, with the reason. See [Another machine](/docs/users/cli-reference#another-machine). Rows for machines that Rex reaches over HTTPS show their state, but kirX cannot open them yet.
 
 Search also finds empty Rex sessions. Select an empty local session and press Enter to start a shell. The drawn sidebar lists [Rex windows](/docs/users/the-tab-bar#rex-windows) under their session names. `kirx rex status` says whether a server runs on this computer, and `kirx rex setup --start` starts it. Stopping it and signing in to Tailscale are Rex's own commands: `rex server stop` and `rex server tailscale login`. To use a specific local socket, set `KITTYMUX_REX_ENDPOINT` to its `unix://` address where you launch kitty.
 

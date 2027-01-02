@@ -32,7 +32,7 @@ features:
   - id: activity
     label: Activity
     status: shipped
-    description: Every agent in every kitty and every message that waits, what needs you first, with the whole request and Allow or Deny when it is safe.
+    description: Every agent in every kitty and every message that waits, what needs you first, with a request preview and a jump to the pane.
   - id: wait-ledger
     label: Wait ledger
     status: shipped
@@ -48,7 +48,7 @@ features:
   - id: rex-attach
     label: Rex terminal attachment
     status: beta
-    description: Open a running Rex terminal block in a Kitty pane. Local Unix attachment is tested with Rex control API revision 30.
+    description: Open a running Rex terminal block in a Kitty pane. It works with Rex control API revisions 20 to 76, here or on a machine behind ssh.
   - id: agent-status
     label: Agent status
     status: shipped

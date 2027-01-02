@@ -39,7 +39,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 
 ## What you get
 
-- **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a plain dot means finished, a cross means failed. Colours come from your kitty theme.
+- **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a green tick means finished, a red exclamation mark means failed. Colours come from your kitty theme.
 - **Command palette (shipped)**, one for everything (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Activity, usage, settings, keys, themes and folders are pages of the same card. Type to filter, Enter does it, one Esc closes it.
 - **Quiet panes.** A soft outline around the pane you are in, a header with its name and place when a tab is split, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
 - **Named setups.** Choose **Save tab as setup** in the palette. Search for its name or run `kirx setup morning` to reopen the programs, folders and splits. Review edits before running them.
@@ -63,7 +63,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 | Command palette | yes | no | no |
 | Sessions survive closing the terminal | yes for Rex-backed workspaces, save and restore for ordinary tabs | yes, server-owned | yes, server-owned |
 | Floating panes | yes, in separate OS windows | popups | yes |
-| Remote hosts | attach to a reachable Rex server or use SSH | yes | yes |
+| Remote hosts | Rex servers behind SSH, or plain SSH | yes | yes |
 | Rendering | kitty's GPU renderer, images, ligatures | your terminal's | your terminal's |
 | Licence | MIT, open source | ISC, open source | MIT, open source |
 
@@ -152,7 +152,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | `ctrl+alt+z` / `alt+shift+=` | zoom pane (fills the whole tab on both axes; press again to restore; on stack it already does) / equalize |
 | `ctrl+alt+i` (×2) | cwd pill → detail card (copy path/branch) |
 | `ctrl+alt+u` | usage: how much of each plan is used and when it resets |
-| `ctrl+alt+g` | **activity**: every agent in every kitty, what needs you first, with what it asks. `⏎` goes there, `tab` reads the whole request |
+| `ctrl+alt+g` | **activity**: every agent in every kitty, what needs you first, with what it asks. On Linux, memory and CPU per agent, where there is room. For all panes use `kirx activity --json --all-panes`. `⏎` goes there, `tab` reads the whole request |
 | `ctrl+alt+y` | jump to the next agent waiting on you (round-robin, longest-waiting first) |
 | `ctrl+alt+shift+g` | new agent in its own git worktree + tab |
 | `ctrl+alt+b` · `ctrl+alt+shift+b` | show or hide the sidebar · order it by project or by activity |
@@ -180,15 +180,22 @@ On Hyprland's scrolling layout the `ctrl+alt+` layer is WM-owned — kirX
 uses `ctrl+alt+g` (not `+a`), `shift+alt+arrows`, `ctrl+alt+0`, `ctrl+alt+q` so
 nothing gets silently swallowed.
 
+## Give several agents one task
+
+To start the same task in separate worktrees, run `kirx fanout "fix the login bug" claude,codex --name fix`. Each agent finds the task in a private file in its own worktree. Use `kirx fanout - claude,codex < task.txt` for a task with anything secret in it. See [fanout](docs/launcher.md).
+
 ## Attach a Rex terminal
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
+
+For a Rex server on another machine, add it to Rex as `ssh://HOST` and open its sessions from the palette, or run `kirx rex open work -S ssh://HOST`. kirX uses your own `ssh` and its settings, signs in once and shares that connection. Both clients also accept Unix sockets and ports of this computer, such as the local end of a tunnel, and nothing else.
 
 On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
 
 Use `kirx rex open work --split` to keep your shell and open the block beside it.
 Use `kirx phone` to open the same terminals in the Rex app on an iPhone or iPad.
 You can also use a block ID or pass `-S` to select a server. Closing the pane leaves the block running.
+If the connection drops, the pane keeps its last screen and reconnects by itself. Keys typed meanwhile are not sent.
 Workspace and restore commands report opened, reused and failed panes. A partial failure exits nonzero. Retry to reuse panes already open.
 
 If the server is on another machine, open a localhost web link as usual. kirX uses `rex forward open` to listen on this computer's loopback interface until the pane or connection closes. A `localhost` link keeps its hostname when the IPv6 port is free. Slow or failed opens use a quiet desktop notice. Search **localhost** for ports Rex has reported, or type a port in **Port forwards**. Use `kirx settings off rex-links` to leave clicks to kitty.
@@ -210,8 +217,8 @@ headers and the `ctrl+alt+y` jump queue all show the *same* one:
 |---|---|---|
 | a dot in your accent colour, bold title | **needs you** | it is asking something, or it hit a usage limit. The question or the reset time stands under the title |
 | three quiet dots | **working** | the agent is busy. The mark stands still |
-| a red cross | **error** | the agent reported an error; the message stays, and it is not a finished run |
-| a plain dot | **done** | it finished while you were looking elsewhere; clears the moment you focus it |
+| a red exclamation mark | **error** | the agent reported an error; the message stays, and it is not a finished run |
+| a green tick | **done** | it finished while you were looking elsewhere; clears the moment you focus it |
 | *(nothing)* | idle | an agent is running but not doing anything |
 
 **How it knows.** Twice a second (every 2 s when no agent is running) kirX looks at the
@@ -307,10 +314,12 @@ after a crash).
 ### The inbox — questions, permissions, usage limits, finished runs
 
 Everything that wants your attention is a typed event in one private store — what the agent announced **itself** (its own OSC 9/99 notification, captured natively from kitty's notification
-pipeline), its hooks, and what the screen shows — de-duplicated into one event and one popup per occurrence. `kirx inbox` lists them (`!` needs you, `⊘` a limit with its reset countdown),
+pipeline), its hooks, and what the screen shows — de-duplicated into one event and one popup per occurrence. `kirx inbox` lists them (`●` needs you, `!` failed, `✓` finished, `⊘` a limit with its reset countdown),
 `kirx inbox jump` focuses the one that needs you, `ack`/`clear` tidy up, focusing a window acknowledges it. A completion is a popup only if the agent said it finished itself (or the run was
 long); a finish inferred from a quiet screen is in the inbox and the bar but does not interrupt you. `~/.local/state/kittymux/inbox-snapshot.json` is the stable file a shell panel watches:
 see [docs/inbox.md](docs/inbox.md) and the Quickshell sample in [`addons/quickshell/`](addons/quickshell/README.md) (a sample against the documented contract; untested here).
+
+Press `Tab` on an agent in the Activity page to read its request and answer it. **Allow** and **Deny** go to the permission hook of Claude Code, Codex or Devin, for exactly the request on the card. If the hook is missing, **Allow and deny from here** shows which file changes and asks once. Until then **Deny** cancels a Claude Code or Codex request with Escape. **Reply** puts your words in the prompt of Claude Code, Codex or Antigravity, and you press Enter. Everything else opens the pane. `kirx answer KEY` does the same from a kitty pane. An agent cannot allow its own request by accident or with one command, but [a program that runs as you can](SECURITY.md#known-limits). See [what works with each agent](docs/users/notifications-and-inbox.mdx#what-works-with-each-agent).
 
 Use `kirx-mcp` as a local stdio server to list tabs and unread events, read a redacted screen tail and wait for state changes. It is read-only by default. If you set `KIRX_MCP_ALLOW_ANSWER=1` for the server, you must still confirm each decision in a local Zenity dialog. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
 
@@ -342,7 +351,9 @@ transitions — and are used as an input alongside the screen.
 
 ```sh
 kirx hooks --install      # merges the Claude Code hooks into ~/.claude/settings.json (backup first, idempotent)
-kirx hooks --install --ask  # also answer permission prompts from a desktop shell (opt-in; see docs/inbox.md)
+kirx hooks --devin --install  # Devin CLI permission hook for exec
+kirx hooks --codex --install  # Codex permission hook
+kirx hooks --install --ask  # also allow and deny Claude's requests from the card (opt-in; the card offers it too)
 kirx hooks --remove       # takes exactly those entries back out (backup first; every other hook untouched)
 kirx hooks                # or just print the snippet
 ```
@@ -444,18 +455,20 @@ A new kitty starts the way you last left one (and with your own kitty.conf if yo
 | | |
 |---|---|
 | `ctrl+alt+b` | show or hide the sidebar |
-| `ctrl+alt+\` | full sidebar → labelled rail → hidden → back |
+| `ctrl+alt+\` | full sidebar → compact rail → hidden → back |
 | the button at the top left | switch between the full sidebar and rail without reloading the config |
 | `ctrl+alt+shift+e` | move the bar: left → bottom → top → right (vertical sidebar or horizontal bar, top included) |
 | `ctrl+alt+shift+l` | pick a preset: sidebar, rail, right-sidebar, bottom, top, zen |
 | `ctrl+alt+shift+[` / `]` · drag the edge | narrower / wider sidebar |
 | `kirx layout …` | the same from a shell: `mode`, `edge top`, `width 30`, `preset rail`, `show` |
 
+**Compact rail.** On Linux with kitty 0.51.1 the drawn rail aims for 48 logical pixels, rounded to your font’s cells. A corner badge shows what needs you, what failed or what finished. Three dots mean working. Hover to see the full title, project, app, latest message and panes. With shaders on, the badge becomes a close button. Middle-click also closes a tab through the same busy-agent check.
+
 **Drag to resize.** Pull the sidebar's right edge. In a tab with splits the pointer turns into kitty's own resize arrow there; in a
 single-pane tab kitty has no border to hit-test, so the cursor stays kitty's hand. The pointer is captured for the drag, so it works even
 outside the bar; release saves the width for this kitty.
 
-- never narrower than 16 columns (a drag from the 9-column rail promotes it to the full sidebar);
+- never narrower than 16 columns (a drag from the rail promotes it to the full sidebar);
 - never wider than a third of the window — kitty's own cap for vertical bars — or 60 columns;
 - a drag that goes silent for 2.5 s is abandoned, so the mouse can never stay captured.
 

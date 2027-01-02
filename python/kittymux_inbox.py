@@ -20,6 +20,9 @@ import hashlib
 import json
 import os
 import re
+import tempfile
+
+import kittymux_files
 
 KINDS = ("permission", "question", "limit", "done", "error", "info")
 SEVERITY = {"permission": "needs-you", "question": "needs-you", "limit": "warn", "error": "warn", "done": "info", "info": "info"}
@@ -33,7 +36,7 @@ BODY_MAX = 160
 TITLE_MAX = 80
 
 _I = re.IGNORECASE
-_CTRL = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0))}
+_CTRL = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0)) + [0x61c, 0x200e, 0x200f] + list(range(0x202a, 0x202f)) + list(range(0x2066, 0x206a))}
 
 
 REQUEST_MAX = 2000   # kittymux_state.REQUEST_MAX: a bound request's rows are kept whole up to this, or the event is Jump-only
@@ -92,6 +95,14 @@ def classify_text(title: str, body: str = "", urgency: int | None = None) -> tup
 _RESET_IN = re.compile(r"(?:resets?|available|try\s+again)\s+in\s+((?:\d+\s*[dhms]\s*)+)", _I)
 _RESET_AT = re.compile(r"(?:resets?|available|try\s+again)\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", _I)
 _UNIT = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def action(ev: dict) -> dict:
+    """What opening this event does: to its pane, or, for an agent on another machine that has none here, to its Rex session."""
+    eid = str(ev.get("id") or "")
+    if isinstance(ev.get("rex"), dict):
+        return {"op": "rex-event", "id": eid}
+    return {"op": "jump", "pid": ev.get("pid"), "w": ev.get("w"), "ack": ev.get("id")}
 
 
 def parse_reset(text: str, now: float, tz_offset_s: float = 0.0) -> float | None:
@@ -169,6 +180,8 @@ def merge_key(ev: dict) -> tuple:
     screen scan, say). A limit is one occurrence per agent per reset, whichever window noticed it."""
     if ev.get("kind") == "limit":
         return ("limit", ev.get("pid"), ev.get("agent"), ev.get("reset_at", 0) // 3600)
+    if isinstance(remote := ev.get("rex"), dict):
+        return (ev.get("kind"), str(remote.get("server")), str(remote.get("session")), ev.get("w"))
     return (ev.get("kind"), ev.get("pid"), ev.get("w"))
 
 
@@ -324,8 +337,8 @@ def snapshot_path(state_dir: str) -> str:
 
 def read_ops(path: str) -> list[dict]:
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
+        with kittymux_files.open_state(path) as f:
+            lines = f.read().decode("utf-8", "replace").split("\n")
     except OSError:
         return []
     out = []
@@ -339,7 +352,7 @@ def read_ops(path: str) -> list[dict]:
 
 def _append(path: str, op: dict) -> int:
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         os.write(fd, (json.dumps(op, separators=(",", ":")) + "\n").encode("utf-8"))
         return os.fstat(fd).st_size
@@ -348,18 +361,21 @@ def _append(path: str, op: dict) -> int:
 
 
 def _write_atomic(path: str, data: str) -> None:
-    tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), mode="w", encoding="utf-8", delete=False) as f:
+        try:
+            f.write(data)
+            f.flush()
+            os.replace(f.name, path)
+        except BaseException:
+            os.unlink(f.name)
+            raise
 
 
 def _locked(state_dir: str, wait: bool = True):
     """The inbox lock's fd. wait=False: None when another process holds it (never block kitty's main thread on it)."""
     import fcntl
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
-    fd = os.open(os.path.join(state_dir, "inbox.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+    fd = os.open(os.path.join(state_dir, "inbox.lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -383,23 +399,31 @@ def _refresh(state_dir: str, now: float, keep_id: str | None = None, events=None
     return events
 
 
-def add(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | None:
-    """Return (is_new, canonical event), or None on contention when wait=False."""
+def store(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | None:
+    """Return (is_new, canonical event), or None on contention when wait=False. Raises when it could not be written down."""
+    fd = _locked(state_dir, wait)
+    if fd is None:
+        return None
     try:
-        fd = _locked(state_dir, wait)
-        if fd is None:
-            return None
+        path = store_path(state_dir)
+        _append(path, ev)
+        events = fold(read_ops(path))
+        # The last add either created the last occurrence of this key or merged into it.
+        key = merge_key(ev)
+        canonical = next(event for event in reversed(events) if merge_key(event) == key)
         try:
-            path = store_path(state_dir)
-            _append(path, ev)
-            events = fold(read_ops(path))
-            # The last add either created the last occurrence of this key or merged into it.
-            key = merge_key(ev)
-            canonical = next(event for event in reversed(events) if merge_key(event) == key)
             _refresh(state_dir, ev["t"], canonical["id"], events)
-            return canonical["id"] == ev["id"], canonical
-        finally:
-            os.close(fd)
+        except Exception:
+            pass                                         # it is in the log, and the next write brings the list up to date
+        return canonical["id"] == ev["id"], canonical
+    finally:
+        os.close(fd)
+
+
+def add(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | None:
+    """The same for whoever shows the event now, written down or not."""
+    try:
+        return store(state_dir, ev, wait=wait)
     except Exception:
         return True, ev
 

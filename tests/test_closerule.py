@@ -46,6 +46,20 @@ class CheckTests(unittest.TestCase):
             pane(tab, cmd)
             self.assertEqual(self.check(tab), [("running", name)])
 
+    def test_ideas_never_asks_and_is_called_by_its_name(self):
+        import kittymux_ask
+        import kittymux_board
+        ideas = ["kitty", "+runpy", kittymux_board.START, "/srv/kirx/python", "ideas"]
+        tab = Tab()
+        w = pane(tab, ideas, user_vars={"kittymux_ideas_project": "api"})
+        self.assertEqual(self.check(tab), [])
+        self.assertEqual(kittymux_ask.words(kittymux_ask.describe(tab, w), "pane"), ("Close Ideas?", "Nothing else is running."))
+        self.assertEqual(self.check(tab, "always"), [("nothing", "")], "always is every pane")
+        pane(tab, ["nvim"])
+        self.assertEqual(self.check(tab), [("running", "nvim")])
+        tab[0].child = ["nvim"]                                  # another program in that pane is not Ideas
+        self.assertEqual(self.check(tab), [("running", "nvim")] * 2)
+
     def test_an_idle_shell_never_asks(self):
         tab = Tab()
         pane(tab, prompt=True)

@@ -3,6 +3,7 @@
 # four panes, and every page of the palette. Look at them; that is what this is for.
 #   bash tests/look.sh dark|light OUT_DIR [SCENE...]      no scene = all of them (about 40 s)
 #   KMX_TREE=/other/checkout draws another tree (before/after); KMX_SIZE=2000x1400 KMX_DPI=192 draws at twice the size; KMX_CPU=10 also prints the idle CPU, memory and redraw time
+#   KMX_FONT=24 is the font size: cells so wide leave the narrowest rail
 #   KMX_OPACITY=0.85 draws the cards-* scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
 # HOME, state, cache, sockets and the Rex endpoint are all private: nothing of yours can appear in a picture. Invented names only.
 # Needs Xvfb, xdotool, kitty, git, ImageMagick (`import`); else SKIP.
@@ -93,7 +94,7 @@ C
 fi
 cat > "$CFG/kitty.conf" <<C
 font_family JetBrainsMono Nerd Font Mono
-font_size 10.5
+font_size ${KMX_FONT:-10.5}
 window_padding_width 8
 confirm_os_window_close 0
 allow_remote_control socket-only
@@ -145,6 +146,22 @@ P() { printf 'launch --location=%s %s/agent %s\n' "$1" "$T" "$2"; }
 session() {   # the one window a group of scenes needs
   printf 'os_window_class kl-look\n'
   case $1 in
+  rail-1|rail-8|rail-30)
+    A web "claude working 'Review pricing' 'Checking the pricing copy'"
+    P vsplit "bash idle 'Run checks' ''"
+    if [[ $1 != rail-1 ]]; then
+      A api "codex blocked 'Roll out the new region' 'Run kubectl apply?' permission"
+      A api "sh idle 'Shell' ''"
+      A api "unknown-app idle 'Preview' ''"
+      A site "claude done 'Fix sync' 'All tests pass'"
+      A site "codex error 'Upgrade the bundler' 'Build failed'"
+      A infra "claude working 'Review imports' 'Reading files'"
+      A infra "bash idle 'Shell' ''"
+      if [[ $1 == rail-30 ]]; then
+        for i in {9..30}; do A infra "codex working 'Build $i' 'Compiling'"; done
+      fi
+    fi
+    printf 'focus_tab 0\n' ;;
   projects)
     A web "claude working 'Split subagents for stats' 'Fixing the median'"
     P vsplit "codex idle 'Check the totals' ''"
@@ -247,7 +264,7 @@ boot() {
 session "$1" > "$T/session"
 cp "$T/kitty.base" "$CFG/kitty.conf"      # a card scene adds options: the next scene starts clean
 local cards=""
-if [[ "$1" == cards-* ]]; then
+if [[ "$1" == cards-* || "$1" == rail-* ]]; then
   cards=1
   touch "$STATE/cards-on"
   if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
@@ -264,19 +281,26 @@ if [[ "$1" == cards-* ]]; then
   fi
   echo "enabled_layouts grid,stack,splits" >> "$CFG/kitty.conf"
   echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
+  if [[ ${KMX_KEYS:-} == plain || ${KMX_KEYS:-} == own ]]; then touch "$STATE/pxbar-off"; fi      # smoke_frames.sh: no sidebar picture
+  if [[ ${KMX_KEYS:-} == own ]]; then             # and a shader of the user's own, that changes nothing
+    mkdir -p "$CFG/shaders"
+    printf '%s\n' '#language slang 2026' 'import kitty_custom_shader_types;' 'public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) { return color; }' > "$CFG/shaders/own.slang"
+    printf 'startgroup\n    animation_step 0\n    shaders own\nendgroup\n' > "$CFG/shaders/own.pipeline"
+    echo "custom_shaders own.pipeline" >> "$CFG/kitty.conf"
+  fi
 else
   rm -f "$STATE/cards-on"
 fi
 local audit=""
-if [[ -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || -n ${KMX_SHIFT:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
+if [[ -n ${KMX_RAIL_BENCH:-} || -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || -n ${KMX_SHIFT:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
   audit=$T/frames.so
 fi
-if [[ -n ${KMX_COST:-} ]]; then
+if [[ -n ${KMX_COST:-}${KMX_WINDOWS:-}${KMX_KEYS:-} ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/gl_count.c" -o "$T/gl.so" || fail compiler
   audit=$T/gl.so
 fi
-env -i KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" KMX_SHIFT="${KMX_SHIFT:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
+env -i KMX_RAIL_BENCH="${KMX_RAIL_BENCH:-}" KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" KMX_SHIFT="${KMX_SHIFT:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_READY_S="${KMX_ABOVE:+30}" KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_PAINTER="${KITTYMUX_PAINTER:-}" KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
@@ -345,6 +369,15 @@ page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, p
   for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.1; done; sleep "${LOOK_WAIT:-1.8}"; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
   [ -n "${4:-}" ] && { local -a keys; read -ra keys <<< "$4"; X key "${keys[@]}"; sleep 0.8; }
   snap "$1"; X key Escape; for _ in $(seq 30); do K ls | grep -q kittymux_modal || break; sleep 0.1; done;
+}
+card() {   # card RIGHT X Y: the pointer to a row of the rail, then wait until what is right of the bar has changed and two pictures in a row agree
+  local now last="" rest; rest=$(DISPLAY=$DISP import -window root -crop "320x$SH+$1+0" rgb:- | sha256sum); X mousemove "$2" "$3"
+  for _ in $(seq 60); do
+    now=$(DISPLAY=$DISP import -window root -crop "320x$SH+$1+0" rgb:- | sha256sum)
+    [ "$now" != "$rest" ] && [ "$now" = "$last" ] && return 0
+    last=$now; sleep 0.1
+  done
+  return 1
 }
 idle() {   # CPU over KMX_CPU seconds with nothing happening (kitty stops its cursor blinking after 15), memory, and the time one redraw of the sidebar takes
   local hz t0 t1; cols 38; sleep 18; hz=$(getconf CLK_TCK); t0=$(awk '{print $14+$15}' "/proc/$KPID/stat"); sleep "$KMX_CPU"; t1=$(awk '{print $14+$15}' "/proc/$KPID/stat")
@@ -434,7 +467,7 @@ PY
   resized "$SW" "$SH"
   [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
 }
-group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
+group() { case $1 in rail-*|projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
 # shellcheck source=tests/others.sh
 source "$REPO/tests/others.sh"
@@ -490,6 +523,11 @@ PYBOARD
         K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s-rail.json" || fail geometry
       fi
       if [[ -n ${KMX_COST:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/cost.py" "$SOCK" "$(win)" "$KPID" "$OUT" "$T" || fail cost; fi
+      if [[ -n ${KMX_KEYS:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/key_frames.py" "$SOCK" "$(win)" "$OUT/resize.frames" || fail keys; fi
+      if [[ -n ${KMX_WINDOWS:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/two_windows.py" "$SOCK" "$(win)" "$OUT/resize.frames" "$OUT" "$T/agent" "$SW" "$SH" || fail "two windows"
+        echo ok > "$OUT/windows.ok"
+      fi
       if [[ -n ${KMX_TOGGLE:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/check_toggle.py" "$SOCK" "$OUT" || fail toggle; fi
       if [[ -n ${KMX_CARDS_BENCH:-} ]]; then
         K kitten "$REPO/tests/probe_cards_redraw.py" "$STATE" || fail redraw
@@ -526,6 +564,23 @@ PYBOARD
     eight-26) cols 26; snap "$s" ;;
     eight-38) cols 38; snap "$s" ;;
     by-activity) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8; snap "$s"; rm "$STATE/bar-activity" ;;
+    rail-*) cols rail; snap "$s"
+      if [[ -n ${KMX_RAIL_PICTURES:-} ]]; then
+        K kitten "$REPO/tests/probe_pxbar.py" "$OUT/$THEME-$s.json" || fail "rail geometry"
+        read -r x y < <(python3 - "$OUT/$THEME-$s.json" <<'PYTHON'
+import json, sys
+state = next(iter(json.load(open(sys.argv[1]))["windows"].values()))
+tabs = [h for h in state["hits"] if h[0] == "tab"]
+row = tabs[min(1, len(tabs) - 1)]
+print(state["right"] // 2, (row[1] + row[2]) // 2)
+PYTHON
+        )
+        card "$((2 * x))" "$x" "$y" || fail "no preview beside the row"
+        snap "$s-peek"
+      fi
+      if [[ -n ${KMX_RAIL_CHECK:-}${KMX_RAIL_BENCH:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/compact.py" "$SOCK" "$OUT" "$THEME" "$KPID" || fail "compact rail"
+      fi ;;
     rail) cols rail; snap "$s" ;;
     palette-typed) cols 30; page "$s" palette "pane" ;;
     menu) cols 30; X mousemove $((110 * ${KMX_DPI:-96} / 96)) $((210 * ${KMX_DPI:-96} / 96)) click 3; sleep "${LOOK_WAIT:-1.8}"; snap "$s"; X key Escape; sleep 0.6 ;;
@@ -538,6 +593,6 @@ PYBOARD
 done
 [ -s "$STATE/tab_bar-error.log" ] && { echo "the bar raised:"; tail -15 "$STATE/tab_bar-error.log"; }
 kill -0 "$KPID" 2>/dev/null || fail "kitty died"
-# a run asked to use the native painter must not have passed with Cairo's
-[ "${KITTYMUX_PAINTER:-}" != rust ] || grep -q libkirx_paint "/proc/$KPID/maps" || fail "kitty did not draw with the native painter"
+# a run asked to use the native painter must not have passed with Cairo's (plain and own draw no picture at all)
+[[ ${KITTYMUX_PAINTER:-} != rust || ${KMX_KEYS:-} == plain || ${KMX_KEYS:-} == own ]] || grep -q libkirx_paint "/proc/$KPID/maps" || fail "kitty did not draw with the native painter"
 exit 0

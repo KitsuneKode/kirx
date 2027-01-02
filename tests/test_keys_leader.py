@@ -114,6 +114,15 @@ class TemplateTests(unittest.TestCase):
         self.assertIn("close-kit.py tab ctrl+shift+q", maps["ctrl+shift+q"])
         self.assertIn("mux-sessionizer", maps["ctrl+shift+space"])
 
+    def test_a_linked_config_gives_its_shortcuts_too(self):
+        import tempfile
+        import kittymux_keymap as K
+        with tempfile.TemporaryDirectory() as d:
+            link = os.path.join(d, "kittymux-keys.conf")
+            os.symlink(os.path.join(ROOT, "kittymux-keys.conf.tpl"), link)
+            self.assertEqual(K.maps_in(link), K.maps_in(os.path.realpath(link)))
+            self.assertTrue(K.maps_in(link))
+
     def test_projects_shortcuts_share_the_card_and_toggle(self):
         import kittymux_palette as P
         from pathlib import Path

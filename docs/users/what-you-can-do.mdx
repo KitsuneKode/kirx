@@ -14,7 +14,7 @@ kirX is a set of small pieces on top of kitty. Each section below names a task a
 ## Find and do anything from one card
 
 - Search tabs, agents, sessions and actions with one key.
-- See what every agent does, read a whole request and answer it.
+- See what every agent does, read a whole request, allow or deny it, or write a reply.
 - Look up your usage, your settings and every shortcut.
 
 See [The card](/docs/users/the-card).
@@ -65,7 +65,7 @@ Works, with a stated gap.
 
 | Feature | What it does |
 | --- | --- |
-| Rex terminal attachment | Open a running Rex terminal block in a Kitty pane. Local Unix attachment is tested with Rex control API revision 30. |
+| Rex terminal attachment | Open a running Rex terminal block in a Kitty pane. It works with Rex control API revisions 20 to 76, here or on a machine behind ssh. |
 | Quickshell and waybar samples | The waybar module uses the tested CLI; the Quickshell sample follows the documented contract but is untested. |
 
 ### Shipped
@@ -81,7 +81,7 @@ Works today and is covered by a test.
 | Password and yes/no prompts | A notification and an inbox event when sudo, ssh, git or pacman waits for your password or a yes in a pane you are not looking at; text is fixed and the screen line is never stored. |
 | Pane headers | A quiet line above each pane of a split with its name, its folder when the panes differ, and a mark when it needs you. It is also a drag handle (kitty 0.49.2 and later). |
 | Command palette | Start with kirx palette or ctrl+alt+shift+space to find tabs, agents, sessions, actions and Settings. |
-| Activity | Every agent in every kitty and every message that waits, what needs you first, with the whole request and Allow or Deny when it is safe. |
+| Activity | Every agent in every kitty and every message that waits, what needs you first, with a request preview and a jump to the pane. |
 | Wait ledger | How long agents waited on you, from when their event first appeared to when you first looked at it, with kirx inbox ledger. |
 | Join a tab into another | Move all panes of a tab (or one pane) into another tab as splits, keeping their shape. |
 | Panes by number, swap and move | Number every pane, focus or swap by digit, turn a pane into a tab, drag title bars. |

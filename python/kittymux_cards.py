@@ -282,6 +282,8 @@ def install():
     def layout(original):
         def apply(tab):
             tab._kirx_small = False
+            if getattr(tab, "_kirx_cards", None):
+                tab._kirx_cards = frame(tab.os_window_id)       # a resized window: fit the panes once, not to its old edge first
             result = original(tab)
             tm = tab.tab_manager_ref()
             if (
@@ -408,9 +410,16 @@ def shape(tab, setup):
     )
 
 
+def frame(osw):
+    """The bounds the cards keep clear of, the display's scale and the cell."""
+    from kitty.fast_data_types import pt_to_px, viewport_for_window
+    central, _, vw, vh, cw, ch = viewport_for_window(osw)
+    return (central.left, 0, vw, vh), max(1, pt_to_px(72, osw) / 96), (cw, ch)
+
+
 def scene(tm, width, height, drawn):
     """`drawn`: device px per logical px of the sidebar. It includes the font's size, so it decides whether the bar is the rail."""
-    from kitty.fast_data_types import get_options, pt_to_px, viewport_for_window
+    from kitty.fast_data_types import get_options
     import kittymux_agents as agents
     from kittymux_place import clean
     import kittymux_ports
@@ -419,9 +428,8 @@ def scene(tm, width, height, drawn):
     osw = tm.os_window_id
     tm._kirx_busy = True
     try:
-        central, _, vw, vh, cw, ch = viewport_for_window(osw)
-        scale = max(1, pt_to_px(72, osw) / 96)
-        bounds = (central.left, 0, vw, vh)
+        setup = bounds, scale, (cw, ch) = frame(osw)
+        vw, vh = bounds[2:]
         if (
             not tab
             or not ready()
@@ -438,7 +446,6 @@ def scene(tm, width, height, drawn):
         if packing is None:
             reset(tm)
             return None
-        setup = bounds, scale, (cw, ch)
         if getattr(tm, "_kirx_owner", None) is None and getattr(tm, "_kirx_rejected", None) == shape(tab, setup):
             return None                     # it did not fit and nothing changed: do not resize the panes to find out again
         if getattr(tm, "_kirx_owner", None) is not tab or getattr(tab, "_kirx_cards", None) != setup:
@@ -558,7 +565,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     buttons = Coverage(packing.buttons, strip)
     glyphs(Canvas(buttons), scale, -((h - strip) // 2), pal.muted)
 
-    # 2872 marks this layout of the picture (kittymux-panefocus.slang looks for it too): change it with the layout, so that a
+    # 2872 marks this layout of the picture: change it with the layout, so that a
     # shader never reads a picture from before an upgrade.
     # Keep field indices in sync with kittymux-cards.slang. Field 5 retains
     # the focus index even on headers that cannot fit all five buttons.

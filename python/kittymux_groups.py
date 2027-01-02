@@ -35,6 +35,9 @@ class Row:
     muted: bool = False
     stack: tuple = ()              # the marks of the other agents in this tab's splits, most important first
     rex_session: tuple[str, str] | None = None
+    speaker: str = ""
+    message: str = ""
+    since: float = 0
     unnamed: bool = False          # a Rex viewer whose title is only a placeholder: the Rex window's own name is better
 
 
@@ -120,15 +123,14 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_r
     if moved is None:
         moved = {}
     for host in hosts:
-        offline = host.offline
+        note = " · Offline" if host.offline else f" · far away, {host.lag:.1f} s" if host.lag else ""
         for session in host.sessions:
             if not session.rows:
                 continue
             heading = session.label
             if host.id != "local":
                 heading += " · " + rex.machine(host.id, host.label)
-            if offline:
-                heading += " · Offline"
+            heading += note
             rows = []
             for w in session.rows:
                 live = attached.get((host.id, session.id, w.id))
@@ -149,7 +151,7 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_r
                                     state=state, rex_session=(host.id, session.id)))
             if not rows:
                 continue
-            offline = False                    # one heading per computer says it
+            note = ""                          # one heading per computer says it
             key = f"rex:{host.id}:{session.id}"
             out.append(_fold(key, "", rows, expanded, heading=heading, offline=host.offline))
     return out
@@ -166,13 +168,14 @@ def sidebar(rows, hosts, attached, *, expanded=frozenset(), activity=False):
 
 def drawn(groups, *, activity=False, rail=False) -> tuple:
     """The groups with only what the sidebar shows of each row. A working agent's step changes twice a second and an age every
-    minute; only the activity order says them, so in the others they must not make a new picture."""
-    if activity and not rail:
-        return tuple(groups)
-
+    minute; only the activity order says them, so in the others they must not make a new picture. The compact bar (`rail`) has no text:
+    a title that counts would draw it again, and put away the card under the pointer, every time."""
     def row(r):
+        if activity and not rail:
+            return replace(r, speaker="", message="", since=0)
         said = r.meta if r.state in SPOKEN and not r.muted and not rail else ""
-        return replace(r, meta=said, meta_tone=r.meta_tone if said else "", age="")
+        r = replace(r, meta=said, meta_tone=r.meta_tone if said else "", age="", speaker="", message="", since=0)
+        return replace(r, title="", path="", progress=None) if rail else r
     return tuple(replace(g, rows=tuple(map(row, g.rows))) for g in groups)
 
 

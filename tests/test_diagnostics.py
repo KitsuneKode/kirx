@@ -1,4 +1,4 @@
-import sys,tempfile,json,tarfile,unittest
+import os,sys,tempfile,json,tarfile,unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'python'))
 import kittymux_diagnostics as D
@@ -25,6 +25,14 @@ class DiagnosticsTests(unittest.TestCase):
             p.write_text('{"a":"'+'x'*100+'"}')
             self.assertEqual(F.read_json(p,{},limit=30),{})
             self.assertFalse(F.positive_id(True));self.assertFalse(F.positive_id(-1));self.assertTrue(F.positive_id(7))
+
+    def test_a_folder_in_the_place_of_a_file_is_refused_and_leaves_nothing_open(self):
+        with tempfile.TemporaryDirectory() as d:
+            before=len(os.listdir('/proc/self/fd'))
+            for _ in range(25):
+                self.assertEqual(F.read_json(d,{}),{})
+                self.assertIsNone(F.read_text(d,10))
+            self.assertEqual(len(os.listdir('/proc/self/fd')),before)
 
     def test_cli_dispatch_creates_generated_bundle(self):
         from kirx_cli import dispatch, doctor as module

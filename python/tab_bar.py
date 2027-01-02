@@ -70,8 +70,8 @@ except Exception:
 try:
     kittymux_scan.restart()          # the scan timer must run the reloaded code, and never stack
     kittymux_barsize.install()
-    import kittymux_ports
-    kittymux_ports.install()
+    for name in ("kittymux_ports", "kittymux_letter"):
+        __import__(name).install()
     pending = getattr(sys.modules.get("_kittymux_start_rt"), "shaders", ())
     if any(str(name).endswith("kittymux-pxbar-cards.pipeline") for name in (*pending, *get_options().custom_shaders)):
         import kittymux_cards
@@ -717,13 +717,13 @@ def _tab_state(tab: TabBarData) -> str:
 
 
 def _state_color(state: str, pal) -> int | None:
-    """The state mark's colour: the accent for what needs you, the alert colour for what failed, plain ink for the rest."""
+    """The state mark's colour: the accent for what needs you, the alert colour for what failed, green for what finished, plain ink for the rest."""
     return {
         "working": pal.muted,
         "waiting": pal.waiting,
         "limited": pal.waiting,
         "error": pal.alert,
-        "done": pal.text,
+        "done": pal.ok or pal.text,
         "unread": pal.muted,
     }.get(state)
 
@@ -745,7 +745,7 @@ def _state_counts(tab: TabBarData) -> dict[str, int]:
 
 
 def _attention_parts(counts: dict[str, int], pal) -> list[tuple[str, int, bool]]:
-    """What the header counts, with the glyph and colour its tabs carry: `● 2` needs you, `✕ 1` failed — (text, rgb, bold).
+    """What the header counts, with the glyph and colour its tabs carry: `● 2` needs you, `! 1` failed — (text, rgb, bold).
     Finished agents are not counted: their rows say it."""
     parts = []
     for state in ("waiting", "limited", "error"):
@@ -936,7 +936,7 @@ def _px_row(tab, pal, rail=False) -> "kittymux_groups.Row":
         tab_id=tab.tab_id, title=title, project=kittymux_bartext.project_name(home), branch=home.branch if home else "",
         state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone, age=age, path=path,
         progress=_tab_progress(tab), stack=_px_stack(tab.tab_id, lead), unnamed=kittymux_bartext.unnamed_viewer(raw, foreground),
-        muted=str(entry.get("wid", "")) in _px_mutes())
+        muted=str(entry.get("wid", "")) in _px_mutes(), **(kittymux_pxbar.details(entry, msg) if rail else {}))
 
 
 @_per_pass

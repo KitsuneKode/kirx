@@ -25,6 +25,13 @@ class SafeIconTests(unittest.TestCase):
     def setUpClass(cls):
         cls.m = load_helper()
 
+    def test_directional_controls_cannot_reverse_notifications_and_inbox_titles(self):
+        import kittymux_inbox
+        for control in ("\u202e", "\u2067", "\u200f", "\u061c"):
+            text = "make " + control + "clean"
+            for cleaned in (KS._plain(text, 60), kittymux_inbox.clean(text, 60), kittymux_inbox.clean_rows(text)):
+                self.assertNotIn(control, cleaned)
+
     def test_only_assets_pngs_and_plain_theme_names_pass(self):
         icon = os.path.join(ROOT, "assets", "notify", "claude.png")
         self.assertEqual(self.m.safe_icon(icon), os.path.realpath(icon))
@@ -179,6 +186,20 @@ class ScannerSideTests(unittest.TestCase):
         self.assertTrue(argv[6].endswith("assets/notify/codex.png"))
         self.assertEqual(argv[7], "api needs you")
         self.assertIn("Approve", argv[8])
+
+    def test_a_secret_is_hidden_before_the_helper_gets_it(self):
+        """Without a desktop service the helper puts these words on notify-send's command line, which every program on the machine can read, and a notification is read by whoever looks at the screen."""
+        secret = "v4l" + "u3" * 8
+        for words in (f"Run: deploy --to{'ken'} {secret} now?", f"Run: curl -H 'Cookie: sid={secret}' https://h.invalid?", f"A_TO{'KEN'}='{secret}"):
+            w = mock.Mock(id=3, is_focused=False, title="sync " + "gh" + "p_" + "x" * 24)
+            KS._RT.notified.clear()
+            vars(KS._RT).pop("notify_log", None)
+            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}), mock.patch("kittymux_notices.show", return_value=("", None)) as show:
+                KS._notify(w, "waiting", words, "codex")
+            argv = show.call_args[0][1]
+            self.assertNotIn(secret, str(argv))
+            self.assertNotIn("x" * 24, str(argv))
+            self.assertIn("&lt;redacted&gt;", argv[8])
 
 
 if __name__ == "__main__":
