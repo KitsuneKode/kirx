@@ -209,17 +209,20 @@ def state_mark(pt: dp.Painter, cx, cy, row: G.Row, p: th.Palette, ink=None) -> b
     """The one state mark, centred on (cx, cy); False when the row has none. `ink`: its colour on another ground than the bar."""
     if row.muted:
         return False
+
+    def tone(own):
+        return own if ink is None else ink          # black is a colour too
     if row.state in NEEDS:
-        pt.dot(cx, cy, NEEDS_R, ink or p.accent)
+        pt.dot(cx, cy, NEEDS_R, tone(p.accent))
     elif row.state == "working":
         for i in (-1, 0, 1):
-            pt.dot(cx + i * 4, cy, 1.25, ink or p.muted)
+            pt.dot(cx + i * 4, cy, 1.25, tone(p.muted))
     elif row.state == "done":
-        _stroke(pt, ink or p.ok or p.done, MARK_PEN, tuple((cx + x, cy + y) for x, y in DONE_TICK))
+        _stroke(pt, tone(p.ok or p.done), MARK_PEN, tuple((cx + x, cy + y) for x, y in DONE_TICK))
     elif row.state == "unread":
-        pt.dot(cx, cy, 2.5, ink or p.muted)
+        pt.dot(cx, cy, 2.5, tone(p.muted))
     elif row.state == "error":
-        alert(pt, cx, cy, ink or p.alert)
+        alert(pt, cx, cy, tone(p.alert))
     else:
         return False
     return True

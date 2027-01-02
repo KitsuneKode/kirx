@@ -161,9 +161,9 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     bool rail = compact;
     float r0 = R * sc;
     float x0 = INSET * sc, x1 = span.y / px.x - INSET * sc, y0 = bot / px.y, y1 = top / px.y;
+    float mid = span.y / px.x * 0.5;
+    float gutter = min(floor(8 * sc), max(floor(4 * sc), floor(mid - 21 * sc)));     // kittymux_atlas.margin: the pane cards cover it
     if (rail) {
-        float mid = span.y / px.x * 0.5;
-        float gutter = min(floor(8 * sc), max(floor(4 * sc), floor(mid - 21 * sc)));
         float halfWidth = min(19.0 * sc, mid - gutter);
         x0 = mid - halfWidth; x1 = mid + halfWidth;
     }
@@ -183,11 +183,10 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float rt = TILE_R * sc;
     float2 thalf = float2(TILE_HALF * sc, TILE_HALF * sc);
     if (rail) {
-        float mid = span.y / px.x * 0.5;
         float sd = rrect_sd(p, float2(mid, y1 - 20 * sc), float2(13 * sc), 7.15 * sc);
         tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
         hi = lerp(hi, color.rgb, tile_cov);
-        float2 badge = float2(mid + 12 * sc, y1 - 9 * sc);
+        float2 badge = float2(min(mid + 12 * sc, 2 * mid - gutter - 8 * sc), y1 - 9 * sc);
         float2 rel = (p - badge) / sc;
         bool hot = beside && y1 < m.y / px.y + 20 * sc;
         float disk = 1 - smoothstep(7.6, 8.4, length(rel));

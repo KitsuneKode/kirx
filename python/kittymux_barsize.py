@@ -932,7 +932,9 @@ def _install_pxbar_visibility() -> None:
         return wrapped
     try:
         from kitty.tabs import TabManager
+        import kittymux_barwidth
         _hook(TabManager, "layout_tab_bar", make)
+        kittymux_barwidth.install(_hook)
     except Exception:
         _debug_exc()
 

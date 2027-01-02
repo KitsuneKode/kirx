@@ -3,6 +3,7 @@
 # four panes, and every page of the palette. Look at them; that is what this is for.
 #   bash tests/look.sh dark|light OUT_DIR [SCENE...]      no scene = all of them (about 40 s)
 #   KMX_TREE=/other/checkout draws another tree (before/after); KMX_SIZE=2000x1400 KMX_DPI=192 draws at twice the size; KMX_CPU=10 also prints the idle CPU, memory and redraw time
+#   KMX_FONT=24 is the font size: cells so wide leave the narrowest rail
 #   KMX_OPACITY=0.85 draws the cards-* scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
 # HOME, state, cache, sockets and the Rex endpoint are all private: nothing of yours can appear in a picture. Invented names only.
 # Needs Xvfb, xdotool, kitty, git, ImageMagick (`import`); else SKIP.
@@ -93,7 +94,7 @@ C
 fi
 cat > "$CFG/kitty.conf" <<C
 font_family JetBrainsMono Nerd Font Mono
-font_size 10.5
+font_size ${KMX_FONT:-10.5}
 window_padding_width 8
 confirm_os_window_close 0
 allow_remote_control socket-only
@@ -362,6 +363,15 @@ page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, p
   [ -n "${4:-}" ] && { local -a keys; read -ra keys <<< "$4"; X key "${keys[@]}"; sleep 0.8; }
   snap "$1"; X key Escape; for _ in $(seq 30); do K ls | grep -q kittymux_modal || break; sleep 0.1; done;
 }
+card() {   # card RIGHT X Y: the pointer to a row of the rail, then wait until what is right of the bar has changed and two pictures in a row agree
+  local now last="" rest; rest=$(DISPLAY=$DISP import -window root -crop "320x$SH+$1+0" rgb:- | sha256sum); X mousemove "$2" "$3"
+  for _ in $(seq 60); do
+    now=$(DISPLAY=$DISP import -window root -crop "320x$SH+$1+0" rgb:- | sha256sum)
+    [ "$now" != "$rest" ] && [ "$now" = "$last" ] && return 0
+    last=$now; sleep 0.1
+  done
+  return 1
+}
 idle() {   # CPU over KMX_CPU seconds with nothing happening (kitty stops its cursor blinking after 15), memory, and the time one redraw of the sidebar takes
   local hz t0 t1; cols 38; sleep 18; hz=$(getconf CLK_TCK); t0=$(awk '{print $14+$15}' "/proc/$KPID/stat"); sleep "$KMX_CPU"; t1=$(awk '{print $14+$15}' "/proc/$KPID/stat")
   echo "$1: idle CPU $(python3 -c "print(round(($t1-$t0)*100/$hz/$KMX_CPU,2))") %   RSS $(awk '/^Rss:/{print int($2/1024)}' "/proc/$KPID/smaps_rollup") MB   private $(awk '/^Private_(Clean|Dirty):/{s+=$2} END{print int(s/1024)}' "/proc/$KPID/smaps_rollup") MB"
@@ -557,7 +567,8 @@ row = tabs[min(1, len(tabs) - 1)]
 print(state["right"] // 2, (row[1] + row[2]) // 2)
 PYTHON
         )
-        X mousemove "$x" "$y"; sleep .7; snap "$s-peek"
+        card "$((2 * x))" "$x" "$y" || fail "no preview beside the row"
+        snap "$s-peek"
       fi
       if [[ -n ${KMX_RAIL_CHECK:-}${KMX_RAIL_BENCH:-} ]]; then
         DISPLAY=$DISP python3 "$REPO/tests/compact.py" "$SOCK" "$OUT" "$THEME" "$KPID" || fail "compact rail"

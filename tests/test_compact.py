@@ -1,4 +1,5 @@
 """Compact geometry and the preview's event contract without a compositor."""
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace as NS
@@ -28,10 +29,42 @@ class Sizing(unittest.TestCase):
                          [6, 5, 6, 7])
 
 
+    def test_windows_with_different_cells_share_one_count_and_none_gets_too_narrow(self):
+        for a in range(5, 31):
+            self.assertEqual(width.shared_cells([(a, 1, 0)]), width.rail_cells(a, 1))              # alone it is what it was
+            self.assertEqual(width.shared_cells([(a, 1, 0)] * 2), width.rail_cells(a, 1))
+            for b in range(5, 31):
+                for scale in (1, 4 / 3, 2):
+                    n = width.shared_cells([(a, 1, 0), (b, scale, 4)])
+                    self.assertEqual(n, width.shared_cells([(b, scale, 4), (a, 1, 0)]))
+                    self.assertGreaterEqual(n * a, 37, (a, b))
+                    self.assertGreaterEqual(n * b + 4, 37 * scale, (a, b))
+        self.assertEqual([width.shared_cells([(9, 1, 0), (b, 1, 0)]) for b in (9, 11, 12, 20)], [6, 5, 5, 5])
+
+    def test_a_skipped_rig_is_no_pass_because_of_an_old_result(self):
+        import shutil
+        import subprocess
+        import tempfile
+        rig = os.path.join(os.path.dirname(os.path.abspath(__file__)), "smoke_compact.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = os.path.join(tmp, "bin")
+            os.mkdir(tools)
+            for name, text in (("kitty", "echo 'kitty 0.51.1'"), ("cargo", "exit 0")):
+                with open(os.path.join(tools, name), "w") as f:
+                    f.write(f"#!/bin/sh\n{text}\n")
+                os.chmod(f.name, 0o700)
+            for name in ("bash", "dirname", "rm"):
+                os.symlink(shutil.which(name), os.path.join(tools, name))
+            open(os.path.join(tmp, "compact.ok"), "w").close()
+            got = subprocess.run(["bash", rig, tmp], env={"PATH": tools}, capture_output=True, text=True)
+            self.assertIn("SKIP: Xvfb", got.stdout)
+            self.assertNotEqual(got.returncode, 0)
+
+
 class Pointer(unittest.TestCase):
     def setUp(self):
         self.state = NS(osw=1, layer=None, timer=None, row=0, pressed=False, ratio=(2, 2), width=96)
-        self.fast = NS(remove_timer=Mock(), GLFW_PRESS=1, GLFW_RELEASE=0)
+        self.fast = NS(get_boss=lambda: NS(tab_for_id=lambda _id: ()), remove_timer=Mock(), GLFW_PRESS=1, GLFW_RELEASE=0)
         rows = [NS(kind="tab", tab_id=i + 1, y0=80*i, y1=80*i+80) for i in range(2)]
         self.enterContext(patch.dict(sys.modules, {"kitty.fast_data_types": self.fast}))
         self.enterContext(patch.object(px._S, "windows", {1: dict(right=96, hits=rows, sig=((), None, 96, 360, 2))}))
@@ -77,12 +110,25 @@ class Pointer(unittest.TestCase):
             with self.subTest(label):
                 px._S.windows[1] = dict(picture, rows={1: "a", 2: "a"})
                 self.state.layer, self.state.row, self.state.timer = layer, _, _ = Mock(), 1, None
-                self.state.place, self.state.text = peek.place(self.state), "a"
+                self.state.place, self.state.text, self.state.titles = peek.place(self.state), "a", []
                 self.arm.reset_mock(side_effect=True)
                 px._S.windows[1].update(change)
                 peek.settle(self.state)
                 self.assertEqual((self.arm.call_count, layer.finish.call_count), (shows, closes))
                 self.assertEqual(bool(self.state.row), not closes)
+
+    def test_a_new_name_of_any_pane_on_the_open_card_is_drawn(self):
+        lead, other = NS(title="Fix login", overlay_parent=None), NS(title="\u2802 Run checks", overlay_parent=None)
+        self.fast.get_boss = lambda: NS(tab_for_id=lambda _id: [lead, other])
+        px._S.windows[1]["rows"] = {1: "a"}
+        self.state.layer, self.state.row = layer, _ = Mock(), 1
+        self.state.place, self.state.text, self.state.titles = peek.place(self.state), "a", ["Fix login", "Run checks"]
+        other.title = "\u2810 Run checks"                # only its spinner moved
+        peek.settle(self.state)
+        self.arm.assert_not_called()
+        other.title = "\u2810 Write the docs"            # a pane behind the first: the row in the bar says nothing about it
+        peek.settle(self.state)
+        self.assertEqual((self.arm.call_count, layer.finish.call_count), (1, 0))
 
     def test_fast_sweep_over_20_rows_leaves_at_most_one_preview_and_all_dismissals_clear_it(self):
         rows = [NS(kind="tab", tab_id=i + 1, y0=40 * i, y1=40 * (i + 1)) for i in range(20)]
@@ -274,6 +320,24 @@ class RailVisualContract(unittest.TestCase):
             self.assertTrue(ticks(width, "done"), width)
             for state in ("idle", "unread", "working"):
                 self.assertFalse(ticks(width, state), (width, state))
+
+    def test_a_mark_can_be_asked_for_in_black(self):
+        try:
+            import cairo
+            import kittymux_barpx as B
+            import kittymux_groups as G
+            import kittymux_paint as paint
+            from test_barpx import pal
+        except (ImportError, ValueError):
+            self.skipTest("cairo/pango/rsvg not installed")
+        for state in ("waiting", "working", "done", "unread", "error"):
+            im = cairo.ImageSurface(cairo.FORMAT_ARGB32, 40, 40)
+            self.assertTrue(B.state_mark(paint.Painter(cairo.Context(im), 2, pal(), None), 10, 10, G.Row(0, "", "", state=state), pal(), 0x000000))
+            im.flush()
+            data = bytes(im.get_data())
+            pixels = {data[i:i + 4] for i in range(0, len(data), 4) if data[i + 3]}
+            self.assertTrue(pixels, state)
+            self.assertEqual({p[:3] for p in pixels}, {b"\0\0\0"}, state)
 
     def test_failed_is_a_stroke_over_a_dot_on_whole_pixels(self):
         try:
