@@ -27,7 +27,7 @@ function Header() {
     <nav aria-label="Primary">
       <DocLink>Docs</DocLink>
       <a href={REPO_URL}>GitHub <IconArrowUpRight aria-hidden="true" size={16}/></a>
-      <button className="change-theme" onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}>
+      <button type="button" className="change-theme" onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}>
         <span className="dark:hidden"><IconMoon size={19} aria-hidden="true"/><span className="sr-only">Use dark theme</span></span>
         <span className="hidden dark:block"><IconSun size={19} aria-hidden="true"/><span className="sr-only">Use light theme</span></span>
       </button>
@@ -61,7 +61,7 @@ function Home() {
           <nav aria-label="Footer">
             <a href="/" aria-label="kirX home"><Logo size={25}/></a>
             <DocLink>Read the docs</DocLink><Link to="/keys">Keys</Link><Link to="/changelog">Changelog</Link>
-            <a href={REPO_URL}>GitHub</a><a href={SPONSOR_URL}>Sponsor</a>
+            <a href={REPO_URL}>GitHub <IconArrowUpRight aria-hidden="true" size={15}/></a><a href={SPONSOR_URL}>Sponsor</a>
             <DocLink slug="users/privacy-and-security">Privacy</DocLink>
           </nav>
         </div>

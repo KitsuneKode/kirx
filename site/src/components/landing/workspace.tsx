@@ -27,7 +27,7 @@ export function usePlayback(ref: RefObject<HTMLElement | null>) {
       visible = entry.intersectionRatio >= 0.35;
       update();
     }, { threshold: 0.35 });
-    observer.observe(ref.current!);
+    if (ref.current) observer.observe(ref.current);
     motion.addEventListener('change', update);
     document.addEventListener('visibilitychange', update);
     return () => {
@@ -42,31 +42,42 @@ export function usePlayback(ref: RefObject<HTMLElement | null>) {
 export function TaskRow({ task, selected, choose, preview, stacked = false }: {
   task: Task; selected: boolean; choose: () => void; preview?: (show: boolean) => void; stacked?: boolean;
 }) {
+  const showDetail = ['Needs you', 'Failed'].includes(task.state);
+  const visible = [task.name, showDetail ? task.detail : ''].filter(Boolean).join(' ');
+  const extra = [task.app, task.state, !showDetail ? task.detail : ''].filter(Boolean).join(', ');
+  const label = extra ? `${visible}, ${extra}` : visible;
   return (
     <button type="button" className="task" data-task={task.id} data-state={task.state}
-      aria-label={[task.name, task.app, task.state, task.detail].filter(Boolean).join(', ')}
+      aria-label={label}
       aria-pressed={selected} onClick={choose}
       onPointerEnter={e => { if (e.pointerType === 'mouse') preview?.(true); }}
       onPointerLeave={() => preview?.(false)} onFocus={() => preview?.(true)} onBlur={() => preview?.(false)}>
       <span className={stacked ? 'tile stacked' : 'tile'}><img alt="" width="20" height="20" src={'/brand/tiles/' + task.icon + '.png'} /></span>
-      <span className="task-title">{task.name}</span>
-      {['Needs you', 'Failed'].includes(task.state) && <span className="detail">{task.detail}</span>}
+      <span className="task-title">{task.name}</span>{' '}
+      {showDetail && <span className="detail">{task.detail}</span>}
       <span className="mark" aria-hidden="true">{{ Working: '⋯', Finished: '✓', Failed: '!' }[task.state]}</span>
     </button>
   );
 }
 
-export function Preview({ task }: { task: Task }) {
+export function Preview({ task, rowIndex }: { task: Task; rowIndex?: number }) {
+  const top = rowIndex === undefined ? undefined : `${3.3 + Math.min(rowIndex, 4) * 3.05}em`;
   return (
-    <div className="peek" role="status">
+    <div className="peek" role="status" style={top ? { top } : undefined}>
       <strong>{task.name}</strong>
-      <div>{['filters','retry','schema','git'].includes(task.id) ? 'api' : 'orchard'} · {task.app}</div>
+      <div>{['filters', 'retry', 'schema', 'git'].includes(task.id) ? 'api' : 'orchard'} · {task.app}</div>
       <div className="peek-info">
-        <strong className={task.state === 'Needs you' ? 'waiting' : ''}>{task.state === 'Needs you' ? 'Waiting for permission' : task.state}</strong>
+        <strong className={task.state === 'Needs you' ? 'waiting' : task.state === 'Finished' ? 'good' : ''}>
+          {task.state === 'Needs you' ? 'Waiting for permission' : task.state || 'Idle'}
+        </strong>
         {task.detail}
       </div>
     </div>
   );
+}
+
+export function SidebarIcon() {
+  return <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="3.5" width="14" height="11" rx="2.5"/><path d="M7 4v10"/></svg>;
 }
 
 export function Pane({ title, children, folder = 'orchard', icon, active = true }: {
@@ -76,7 +87,7 @@ export function Pane({ title, children, folder = 'orchard', icon, active = true 
     <div className={active ? 'pane active' : 'pane'}>
       <div className="pane-top">
         {icon ? <i style={{ maskImage: 'url(/brand/marks/' + icon + '.svg)' }} /> : <span aria-hidden="true">❯_</span>}
-        <span>{title}</span><span className="folder">~/code/{folder}</span>
+        <span className="pane-title">{title}</span><span className="folder">{folder.includes(':') || folder.startsWith('~') ? folder : `~/code/${folder}`}</span>
         {active && <svg aria-hidden="true" className="pane-tools" viewBox="0 0 112 16" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round">
           <rect x="2" y="2" width="12" height="12" rx="2"/><rect x="26" y="2" width="12" height="12" rx="2"/>
           <path d="M8 2v12M26 8h12M53 10h-4V1h9v4"/><rect x="53" y="5" width="9" height="9" rx="1"/>
@@ -133,8 +144,8 @@ function Snapshots({ decision, answer }: { decision: Decision; answer: (choice: 
       {decision ? <p role="status">{decision === 'yes' ? '● Updating snapshots…' : 'Cancelled. No snapshots changed.'}</p> :
         <div className="options">
           Do you want to proceed?
-          <button data-answer="yes" onClick={() => answer('yes')}>❯ 1. Yes</button>
-          <button data-answer="no" onClick={() => answer('no')}>　2. No</button>
+          <button type="button" data-answer="yes" onClick={() => answer('yes')}>❯ 1. Yes</button>
+          <button type="button" data-answer="no" onClick={() => answer('no')}>　2. No</button>
         </div>}
     </Pane>
   );
@@ -171,17 +182,20 @@ export function Workspace() {
     setPeek(null);
     select(id);
     setFilter(null);
-    if (matchMedia('(max-width: 700px)').matches) setCompact(true);
+    if (matchMedia('(max-width: 720px)').matches) setCompact(true);
   };
   const answer = (choice: Decision) => {
     setDecision(choice);
     setPeek(null);
   };
   const reset = () => {
+    setManual(true);
     setCompact(undefined);
     setActivity(false);
-    choose('search');
-    answer(null);
+    setPeek(null);
+    setFilter(null);
+    select('search');
+    setDecision(null);
   };
   useEffect(() => {
     if (manual || !playback || decision) return;
@@ -191,7 +205,7 @@ export function Workspace() {
     return () => clearTimeout(timer);
   }, [manual, playback, selected, decision]);
   useEffect(() => {
-    if (filter !== null) search.current?.focus({preventScroll:true});
+    if (filter !== null) search.current?.focus({ preventScroll: true });
   }, [filter]);
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -212,8 +226,9 @@ export function Workspace() {
     ...t, state: decision === 'yes' ? 'Working' : '', detail: decision === 'yes' ? 'Updating snapshots' : 'Cancelled',
   } : t);
   const active = rows.find(t => t.id === selected)!;
-  const groups = activity ? ['Needs you','Working','Finished','Other tabs'] : ['orchard','api'];
+  const groups = activity ? ['Needs you', 'Working', 'Finished', 'Other tabs'] : ['orchard', 'api'];
   const hovered = rows.find(t => t.id === peek);
+  const hoveredIdx = hovered ? rows.indexOf(hovered) : undefined;
   return (
     <div id="workspace" ref={workspace} role="group" aria-label="Try kirX with six simulated agents"
       onFocusCapture={touched} onPointerDownCapture={touched}
@@ -222,29 +237,29 @@ export function Workspace() {
       <div className="window hero-window terminal" data-compact={compact}>
         <div className="sidebar">
           <div className="bar-tools">
-            <button id="compact" aria-label="Toggle compact sidebar" onClick={() => {
+            <button type="button" id="compact" aria-label="Toggle compact sidebar" onClick={() => {
               setPeek(null);
-              setCompact(!(compact ?? matchMedia('(max-width: 700px)').matches));
+              setCompact(!(compact ?? matchMedia('(max-width: 720px)').matches));
             }}>
-              <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="3.5" width="14" height="11" rx="2.5"/><path d="M7 4v10"/></svg>
+              <SidebarIcon/>
             </button>
-            <button aria-label="Search tabs" onClick={() => setFilter(filter === null ? '' : null)}>
+            <button type="button" aria-label="Search tabs" onClick={() => setFilter(filter === null ? '' : null)}>
               <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m12 12 4 4"/></svg>
             </button>
-            <button aria-label="Group by activity" aria-pressed={activity} onClick={() => setActivity(!activity)}>
+            <button type="button" aria-label="Group by activity" aria-pressed={activity} onClick={() => setActivity(!activity)}>
               <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M6 5h9M6 9h9M6 13h9M3 5h.2M3 9h.2M3 13h.2"/></svg>
               {!decision && <i className="dot"/>}
             </button>
           </div>
           {groups.map(group => {
-            const list = rows.filter((t,i) => group === (activity ? t.state || 'Other tabs' : i < 4 ? 'orchard' : 'api'));
+            const list = rows.filter((t, i) => group === (activity ? t.state || 'Other tabs' : i < 4 ? 'orchard' : 'api'));
             return list.length > 0 && <div key={group} className="task-list">
               <div className="project">{group}</div>
               {list.map(t => <TaskRow key={t.id} task={t} selected={selected === t.id}
                 stacked={t.id === 'search'} choose={() => choose(t.id)} preview={on => setPeek(on ? t.id : null)}/>)}
             </div>;
           })}
-          {hovered && <Preview task={hovered}/>}
+          {hovered && <Preview task={hovered} rowIndex={hoveredIdx}/>}
         </div>
         <div className="panes" key={selected}>
           {selected === 'search' ? <>
@@ -259,20 +274,20 @@ export function Workspace() {
           </> : selected === 'snapshots' ? <Snapshots decision={decision} answer={answer}/>
             : selected === 'editor' ? <Editor active /> : <TaskPane task={active}/>}
         </div>
-        {filter !== null && <div className="tab-search">
+        {filter !== null && <div className="tab-search" role="dialog" aria-label="Search tabs">
           <div><input type="search" value={filter} ref={search} aria-label="Search tabs" placeholder="Search tabs" onChange={e => setFilter(e.target.value)}/>
-          <button onClick={() => setFilter(null)}>Close</button></div>
+          <button type="button" onClick={() => setFilter(null)}>Close</button></div>
           {rows.filter(t => t.name.toLowerCase().includes(filter.toLowerCase())).map(t =>
-            <button key={t.id} onClick={() => choose(t.id)}>{t.name}</button>)}
+            <button type="button" key={t.id} onClick={() => choose(t.id)}>{t.name}</button>)}
         </div>}
       </div>
       <div className="hero-actions">
-        <button id="jump" aria-keyshortcuts="Control+Alt+Y" onClick={() => choose('snapshots')}>
+        <button type="button" id="jump" aria-keyshortcuts="Control+Alt+Y" onClick={() => choose('snapshots')}>
           <Keys chord="Ctrl Alt Y"/><span>{decision ? 'Go to Claude' : 'Jump to Claude’s question'}</span>
         </button>
-        <button id="reset" onClick={reset}>Reset</button>
+        <button type="button" id="reset" onClick={reset}>Reset</button>
       </div>
-      <span className="sr-only" role="status">{manual && [active.name,active.state,active.detail].join('. ')}</span>
+      <span className="sr-only" role="status">{manual && [active.name, active.state, active.detail].join('. ')}</span>
     </div>
   );
 }
