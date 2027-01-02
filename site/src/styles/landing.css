@@ -213,20 +213,15 @@
   & #undo-key img { width: 100%; height: auto; display: block; }
   & #undo-key:hover { transform: translateY(-4px) rotate(-3deg); }
   & #undo-key:active { transform: translateY(4px) scale(.95); }
-  & .undo-proof { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr); gap: min(6vw, 92px); align-items: center; border-top: 1px solid #3913352e; padding-top: clamp(28px, 3.2vw, 44px); }
-  & .undo-proof p { font-size: clamp(16px, 1.28vw, 19px); line-height: 1.5; color: #533047; max-width: 24em; }
+  & .undo-proof { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 4fr); gap: min(6vw, 92px); align-items: center; border-top: 1px solid #3913352e; padding-top: clamp(28px, 3.2vw, 44px); }
+  & .undo-proof .proof-stage { grid-area: 1/1; }
+  & .undo-proof .proof-copy { grid-area: 1/2; font-size: clamp(16px, 1.28vw, 19px); line-height: 1.5; color: #533047; max-width: 24em; }
 
   /* Centered editorial band for Kill the terminal. Keep the work. */
   & .feature-center { padding-block: var(--space); text-align: center; }
   & .feature-center .copy { max-width: 44em; margin-inline: auto; }
   & .feature-center .copy p { margin: 18px auto 0; max-width: 34em; }
-  & .center-stage { max-width: 920px; margin: clamp(28px, 3.2vw, 44px) auto 0; }
-
-  /* Flipped band (clip left, copy right) on tinted plum/surface-hi for Drag a split */
-  & #drag { background: var(--surface-hi); border-block: 1px solid var(--line); }
-  & #drag .pair { grid-template-columns: minmax(0, 6fr) minmax(0, 4fr); }
-  & #drag .copy { grid-area: 1/2; }
-  & #drag .drag-stage { grid-area: 1/1; }
+  & .center-stage { max-width: 900px; margin: clamp(28px, 3.2vw, 44px) auto 0; }
 
   /* Site real-kitty clip player: zero watermark, Play/Pause on bottom-right away from the left sidebar rail */
   & .clip-frame { position: relative; border-radius: 16px; overflow: hidden; background: var(--stage-bg); border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent); box-shadow: 0 24px 48px -18px #21061f42, 0 4px 12px -4px #17101924; }
@@ -238,15 +233,21 @@
     & .clip-frame:is(:hover, :focus-within) .clip-toggle { opacity: 1; }
   }
 
-  & .duet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: min(6vw, 92px); padding-block: var(--space); align-items: start; }
-  & .duet section { display: flex; flex-direction: column; min-width: 0; }
-  & .duet .copy p { font-size: clamp(17px, 1.32vw, 19.5px); max-width: 26em; }
-  & .duet .window, & .duet .popup { min-height: 18em; font-size: clamp(13px, 1.02vw, 15.5px); }
+  /* Two machines: tinted band with full-width header and balanced 2-up switcher + real reconnect clip */
+  & #remote { background: var(--surface-hi); border-block: 1px solid var(--line); padding-block: var(--space); }
+  & .remote-head { display: flex; justify-content: space-between; align-items: end; gap: 28px; margin-bottom: clamp(28px, 3.2vw, 44px); }
+  & .remote-head p { font-size: clamp(17px, 1.4vw, 20px); line-height: 1.54; color: var(--muted); max-width: 24em; padding-bottom: 4px; }
+  & .remote-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(24px, 3vw, 44px); align-items: start; }
+  & .remote-col { display: flex; flex-direction: column; min-width: 0; }
+  & #remote .window { aspect-ratio: 16 / 9; min-height: 18em; font-size: clamp(13px, 1.02vw, 15.5px); border-radius: 16px; }
   & #remote .sidebar { width: 40%; }
   & #remote .term-code { padding-top: 1.15em; }
-  & .remote-proof { margin-top: 22px; }
-  & .duet small { color: var(--muted); }
-  & .duet kbd { font-size: .81em; padding-inline: 5px; min-width: 22px; height: 22px; }
+  & .remote-col small, & #usage .copy small { display: block; font-size: 15px; line-height: 1.5; max-width: 34em; margin-top: 14px; color: var(--muted); }
+
+  /* Usage: flipped pair (card left, copy right) so it contrasts with #remote above and #install below */
+  & #usage.pair { grid-template-columns: minmax(0, 5.5fr) minmax(0, 4.5fr); }
+  & .usage-art { display: grid; place-items: center; padding: clamp(28px, 3.6vw, 52px) clamp(18px, 2.6vw, 36px); border-radius: 24px; background: var(--surface); border: 1px solid var(--line); }
+  & .usage-art .popup { width: 100%; max-width: 520px; }
   & .meter { display: grid; grid-template-columns: 4.5em 1fr 24% 3em; gap: .75em; align-items: center; padding: .46em .75em; font-variant-numeric: tabular-nums; }
   & .meter > span:nth-child(2) { font-size: .88em; color: var(--quiet); }
   & .meter .pct { text-align: right; font-weight: 540; }
@@ -296,7 +297,8 @@
 .dark .kx #undo .copy p, .dark .kx #undo .copy small, .dark .kx .undo-proof p { color: var(--on-brand-soft); }
 .dark .kx #undo .how, .dark .kx .undo-proof { border-color: #ffffff30; }
 .dark .kx .undo-stage { background: #a33481; }
-.dark .kx #drag { background: #241326; }
+.dark .kx #remote { background: #241326; }
+.dark .kx .usage-art { background: #1e1320; border-color: #ffffff18; }
 
 @media (prefers-reduced-motion: no-preference) {
   .kx :is(a, button, kbd, #undo-key) { transition: transform var(--dur-micro) var(--ease), background-color var(--dur-micro) var(--ease), box-shadow var(--dur-micro) var(--ease), color var(--dur-micro) var(--ease), opacity var(--dur-micro) var(--ease); }
@@ -321,9 +323,12 @@
   .kx {
     & .intro { flex-direction: column; align-items: flex-start; gap: 20px; }
     & .intro > div { width: 100%; max-width: 460px; padding-bottom: 0; }
-    & .pair, & #narrow .pair, & #drag .pair, & .undo-proof { grid-template-columns: minmax(0, 1fr); gap: 32px; }
-    & #narrow .copy, & #drag .copy, & #drag .drag-stage { grid-area: auto; }
-    & .duet { grid-template-columns: minmax(0, 1fr); gap: 52px; }
+    & .pair, & #narrow .pair, & #usage.pair, & .undo-proof { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+    & #narrow .copy, & .undo-proof .proof-stage, & .undo-proof .proof-copy { grid-area: auto; }
+    & #usage .copy { order: -1; }
+    & .remote-head { flex-direction: column; align-items: flex-start; gap: 16px; }
+    & .remote-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+    & #remote .window { aspect-ratio: auto; min-height: 17em; }
     & .copy p { max-width: 34em; }
     & .feature-center { text-align: left; }
     & .feature-center .copy { margin-inline: 0; }

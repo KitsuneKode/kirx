@@ -30,25 +30,62 @@ SYSTEM_FONTS = [
 ]
 
 
+_WARNED_MISSING_INTER = False
+
+
+def _apply_variation(font: ImageFont.FreeTypeFont, size: int, weight: int) -> ImageFont.FreeTypeFont:
+    try:
+        axes = font.get_variation_axes()
+        if axes:
+            vals = []
+            for ax in axes:
+                name = (ax.get("name") or b"").decode("utf-8", "ignore").lower()
+                lo, hi, default = ax.get("minimum", 0), ax.get("maximum", 1000), ax.get("default", 400)
+                if "weight" in name:
+                    vals.append(max(lo, min(hi, weight)))
+                elif "optical" in name:
+                    vals.append(max(lo, min(hi, size)))
+                else:
+                    vals.append(default)
+            font.set_variation_by_axes(vals)
+    except Exception:
+        pass
+    return font
+
+
 def load_font(size: int, weight: int = 600) -> ImageFont.FreeTypeFont:
-    # Try converting/loading Geist variable font or system sans bold
-    for cand in [
-        Path("/home/kitsunekode/.local/share/fonts/Inter/Inter-SemiBold.ttf"),
-        Path("/home/kitsunekode/.local/share/fonts/Inter/InterVariable.ttf"),
-        *SYSTEM_FONTS,
-    ]:
+    global _WARNED_MISSING_INTER
+    # 1. Prefer Inter via fontconfig (fc-match)
+    try:
+        fc = subprocess.check_output(["fc-match", "-f", "%{file}", "Inter:weight=semibold"], text=True).strip()
+        if fc and "inter" in Path(fc).name.lower() and Path(fc).is_file():
+            return _apply_variation(ImageFont.truetype(fc, size=size), size, weight)
+    except Exception:
+        pass
+
+    # 2. Check user's ~/.local/share/fonts/Inter via Path.home()
+    user_inter = Path.home() / ".local" / "share" / "fonts" / "Inter"
+    if user_inter.is_dir():
+        for pat in ("Inter-SemiBold.ttf", "InterVariable.ttf", "*Variable*.ttf", "*SemiBold*.ttf", "*.ttf", "*.otf"):
+            for cand in sorted(user_inter.glob(pat)):
+                if cand.is_file():
+                    return _apply_variation(ImageFont.truetype(str(cand), size=size), size, weight)
+
+    if not _WARNED_MISSING_INTER:
+        _WARNED_MISSING_INTER = True
+        sys.stderr.write(
+            "Note: Inter font not found via fontconfig (fc-match) or ~/.local/share/fonts/Inter; "
+            "falling back to system sans-serif.\n"
+        )
+
+    # 3. System fallbacks
+    for cand in SYSTEM_FONTS:
         if cand.is_file():
-            f = ImageFont.truetype(str(cand), size=size)
-            try:
-                f.set_variation_by_axes([weight])
-            except Exception:
-                pass
-            return f
-    # Fallback via fc-match
+            return _apply_variation(ImageFont.truetype(str(cand), size=size), size, weight)
     try:
         out = subprocess.check_output(["fc-match", "-f", "%{file}", "sans:weight=semibold"], text=True).strip()
         if out and Path(out).is_file():
-            return ImageFont.truetype(out, size=size)
+            return _apply_variation(ImageFont.truetype(out, size=size), size, weight)
     except Exception:
         pass
     return ImageFont.load_default()
@@ -281,6 +318,7 @@ def encode_frames(frames_rgb: list[Image.Image], out_path: Path, codec_args: lis
             "ffmpeg", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgb24",
             "-s", f"{w}x{h}", "-r", str(fps), "-i", "-",
+            "-map_metadata", "-1",
             *codec_args, "-an", str(out_path),
         ],
         stdin=subprocess.PIPE,
@@ -313,8 +351,8 @@ def make_contact_sheet(frames: list[Image.Image], out_png: Path, fps: int = 30, 
         thumb = im.resize((tile_w, tile_h), Image.Resampling.LANCZOS)
         sheet.paste(thumb, (x, y))
         tag = f"{ts:.1f}s"
-        draw.rounded_rectangle([x + 8, y + 8, x + 64, y + 34], radius=6, fill=(10, 13, 17))
-        draw.text((x + 15, y + 11), tag, fill=(255, 246, 250), font=font)
+        draw.rounded_rectangle([x + 8, y + tile_h - 34, x + 64, y + tile_h - 8], radius=6, fill=(10, 13, 17))
+        draw.text((x + 15, y + tile_h - 31), tag, fill=(255, 246, 250), font=font)
     out_png.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_png, optimize=True)
 
@@ -373,7 +411,15 @@ def main() -> None:
         site_webm = args.site_out / f"{args.slug}.webm"
         poster = args.site_out / f"{args.slug}.webp"
         encode_frames(site_frames, site_mp4, ["-c:v", "libx264", "-preset", "slow", "-crf", "26", "-pix_fmt", "yuv420p", "-movflags", "+faststart"], fps)
-        encode_frames(site_frames, site_webm, ["-c:v", "libvpx-vp9", "-crf", "36", "-b:v", "0", "-deadline", "good", "-cpu-used", "2", "-row-mt", "1"], fps)
+        for crf in ("34", "38", "42", "46"):
+            encode_frames(
+                site_frames,
+                site_webm,
+                ["-c:v", "libvpx-vp9", "-crf", crf, "-b:v", "0", "-pix_fmt", "yuv420p", "-deadline", "good", "-cpu-used", "2", "-row-mt", "1"],
+                fps,
+            )
+            if site_webm.stat().st_size <= 590 * 1024:
+                break
         site_frames[0].save(poster, format="WEBP", quality=86)
 
         # Helper to render one X cut (4:5 or 1:1)

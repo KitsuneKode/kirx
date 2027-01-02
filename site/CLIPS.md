@@ -1,9 +1,10 @@
 # kirX short clips, post copy and launch film storyboard
 
-All six showcase clips are recorded from real kitty 0.51.1 on a private Xvfb display with synthetic projects and rendered into two cuts:
+All five active showcase clips are recorded from real kitty 0.51.1 on a private 2x (1920x1080 @ 192 DPI) Xvfb display with synthetic projects and rendered into three cuts:
 
-- **Site (16:9, `960×540`)**: `site/public/assets/clips/<slug>.{webm,mp4,webp}` (under 600 KB each, fixed size, poster frame, lazy-loaded near view, paused off screen, still under `prefers-reduced-motion`).
-- **X (1:1, `1080×1080`)**: H.264 `yuv420p` MP4 framed on the Sidelong Damson stage with a quiet bottom-right `kirX` corner mark (under 5 MB each).
+- **Site (16:9, `960×540`)**: `site/public/assets/clips/<slug>.{webm,mp4,webp}` (VP9 yuv420p under 600 KB each, fixed size, no watermark, poster frame, lazy-loaded near view, muted auto-play in view, paused off screen, poster + Play under `prefers-reduced-motion`). Three clips stand beside the features they prove (`01-undo`, `02-survive`, `05-reconnect`).
+- **X (4:5 `1080×1350` and 1:1 `1080×1080`)**: H.264 `yuv420p` MP4 framed on the Sidelong Damson stage with a persistent 1-line hook above, 2x camera move, pressed-only keycaps at the foot, and a quiet bottom-right `kirX` corner mark (under 5 MB each). Includes `03-waiting` and `06-palette` for X only.
+- **Note on `04-drag`**: Left out of this build because dragging a pane card onto a drawn pixel-bar tab row requires the drop-target mapping in `parity/pane-moves` (not yet in `main`). Once merged, run `bash tools/build-site-clips.sh 4`.
 
 Regenerate every clip after motion or sidebar branches merge with one command:
 
@@ -20,22 +21,22 @@ Takes committed before those merges are marked `"placeholder": true` in `site/pu
 ## Plain post text (one per clip)
 
 ### 1. Undo close (`01-undo`)
-Closed the wrong tab by mistake. Press Undo within 30 seconds and the tab comes back with the same program still counting — never killed, never restarted. Built inside kitty on Linux with kirX.
+Closed the wrong tab by mistake. Press Undo within 30 seconds and the tab comes back with the same program still counting. Never killed, never restarted. Built inside kitty on Linux with kirX.
 
 ### 2. Survive terminal quit (`02-survive`)
 Killed kitty with `kill -9`. Opened it again. The test runner inside a local Rex workspace kept counting the whole time and came right back in the same pane.
 
 ### 3. Four agents, one asks (`03-waiting`)
-Four coding agents running in kitty. One asks for permission — one blue dot lights up in the sidebar, and `Ctrl+Alt+Y` takes you straight to its question.
+Four coding agents running in kitty. One asks for permission. One blue dot lights up in the sidebar, and `Ctrl+Alt+Y` takes you straight to its question.
 
-### 4. Drag a pane to another tab (`04-drag`)
-Grab a pane’s title bar and drop it on another tab in the sidebar. The split moves straight across without typing a command.
+### 4. Drag a pane to another tab (`04-drag`, pending `parity/pane-moves`)
+Left out until `parity/pane-moves` merges pixel-bar drop targets to `main`.
 
 ### 5. Remote reconnect (`05-reconnect`)
 Cut the network link to a remote build box. The pane keeps your screen, tells you the line dropped, refuses stray keystrokes, and reconnects on its own when the link returns.
 
 ### 6. Command palette (`06-palette`)
-One shortcut opens the palette over your panes. Type three letters, press Enter, and you’re on that tab — without hunting through windows.
+One shortcut opens the palette over your panes. Type three letters, press Enter, and you’re on that tab without hunting through windows.
 
 ---
 

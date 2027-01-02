@@ -44,7 +44,7 @@ if [ "${1:-}" = "--record" ]; then
   shift 4
 else
   CLIPS=("$@")
-  [ "${#CLIPS[@]}" -gt 0 ] || CLIPS=(1 2 3 4 5 6)
+  [ "${#CLIPS[@]}" -gt 0 ] || CLIPS=(1 2 3 5 6)
   RAW_DIR=$(mktemp -d "${TMPDIR}/kirx-clips-raw.XXXXXX")
   trap 'rm -rf "$RAW_DIR"' EXIT
   for c in "${CLIPS[@]}"; do
@@ -358,12 +358,12 @@ S
   "camera": [
     [0.0, 1.0, 0.50, 0.50],
     [0.40, 1.0, 0.50, 0.50],
-    [0.95, 2.05, 0.44, 0.48],
-    [1.55, 2.05, 0.44, 0.48],
+    [0.95, 1.95, 0.52, 0.36],
+    [1.55, 1.95, 0.52, 0.36],
     [2.10, 2.35, 0.14, 0.88],
     [3.35, 2.35, 0.14, 0.88],
-    [3.90, 2.05, 0.44, 0.48],
-    [5.70, 2.05, 0.44, 0.48]
+    [3.90, 1.95, 0.52, 0.36],
+    [5.70, 1.95, 0.52, 0.36]
   ],
   "keys": [
     {"start": 1.15, "end": 1.75, "keys": ["Ctrl", "Shift", "Q"]},
@@ -395,7 +395,7 @@ printf '  \033[32m✓\033[0m preserves session state on reload\n\n'
 n=16
 while true; do
   n=$((n + 1))
-  printf '\r\033[1;32m✓ %d checks passed\033[0m   \033[2m0 fail · rex workspace\033[0m\033[K' "$n"
+  printf '\r\033[1;32m✓ %d checks passed\033[0m  \033[2m0 fail · rex\033[0m\033[K' "$n"
   sleep 0.30
 done
 SH
@@ -478,8 +478,8 @@ PY
   "camera": [
     [0.0, 1.0, 0.50, 0.50],
     [0.40, 1.0, 0.50, 0.50],
-    [0.95, 2.05, 0.45, 0.42],
-    [5.00, 2.05, 0.45, 0.42]
+    [0.95, 1.95, 0.52, 0.36],
+    [5.00, 1.95, 0.52, 0.36]
   ],
   "keys": [
     {"start": 1.50, "end": 2.35, "keys": ["kill -9 kitty"]}
@@ -533,8 +533,8 @@ S
     [0.40, 1.0, 0.50, 0.50],
     [0.95, 2.30, 0.16, 0.28],
     [2.95, 2.30, 0.16, 0.28],
-    [3.50, 2.05, 0.48, 0.44],
-    [5.60, 2.05, 0.48, 0.44]
+    [3.50, 1.88, 0.54, 0.45],
+    [5.60, 1.88, 0.54, 0.45]
   ],
   "keys": [
     {"start": 2.90, "end": 3.55, "keys": ["Ctrl", "Alt", "Y"]}
@@ -727,12 +727,17 @@ F new --shell none buildbox -- bash -c '
   printf "\033[2msrc/filters.test.ts:\033[0m\n"
   printf "  \033[32m✓\033[0m skips archived rows by default\n"
   printf "  \033[32m✓\033[0m trims blank query strings\n"
+  printf "  \033[32m✓\033[0m preserves sort order on tie\n"
   printf "\033[2msrc/imports.test.ts:\033[0m\n"
-  printf "  \033[32m✓\033[0m retries twice on 429\n\n"
+  printf "  \033[32m✓\033[0m backs off on 429 responses\n"
+  printf "  \033[32m✓\033[0m retries twice on 429\n"
+  printf "\033[2msrc/sync.test.ts:\033[0m\n"
+  printf "  \033[32m✓\033[0m keeps pane state across reconnect\n"
+  printf "  \033[32m✓\033[0m flushes queued output on resume\n\n"
   n=24
   while true; do
     n=$((n + 1))
-    printf "\r\033[1;32m✓ %d checks passed\033[0m  \033[2m(remote · buildbox)\033[0m\033[K" "$n"
+    printf "\r\033[1;32m✓ %d checks passed\033[0m  \033[2m(buildbox)\033[0m\033[K" "$n"
     sleep 0.30
   done
 ' >/dev/null
@@ -765,15 +770,15 @@ kitty @ --to "$SOCK" load-config; sleep 0.35; kitty @ --to "$SOCK" load-config; 
 ffmpeg -loglevel error -y -f x11grab -framerate 30 -video_size "${W}x${H}" -i "$DISP" \
   -c:v libx264 -preset ultrafast -crf 11 -pix_fmt yuv420p "$T/raw.mp4" &
 fp=$!; pids+=("$fp")
-sleep 1.2
+sleep 0.9
 touch "$T/cut"
 ip link set here down
 for _ in $(seq 50); do kitty @ --to "$SOCK" get-text 2>/dev/null | grep -Eq "Connection lost|not running|Trying" && break; sleep .1; done
-sleep 2.1
+sleep 1.7
 ip link set here up
 rm -f "$T/cut"
 for _ in $(seq 100); do kitty @ --to "$SOCK" get-text 2>/dev/null | grep -Eq "Connection lost|not running|Trying" || break; sleep .1; done
-sleep 2.1
+sleep 2.3
 kill -INT "$fp" 2>/dev/null || true; wait "$fp" 2>/dev/null || true
 NS
     cp "$T/raw.mp4" "$RAW_OUT"
@@ -781,12 +786,12 @@ NS
 {
   "slug": "05-reconnect",
   "hook": "Wi-Fi gone. Work isn't.",
-  "max_dur": 6.2,
+  "max_dur": 6.6,
   "camera": [
     [0.0, 1.0, 0.50, 0.50],
-    [0.40, 1.0, 0.50, 0.50],
-    [0.95, 2.00, 0.56, 0.54],
-    [6.20, 2.00, 0.56, 0.54]
+    [0.35, 1.0, 0.50, 0.50],
+    [0.95, 1.65, 0.555, 0.72],
+    [6.60, 1.65, 0.555, 0.72]
   ],
   "keys": []
 }
@@ -831,10 +836,10 @@ S
   "camera": [
     [0.0, 1.0, 0.50, 0.50],
     [0.35, 1.0, 0.50, 0.50],
-    [0.95, 2.10, 0.50, 0.44],
-    [2.90, 2.10, 0.50, 0.44],
-    [3.45, 2.05, 0.44, 0.36],
-    [5.50, 2.05, 0.44, 0.36]
+    [0.95, 1.90, 0.50, 0.33],
+    [2.90, 1.90, 0.50, 0.33],
+    [3.45, 1.95, 0.53, 0.35],
+    [5.50, 1.95, 0.53, 0.35]
   ],
   "keys": [
     {"start": 0.65, "end": 1.30, "keys": ["Ctrl", "Alt", "Shift", "Space"]},

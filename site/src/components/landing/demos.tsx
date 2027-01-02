@@ -118,8 +118,10 @@ function Undo() {
         </div>
       </div>
       <div className="bounds undo-proof">
-        <p>Close a running test watcher, press Undo, and the counter returns higher than when it left.</p>
-        <ClipFrame slug="01-undo" label="Close a tab by mistake, press Undo, and the same program returns still counting" />
+        <p className="proof-copy">Close a running test watcher, press Undo, and the counter returns higher than when it left.</p>
+        <div className="proof-stage">
+          <ClipFrame slug="01-undo" label="Close a tab by mistake, press Undo, and the same program returns still counting" />
+        </div>
       </div>
     </section>
   );
@@ -139,52 +141,42 @@ function Survive() {
   );
 }
 
-function Drag() {
-  return (
-    <section id="drag" aria-labelledby="drag-title">
-      <div className="bounds pair">
-        <div className="copy">
-          <h2 id="drag-title">Drag a split to another tab.</h2>
-          <p>Grab a pane card header and drop it onto any tab in the sidebar. The split moves straight across without a command.</p>
-          <div className="how"><Keys chord="Ctrl Alt Shift J"/> Or join from the keyboard</div>
-        </div>
-        <div className="drag-stage">
-          <ClipFrame slug="04-drag" label="Drag a pane header onto another tab in the sidebar to move the split across" />
-        </div>
-      </div>
-    </section>
-  );
-}
-
 function Remote() {
   const [remote, set] = useState(false);
   return (
     <section id="remote" aria-labelledby="remote-title">
-      <div className="copy">
-        <h2 id="remote-title">Two machines.<br/>One sidebar.</h2>
-        <p>Connect to a Rex server over SSH (beta). Pick a tab on the build machine just like a local one.</p>
-      </div>
-      <div className="window terminal">
-        <div className="sidebar">
-          <div className="project">orchard</div>
-          <button type="button" className="task" aria-pressed={!remote} onClick={() => set(false)}>
-            <span className="tile"><img src="/brand/tiles/neovim.png" alt="" width="20" height="20"/></span>
-            <span className="task-title">search.ts</span>
-          </button>
-          <div className="project">api · buildbox</div>
-          <button type="button" data-remote="" className="task" aria-pressed={remote} onClick={() => set(true)}>
-            <span className="tile"><img src="/brand/tiles/shell.png" alt="" width="20" height="20"/></span>
-            <span className="task-title">Run tests</span>
-          </button>
+      <div className="bounds">
+        <div className="remote-head">
+          <h2 id="remote-title">Two machines.<br/>One sidebar.</h2>
+          <p>Connect to a Rex server over SSH (beta). Pick a tab on the build machine just like a local one.</p>
         </div>
-        <div className="panes" aria-live="polite">
-          {remote ? <Pane title="Run tests" folder="buildbox:~/code/api"><span className="gold">buildbox</span> ❯ bun test<p className="good">✓ filters<br/>✓ search<br/>✓ imports</p><p>12 pass　0 fail</p></Pane> :
-            <Pane title="search.ts" icon="neovim"><span className="purple">const</span> q = input.value<br/><span className="purple">const</span> term = q.trim()<br/>if (!term) return []<p>return index.find(term)</p></Pane>}
+        <div className="remote-grid">
+          <div className="remote-col">
+            <div className="window terminal">
+              <div className="sidebar">
+                <div className="project">orchard</div>
+                <button type="button" className="task" aria-pressed={!remote} onClick={() => set(false)}>
+                  <span className="tile"><img src="/brand/tiles/neovim.png" alt="" width="20" height="20"/></span>
+                  <span className="task-title">search.ts</span>
+                </button>
+                <div className="project">api · buildbox</div>
+                <button type="button" data-remote="" className="task" aria-pressed={remote} onClick={() => set(true)}>
+                  <span className="tile"><img src="/brand/tiles/shell.png" alt="" width="20" height="20"/></span>
+                  <span className="task-title">Run tests</span>
+                </button>
+              </div>
+              <div className="panes" aria-live="polite">
+                {remote ? <Pane title="Run tests" folder="buildbox:~/code/api"><span className="gold">buildbox</span> ❯ bun test<p className="good">✓ filters<br/>✓ search<br/>✓ imports</p><p>12 pass　0 fail</p></Pane> :
+                  <Pane title="search.ts" icon="neovim"><span className="purple">const</span> q = input.value<br/><span className="purple">const</span> term = q.trim()<br/>if (!term) return []<p>return index.find(term)</p></Pane>}
+              </div>
+            </div>
+            <small>Try “Run tests” to switch from your laptop to the build machine.</small>
+          </div>
+          <div className="remote-col">
+            <ClipFrame slug="05-reconnect" label="Network link to a remote machine drops, the pane says so while keeping its screen, then reconnects automatically" />
+            <small>If the link drops, the pane keeps its screen, says so, and reconnects on its own.</small>
+          </div>
         </div>
-      </div>
-      <small>Try “Run tests”. If the link drops, the pane keeps its screen, says so, and reconnects on its own.</small>
-      <div className="remote-proof">
-        <ClipFrame slug="05-reconnect" label="Network link to a remote machine drops, the pane says so while keeping its screen, then reconnects automatically" />
       </div>
     </section>
   );
@@ -193,29 +185,34 @@ function Remote() {
 function Usage() {
   const [weekly, set] = useState(false);
   return (
-    <section id="usage" aria-labelledby="usage-title">
-      <div className="copy"><h2 id="usage-title">How much<br/>is left?</h2>
-        <p>Check how much you’ve used and when each limit resets. Live provider quotas are opt-in.</p></div>
-      <div className="popup meters">
-        <div className="pop-title">Usage <button type="button" data-usage="" aria-pressed={weekly} onClick={() => set(!weekly)}>{weekly ? 'Show all' : 'Weekly only'}</button></div>
-        {['Codex', 'Claude Code'].map((agent, i) => <div key={agent}>
-          <div className="project">{agent}</div>
-          {['5 hours', 'Week'].map((period, j) => {
-            const n = i * 2 + j;
-            const value = [69, 32, 48, 21][n];
-            return (!weekly || j === 1) && <div className="meter" key={period}>
-              <span>{period}</span><span>back in {['44m', '4d 6h', '2h 30m', '5d 22h'][n]}</span>
-              <i aria-hidden="true"><i style={{ width: value + '%' }}/></i><span className="pct">{value}%</span>
-            </div>;
-          })}
-        </div>)}
-        <span className="sr-only" role="status">{weekly ? 'Weekly limits' : 'All limits'}</span>
+    <section id="usage" className="bounds pair" aria-labelledby="usage-title">
+      <div className="usage-art">
+        <div className="popup meters">
+          <div className="pop-title">Usage <button type="button" data-usage="" aria-pressed={weekly} onClick={() => set(!weekly)}>{weekly ? 'Show all' : 'Weekly only'}</button></div>
+          {['Codex', 'Claude Code'].map((agent, i) => <div key={agent}>
+            <div className="project">{agent}</div>
+            {['5 hours', 'Week'].map((period, j) => {
+              const n = i * 2 + j;
+              const value = [69, 32, 48, 21][n];
+              return (!weekly || j === 1) && <div className="meter" key={period}>
+                <span>{period}</span><span>back in {['44m', '4d 6h', '2h 30m', '5d 22h'][n]}</span>
+                <i aria-hidden="true"><i style={{ width: value + '%' }}/></i><span className="pct">{value}%</span>
+              </div>;
+            })}
+          </div>)}
+          <span className="sr-only" role="status">{weekly ? 'Weekly limits' : 'All limits'}</span>
+        </div>
       </div>
-      <small>Sample quotas. Open Usage with <Keys chord="Ctrl Alt U"/>.</small>
+      <div className="copy">
+        <h2 id="usage-title">How much<br/>is left?</h2>
+        <p>Check how much you’ve used and when each limit resets. Live provider quotas are opt-in.</p>
+        <div className="how"><Keys chord="Ctrl Alt U"/> Open Usage</div>
+        <small>Sample quotas shown. Live readings stay off until you turn them on.</small>
+      </div>
     </section>
   );
 }
 
 export function Demos() {
-  return <><Answer/><Narrow/><Undo/><Survive/><Drag/><div className="bounds duet"><Remote/><Usage/></div></>;
+  return <><Answer/><Narrow/><Undo/><Survive/><Remote/><Usage/></>;
 }
