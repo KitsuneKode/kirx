@@ -26,7 +26,7 @@ The card's pages are data: `kittymux_pages`, `kittymux_palette` and `kittymux_ac
 
 ## One answer for status
 
-`kittymux_state` (pure) and `kittymux_scan` (in kitty) are the only place agent state is decided. Twice a second the scanner reads the bottom of each agent pane's screen, combines it with hook state and an agent's own OSC 7501 report, and publishes `scan-<pid>.json`. Every consumer reads that merged view through `kittymux_agents.load_panes`, `merge_scan` and `resolve_status`. The order is limited, waiting, error, working, done, idle. An error keeps its message and is not a completion.
+`kittymux_state` (pure) and `kittymux_scan` (in kitty) are the only place agent state is decided. On pane events and a fallback timer the scanner reads the bottom of each agent pane's screen, combines it with hook state and an agent's own OSC 7501 report, and publishes `scan-<pid>.json`. Every consumer reads that merged view through `kittymux_agents.load_panes`, `merge_scan` and `resolve_status`. The order is limited, waiting, error, working, done, idle. An error keeps its message and is not a completion.
 
 Rules that keep it honest:
 

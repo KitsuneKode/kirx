@@ -16,7 +16,15 @@ COUNTER = "python3 -c 'import time\nn = 0\nwhile True:\n    n += 1; print(\"tick
 
 
 def ls(k):
-    return json.loads(rc(k, "ls"))
+    """kitty 0.51.1 itself refuses an `ls` in the instant in which a pane is gone and its docks are still ending: ask again."""
+    end = time.monotonic() + 3
+    while True:
+        try:
+            return json.loads(rc(k, "ls"))
+        except AssertionError as e:
+            if "is not in list" not in str(e) or time.monotonic() > end:
+                raise
+            time.sleep(.02)
 
 
 def tabs(k):

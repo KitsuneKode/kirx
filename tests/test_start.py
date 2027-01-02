@@ -94,7 +94,7 @@ class RememberTests(StartCase):
         self.neighbour = self.file(Path(self.sdir, "pack", "a.slang"))
         self.compiler = self.file(Path(self.sdir, "slangc"))
         self.cached = [self.file(built / n) for n in
-                       ("slangc.version", "end/inputs.key", "glsl/end.vert.glsl", "glsl/end.frag.glsl", "glsl/end.glsl.json", "end/info.json", "lib/ct.key")]
+                       ("slangc.version", "slangpy.version", "end/inputs.key", "glsl/end.vert.glsl", "glsl/end.frag.glsl", "glsl/end.glsl.json", "end/info.json", "lib/ct.key")]
         self.names = (str(self.shader),)
         self.conf = f"custom_shaders {self.shader}\n"
         ST.remember(self.names, self.sdir)
@@ -133,6 +133,13 @@ class RememberTests(StartCase):
             Path(self.sdir, ST.MEMO).write_text(note)
             self.assertFalse(ST.ready(self.names, self.sdir), note)
         self.assertEqual(self.log, [])
+
+    def test_a_kitty_that_writes_no_shader_info_is_remembered_too(self):           # 0.49.2
+        info = next(p for p in self.cached if str(p).endswith("info.json"))
+        Path(info).unlink()
+        self.assertFalse(ST.ready(self.names, self.sdir))
+        ST.remember(self.names, self.sdir)
+        self.assertTrue(ST.ready(self.names, self.sdir))
 
     def test_shaders_that_failed_are_not_remembered(self):
         Path(self.sdir, ST.MEMO).unlink()
