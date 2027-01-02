@@ -20,7 +20,7 @@ import kittymux_agentsnap as snap
 import kittymux_answer as answer
 import kittymux_requests as requests
 import kittymux_inbox
-import kittymux_journal as journal
+import kittymux_mask as mask
 import kittymux_layout as layout
 import kittymux_sockets as sockets
 
@@ -39,30 +39,40 @@ class Unavailable(Exception):
     """A safe message to return without exposing any terminal or subprocess output."""
 
 
-_QUOTED_VALUE = re.compile(r"""\b[A-Za-z_]\w*\s*=\s*(['"])""")
+# Only a complete exported config block or PEM block can span hard line breaks.
+# A stray quote in ordinary output must not swallow the next diagnostic.
+_CONFIG = re.compile(r"""^export [A-Z_][A-Z0-9_]*_CONFIG=(['"])[^'"\n]*(?:\n[^'"\n]*)+\1$""", re.M)
 _SENSITIVE = re.compile(
-    r"bearer\s|authorization\b|api[-_ ]?key|password|passwd|secret|credential|token\b|"
-    r"(?:--|_)(?:auth|key)\b|://[^/\s]+@|\b[A-Za-z_]\w*\s*=|"
-    r"\b(?:[spr]k-|gh[pousr]_|github_pat_|AKIA|ASIA|AIza|xox[abprs]-)\S+",
-    re.I,
-)
+    r"""\bbearer\s+\S|\bauthorization\s*:|://[^/\s]+@|"""
+    r"""(?:\b|[_-])(?:api[-_ ]?key|key|token|password|passwd|secret|credential|auth|db_url|database_url|cookie)"""
+    r"""(?:["']?\s*(?:=(?!=)|:\s*\S))|--(?:[\w-]*-)?(?:api-key|key|token|password|secret|auth)\s+\S|"""
+    r"""\b(?:[spr]k-|gh[pousr]_|github_pat_|AKIA|ASIA|AIza|xox[abprs]-)\S{12,}""", re.I)
+_ASSIGNMENT = re.compile(r"""(?<![\w.-])([A-Za-z_][\w.-]*)["']?\s*(?:=(?!=)|:\s*\S)""")
+_RANDOM = re.compile(r"(?<![\w./-])[a-zA-Z0-9+/_-]{40,}={0,2}(?![\w./-])")
+
+
+def sensitive(line):
+    if _SENSITIVE.search(line) or mask.FORMATS.search(line):
+        return True
+    if any(mask.secret_name(m[1]) for m in _ASSIGNMENT.finditer(line)):
+        return True
+    for m in _RANDOM.finditer(line):
+        value = m[0]
+        if len(value) == 40 and re.fullmatch("[a-f0-9]+", value):  # commit id
+            continue
+        if any(c.isdigit() for c in value) and any(c.isalpha() for c in value):
+            return True
+    return False
 
 
 def redact(text):
-    """Mask whole lines before taking the tail, including partially visible PEM blocks."""
-    lines = text.replace("\r\n", "\n").replace("\r", "").splitlines()
-    quote = None
+    """Mask sensitive lines before taking the tail. A bare CR is kitty's soft wrap marker."""
+    text = text.replace("\r\n", "\n").replace("\r", "")
+    text = _CONFIG.sub(lambda m: "\n".join(["[REDACTED]"] * (1 + m[0].count("\n"))), text)
+    lines = text.splitlines()
     in_block = False
     boundary = 0
     for i, line in enumerate(lines):
-        assignment = _QUOTED_VALUE.search(line) if not quote else None
-        if assignment:
-            quote = assignment.group(1)
-        if quote:
-            rest = line[assignment.end():] if assignment else line
-            if re.search(r"(?<!\\)" + quote, rest):
-                quote = None
-            lines[i] = "[REDACTED]"
         if "-----BEGIN " in line:
             in_block = True
         if "-----END " in line:
@@ -71,7 +81,7 @@ def redact(text):
             lines[i] = "[REDACTED]"
             boundary = i + 1
             in_block = False
-        elif in_block or _SENSITIVE.search(line) or journal._SECRET_VALUE.search(line):
+        elif in_block or sensitive(line):
             lines[i] = "[REDACTED]"
     return "\n".join(lines)
 

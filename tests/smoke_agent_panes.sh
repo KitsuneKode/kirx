@@ -110,7 +110,7 @@ FAKE
 chmod +x "$T/bin/"*
 cd "$T/repo"
 git init -q
-printf 'import unittest\nclass Check(unittest.TestCase):\n    def test_ok(self): print("VALUE=hidden")\n' > test_ok.py
+printf 'import unittest\nclass Check(unittest.TestCase):\n    def test_ok(self): print("API_KEY=" + "hidden")\n' > test_ok.py
 git add test_ok.py
 git -c user.name=test -c user.email=t@t -c commit.gpgsign=false commit -qm initial
 echo '# edit' >> test_ok.py

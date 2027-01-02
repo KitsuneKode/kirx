@@ -320,6 +320,17 @@ class ServerTests(unittest.TestCase):
         self.assertNotIn(secret, mcp.redact(secret + "\n-----END RSA PRIVATE KEY-----"))
         self.assertNotIn(secret, mcp.redact("API_KEY=\r" + secret))
 
+    def test_ordinary_source_logs_diffs_and_tracebacks_stay_readable(self):
+        text = '\n'.join(['count = 5', 'x == y', '<div class="a">', 'git log --format=%H',
+                          'a = "unfinished', 'error: boom', 'Traceback (most recent call last):',
+                          '  File "demo.py", line 2, in check', 'AssertionError: expected=5 actual=4',
+                          '- retries = 2', '+ retries = 3', 'class Token:', 'def check_password(value):',
+                          'diff --git a/python/kittymux_agentsnap.py b/python/kittymux_agentsnap.py'])
+        self.assertEqual(mcp.redact(text), text)
+        for name in ("key", "GITHUB_TOKEN", "userSecret", "password"):
+            self.assertEqual(mcp.redact(name + ' = "open\nerror: boom'), "[REDACTED]\nerror: boom")
+        self.assertEqual(mcp.redact("aZ4h" * 12), "[REDACTED]")
+
     def test_redaction(self):
         value = "sensitive" * 3
         for prefix in ("sk-", "sk-proj-", "sk-ant-api03-", "ghp_", "ghr_", "github_pat_", "AKIA", "ASIA", "AIza",
