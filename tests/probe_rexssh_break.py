@@ -257,8 +257,8 @@ def early(S, there):
     """The palette connects in advance and is closed at once: the pane takes that connection, and does not wait for it in vain."""
     os.environ["KITTY_PID"] = "7"
     S._private_folder(HOST)
-    with open(S._file(HOST, "met"), "w") as f:
-        f.write("7")
+    S._write(S._file(HOST, "met"), "7", raw=True)
+    S._write(S._file(HOST, "json"), S.Link("let-go", 1.0, "Link closed.", "Connect"))
     palette = subprocess.Popen([sys.executable, "-c", f"import sys; sys.path.insert(0, '/tmp/kirx/python'); import kittymux_rexssh as S; S.warm('{HOST}')"])
     until("its keeper", keeper)
     palette.kill()

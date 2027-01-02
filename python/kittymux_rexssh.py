@@ -122,7 +122,7 @@ def warm(host):
     here = os.environ.get("KITTY_PID")
     try:
         with open(_file(host, "met")) as f:
-            if here and f.read() == here and state(host).state in (link.LET_GO, link.LOST):
+            if here and f.read() == here and (found := state(host)).heard and found.state in (link.LET_GO, link.LOST):
                 open_link(host, early=True)
     except OSError:
         pass                                                                 # the row says why, as before

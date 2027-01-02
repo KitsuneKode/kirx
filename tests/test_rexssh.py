@@ -241,15 +241,16 @@ class WarmTests(Case):
         return start.called
 
     def test_only_a_machine_this_kitty_has_opened_is_opened_early(self):
-        gone = (link.LET_GO, None, "Link closed.", "Connect")
+        gone = (link.LET_GO, 1.0, "Link closed.", "Connect")
         self.assertFalse(self.warmed("7", *gone), "never opened")
         S._write(S._file(HOST, "met"), "7", raw=True)
         self.assertTrue(self.warmed("7", *gone))
         self.assertFalse(self.warmed("8", *gone), "another kitty")
         self.assertFalse(self.warmed("", *gone))
-        self.assertTrue(self.warmed("7", link.LOST, None, "Connection lost."))
-        self.assertFalse(self.warmed("7", link.ASLEEP, None, "studio is asleep.", "Wake"), "it would wake it")
-        self.assertFalse(self.warmed("7", link.REFUSED, None, "studio did not accept the login.", "Answer"), "only the person can")
+        self.assertTrue(self.warmed("7", link.LOST, 1.0, "Connection lost."))
+        self.assertFalse(self.warmed("7", link.LOST, None, "Cannot reach studio."), "it was tried, and never answered")
+        self.assertFalse(self.warmed("7", link.ASLEEP, 1.0, "studio is asleep.", "Wake"), "it would wake it")
+        self.assertFalse(self.warmed("7", link.REFUSED, 1.0, "studio did not accept the login.", "Answer"), "only the person can")
 
     def test_a_list_that_only_shows_it_does_not(self):
         with mock.patch.object(S, "warm") as warm:
