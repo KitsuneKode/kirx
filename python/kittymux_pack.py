@@ -1,7 +1,7 @@
 """A branch with its uncommitted work, as one file another computer can unpack (assets/remote/unpack.sh). No kitty imports.
 
-Nothing is written into the repository: no object, index, ref, lock or log. Git reads it with a PRIVATE index and object folder
-under kirX's state folder, and none of its filters, hooks or helpers run. The steps that write objects do not even see the
+Nothing is written into the repository: no object, index, ref, lock or log. Git reads it through a git folder of OUR OWN under kirX's
+state folder, with our own index, objects and settings, so no filter, hook or helper of the person's or the repository's can run. The steps that write objects do not even see the
 repository's own ones (`alone`): git sets the time of an object it finds there already.
 A pack that is killed leaves only that private folder, which the next one removes.
 
@@ -30,7 +30,7 @@ TIMEOUT_S = 600
 ROUNDS = 3                    # an agent may be writing: a file that changed while it was read is read again this often
 SCAN_MAX = 4 * 1024 * 1024    # of a larger file only this much is searched for keys, and it is named
 PIECE = 1024 * 1024           # of a file that stays, which is hashed whole
-INSIDE_MAX = 500_000          # files looked at, by name, in the projects inside this one
+LOOK_MAX = 1_000_000          # files and folders of the project that are looked at, by name
 WHO = {f"GIT_{role}_{what}": value for role in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "kirx"), ("EMAIL", "kirx@localhost"))}
 
 # File names, as patterns. No such list is ever complete: what protects is that the report names every new file that goes.
@@ -52,6 +52,11 @@ NO_ROOM = "This computer has no room for the copy."
 FULL = re.compile("No space left|Out of diskspace|quota exceeded", re.I)        # a full disk, in the words of git and of the system
 
 
+# The only settings of theirs that git gets: how it reads files, ignore rules and attributes. None of them names a program.
+SETTINGS = {f"core.{x}" for x in """autocrlf eol excludesfile attributesfile ignorecase precomposeunicode symlinks filemode trustctime checkstat
+    protecthfs protectntfs bigfilethreshold sparsecheckout sparsecheckoutcone""".split()} | {"sparse.expectfilesoutsideofpatterns"}
+OURS = {"core.ignorecase": "false", "core.precomposeunicode": "false", "core.symlinks": "true", "core.filemode": "true",     # not as the disk of our folder is
+        "core.splitindex": "false", "core.untrackedcache": "false"}
 RAW_FILTERS = ("lfs", "nbstripout")     # what these hide from git is size or noise. Any other may hide a secret: git-crypt, age, sops
 
 
@@ -81,8 +86,9 @@ def secret_name(path: str) -> bool:
 
 
 def can_arrive(name: str) -> bool:
-    """Can a folder of this name be made in the home of the other computer? unpack.sh has the same rule. `.ssh` would decide who may log in."""
-    return not re.fullmatch(r"(?is)|-.*|\.|\.\.|\.git|\.ssh|.*[/\n].*", name)
+    """Can a folder of this name be made in the home of the other computer? unpack.sh has the same rule. `.ssh` would decide who may
+    log in, and `.kirx-unpack-` is what the script calls its own folders, which it deletes."""
+    return not re.fullmatch(r"(?is)|-.*|\.|\.\.|\.git|\.ssh|\.kirx-unpack-.*|.*[/\n].*", name)
 
 
 def _split(out: bytes) -> list[str]:
@@ -103,33 +109,50 @@ class _Git:
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith("GIT_CONFIG_GLOBAL")}
         self.env.update(WHO, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", LC_ALL="C")
         self.cwd = folder
-        self.safe()
-        out = self("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--absolute-git-dir", ok=(0, 128)).split(b"\n")
-        if len(out) < 4:
+        try:
+            out = self("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--absolute-git-dir", "--show-object-format", "--is-shallow-repository").split(b"\n")
+        except _Failed as e:
+            out = []
+            if "dubious ownership" in e.args[2]:
+                raise CannotPack("This project belongs to somebody else, and git reads it only when it is in your safe.directory setting.") from None
+        if len(out) != 6:                                   # more: a folder name of two lines
             raise CannotPack("Git cannot read this folder as a project.")
-        self.top, self.common, self.dir = (os.fsdecode(x) for x in out[:3])
-        self.cwd = self.top
-        self.safe(_split(self("config", "-z", "--name-only", "--get-regexp", r"^(filter|hook)\..*\.", ok=(0, 1))))
-        self.env.update(GIT_OBJECT_DIRECTORY=self.objects, GIT_ALTERNATE_OBJECT_DIRECTORIES=self._quoted(os.path.join(self.common, "objects")))
-        self.snapshot()
+        self.top, self.common, self.dir, self.kind, shallow = (os.fsdecode(x) for x in out[:5])
+        self.cwd, self.shallow = self.top, shallow == "true"
+        self.head = self("rev-parse", "-q", "--verify", "HEAD^{commit}", ok=(0, 1)).decode().strip()
+        self.branch = os.fsdecode(self("symbolic-ref", "-q", "HEAD", ok=(0, 1)).strip()).removeprefix("refs/heads/")      # git's short name changes with the tags
+        self.own()
 
-    def snapshot(self) -> None:
-        """From here on git reads a copy of the index: merely reading a split or a sparse one sets file times in .git."""
-        snap = os.path.join(self.tmp, "snap")
-        os.mkdir(snap)
-        copy = self.env["GIT_INDEX_FILE"] = os.path.join(snap, "index")
+    def own(self) -> None:
+        """From here on git has a folder of our own for its own, and the project only as files. What the person or the repository sets up to
+        run, a hook, a clean filter (git-lfs's writes into .git), a program that checks signatures, is not in its settings, whenever it was
+        set up. The ignore rules and attributes of their git folder are read where they are: they may change, and run nothing."""
+        pairs = OURS | {key: value if given else "true" for key, given, value in (x.partition("\n") for x in _split(self("config", "--list", "-z"))) if key in SETTINGS}
+        self.env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT=str(len(pairs)))
+        for i, (key, value) in enumerate(pairs.items()):
+            self.env[f"GIT_CONFIG_KEY_{i}"], self.env[f"GIT_CONFIG_VALUE_{i}"] = key, value
+        own = os.path.join(self.tmp, "own")
+        self("init", "-q", "--template=", f"--object-format={self.kind}", own)
+        own = os.path.join(own, ".git")
+        self.env.update(GIT_DIR=own, GIT_WORK_TREE=self.top, GIT_OBJECT_DIRECTORY=self.objects,
+                        GIT_ALTERNATE_OBJECT_DIRECTORIES=self._quoted(os.path.join(self.common, "objects")))
+        os.mkdir(os.path.join(own, "info"))
+        for where, name in ((self.common, "exclude"), (self.common, "attributes"), (self.dir, "sparse-checkout")):
+            os.symlink(os.path.join(where, "info", name), os.path.join(own, "info", name))
+        self.snapshot(own)
+
+    def snapshot(self, own: str) -> None:
+        """A copy of the index: merely reading a split or a sparse one sets file times in .git."""
+        copy = os.path.join(own, "index")
         try:
             shutil.copy2(os.path.join(self.dir, "index"), copy)         # with its time: git compares files with it
         except FileNotFoundError:
             return                                                      # nothing staged, ever
         shared = [x for x in os.listdir(self.dir) if x.startswith("sharedindex.")]
         for name in shared:
-            shutil.copy2(os.path.join(self.dir, name), snap)
-        # a git folder of our own, the rest of it theirs: git looks for the shared part there and nowhere else
-        here = {"GIT_DIR": snap, "GIT_COMMON_DIR": self.common, "GIT_WORK_TREE": self.top}
+            shutil.copy2(os.path.join(self.dir, name), own)
         if shared:
-            shutil.copy2(os.path.join(self.dir, "HEAD"), snap)
-            self("update-index", "--no-split-index", "--force-write-index", env=here, alone=True)
+            self("update-index", "--no-split-index", "--force-write-index", alone=True)
         with open(copy, "rb") as f:
             if b"sdir\0\0\0\0" not in f.read():                        # the mark of a sparse index
                 return
@@ -145,19 +168,6 @@ class _Git:
         """An alternates entry: a path with a colon or a quote would end early."""
         return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"' if set(path) & set(':"\n') else path
 
-    def safe(self, found=()) -> None:
-        """The settings of every git command here. Nothing that the person or the repository has set up may run: no hook, no clean filter
-        (git-lfs's writes into .git), no program that checks a signature. `found` are the settings of their hooks and filters. What is set up
-        after that look is off as well: the hooks by the events these commands have, and the filters whose files git reads here."""
-        pairs = [("core.fsmonitor", "false"), ("core.splitIndex", "false"), ("core.untrackedCache", "false"), ("core.hooksPath", "/dev/null"), ("index.sparse", "false"),
-                 ("gc.auto", "0"), ("maintenance.auto", "false"), ("core.safecrlf", "false"), ("log.showRoot", "true"), ("log.showSignature", "false")]
-        names = {x.rsplit(".", 1)[0] for x in found} | {f"filter.{x}" for x in RAW_FILTERS} | {"hook.post-index-change", "hook.reference-transaction"}
-        for name in sorted(names):
-            pairs += [(f"{name}.enabled", "false")] if name.startswith("hook.") else [(f"{name}.clean", ""), (f"{name}.process", ""), (f"{name}.required", "false")]
-        self.env["GIT_CONFIG_COUNT"] = str(len(pairs))
-        for i, (key, value) in enumerate(pairs):
-            self.env[f"GIT_CONFIG_KEY_{i}"], self.env[f"GIT_CONFIG_VALUE_{i}"] = key, value
-
     def start_of(self, oid: str) -> bytes:
         """The first SCAN_MAX bytes of an object."""
         with subprocess.Popen(["git", "cat-file", "blob", oid], cwd=self.cwd, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as r:
@@ -167,8 +177,8 @@ class _Git:
             raise _Failed("read", 1, "missing")
         return words
 
-    def __call__(self, *args, feed: bytes = b"", ok=(0,), index: str = "", env: dict | None = None, alone: bool = False) -> bytes:
-        env = self.env | ({"GIT_INDEX_FILE": index} if index else {}) | (env or {}) | ({"GIT_ALTERNATE_OBJECT_DIRECTORIES": ""} if alone else {})
+    def __call__(self, *args, feed: bytes = b"", ok=(0,), index: str = "", alone: bool = False) -> bytes:
+        env = self.env | ({"GIT_INDEX_FILE": index} if index else {}) | ({"GIT_ALTERNATE_OBJECT_DIRECTORIES": ""} if alone else {})
         try:
             r = subprocess.run(["git", *args], cwd=self.cwd, env=env, input=feed, capture_output=True, timeout=TIMEOUT_S)
         except subprocess.TimeoutExpired:
@@ -210,17 +220,17 @@ def _readable(top: str, path: str) -> bool:
     return stat.S_ISLNK(mode) or stat.S_ISREG(mode) and os.access(full, os.R_OK)
 
 
-def _leads_out(path: str, links: dict) -> bool:
-    """Does this link, followed inside a tree with these `links` ({path: target}), leave the project? An absolute one always does
-    there, also when it points into the project here."""
+def _leads_to(path: str, links: dict) -> str | None:
+    """Where this link, followed inside a tree with these `links` ({path: target}), leads, or None when that is out of the project. An
+    absolute one always leads out there, also when it points into the project here."""
     at, todo, hops = path.split("/")[:-1], links[path].split("/"), 0
     if links[path].startswith("/"):
-        return True
+        return None
     while todo:
         name = todo.pop(0)
         if name == "..":
             if not at:
-                return True
+                return None
             at.pop()
         elif name not in ("", "."):
             at.append(name)
@@ -228,12 +238,12 @@ def _leads_out(path: str, links: dict) -> bool:
             if target is not None:
                 hops += 1
                 if target.startswith("/"):
-                    return True
+                    return None
                 if hops > 40:
-                    return False                        # a circle: it leads nowhere
+                    return path                         # a circle: it leads nowhere
                 at.pop()
                 todo = target.split("/") + todo
-    return False
+    return "/".join(at)
 
 
 @contextlib.contextmanager
@@ -274,25 +284,24 @@ def pack(folder: str, out: str, state_dir: str) -> Pack:
         step, _code, words = e.args
         if FULL.search(words):
             raise CannotPack(NO_ROOM) from None
-        if "missing" in words or "bad object" in words or "unable to read" in words:
+        if "missing" in words or "bad object" in words or "unable to read" in words or "not a tree object" in words:
             raise CannotPack("Part of this project was never downloaded, so it cannot be copied whole.") from None
         raise CannotPack(f"Git could not {step.replace('-', ' ')} here.") from None
 
 
 def _pack(git: _Git, out: str) -> Pack:
-    p = Pack(git.top)
+    p = Pack(git.top, git.branch, git.head)
     if not can_arrive(os.path.basename(git.top)):
         raise CannotPack("This folder's name cannot be used on another computer.")
     _busy(git)
-    p.head = git("rev-parse", "-q", "--verify", "HEAD^{commit}", ok=(0, 1)).decode().strip()
-    p.branch = os.fsdecode(git("symbolic-ref", "-q", "HEAD", ok=(0, 1)).strip()).removeprefix("refs/heads/")      # git's short name changes with the tags
     committed = _tree(git, p.head)
     staged = _staged(git)
     filters = _filters(git, staged, "--cached")
     index = os.path.join(git.tmp, "index")
     _fill(git, index, staged)
+    before = _closed(git)
     work, held, p.moving = _capture(git, index, staged, filters)
-    staged, work = _judge(git, p, index, committed, staged, work, held, filters)
+    staged, work = _judge(git, p, index, committed, staged, work, held, filters, before)
     _fill(git, index, staged)
     c_staged = _commit(git, index, p.head, "staged")
     _fill(git, index, work)
@@ -301,8 +310,7 @@ def _pack(git: _Git, out: str) -> Pack:
     p.new = sorted(x for x, (mode, _oid) in (staged | work).items() if x not in committed and mode != "160000")
     p.goes += [(path, "other line ends") for path in _unix_ends(git, {x: work[x] for x in p.new if x in work and x not in filters})]
     p.goes += [(path, "committed") for path in sorted(committed) if secret_name(path)]
-    shallow = git("rev-parse", "--is-shallow-repository").strip() == b"true"
-    if shallow:                                         # its older commits were never downloaded: a pack of them would not open
+    if git.shallow:                                     # its older commits were never downloaded: a pack of them would not open
         p.goes.append(("", "only the last version"))
     elif p.head:
         p.goes += [(path, "in the history") for path in _once_committed(git, p.head, committed)]
@@ -310,7 +318,7 @@ def _pack(git: _Git, out: str) -> Pack:
     same = {x for x, f in filters.items() if f in RAW_FILTERS} - _changed(git).keys()
     names = {x for a, b in ((p.head, c_staged), (c_staged, c_work)) for x in _differ(git, a, b)}
     p.changes = len(names - {x for x in same if staged.get(x) == committed.get(x)})
-    _bundle(git, p, out, c_staged, c_work, shallow)
+    _bundle(git, p, out, c_staged, c_work)
     return p
 
 
@@ -371,12 +379,23 @@ def _contents(git: _Git, oids):
         full += size
 
 
-def _outward(git: _Git, entries: dict) -> set:
-    """The links of this tree that lead out of the project."""
+def _links(git: _Git, entries: dict) -> dict:
+    """{path: target} of the links in this tree."""
     of = {path: oid for path, (mode, oid) in entries.items() if mode == "120000"}
     to = {oid: os.fsdecode(words) for oid, words, _all in _contents(git, set(of.values()))} if of else {}
-    links = {path: to[oid] for path, oid in of.items()}
-    return {path for path in links if _leads_out(path, links)}
+    return {path: to[oid] for path, oid in of.items()}
+
+
+def _outward(git: _Git, entries: dict) -> set:
+    """The links of this tree that lead out of the project."""
+    links = _links(git, entries)
+    return {path for path in links if _leads_to(path, links) is None}
+
+
+def _behind(git: _Git, entries: dict) -> set:
+    """What the links with a secret's name lead to in this tree, as `_inside` wants it: a file, or a folder with all that is in it."""
+    links = {x: os.path.relpath(to, os.path.dirname(os.path.join(git.top, x))) if to.startswith(git.top + "/") else to for x, to in _links(git, entries).items()}
+    return {x for path in links if secret_name(path) for to in [_leads_to(path, links)] if to for x in (to, to + "/")}
 
 
 def _overlooked(git: _Git) -> list:
@@ -431,6 +450,8 @@ def _capture(git: _Git, index: str, staged: dict, filters: dict) -> tuple[dict, 
         todo = _take(git, index, staged, todo, lap == ROUNDS - 1)
         done.update(todo)
     work = _entries(git, index)
+    for path in done.keys() - look:                     # put back as it was, ignored or gone after it was read
+        _back(work, staged, path)
     for path in gone:
         work.pop(path, None)
     held.update(dict.fromkeys(look & done.keys() - work.keys() - todo.keys(), "git refuses its name"))      # `.GIT`, `git~1`: it says so and goes on
@@ -458,13 +479,12 @@ def _back(entries: dict, older: dict, path: str) -> None:
         entries.pop(path, None)
 
 
-def _judge(git: _Git, p: Pack, index: str, committed: dict, staged: dict, work: dict, held: dict, filters: dict) -> tuple[dict, dict]:
+def _judge(git: _Git, p: Pack, index: str, committed: dict, staged: dict, work: dict, held: dict, filters: dict, before: tuple) -> tuple[dict, dict]:
     """What may leave of the captured versions: the entries of both commits. Everything is decided from the objects themselves and
     from git's rules as they are now, after the last file was read; what it says in `p` is what it did."""
     staged, work = dict(staged), dict(work)
     tracked = set(_split(git("ls-files", "-z")))
     new = set(_split(git("ls-files", "-o", "--exclude-standard", "-z")))
-    hidden = set(_split(git("ls-files", "-o", "-i", "--exclude-standard", "-z")))
     ignored = _split(git("ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z"))
     out = set(ignored)
     for path in [x for x in work if x not in tracked and (x not in new or _inside(x, out))]:
@@ -478,18 +498,23 @@ def _judge(git: _Git, p: Pack, index: str, committed: dict, staged: dict, work: 
     rules = (filters, _filters(git, paths), _filters(git, paths, "--cached", index=index))
     closed = {x for x in paths if {r.get(x) for r in rules} - {None, *RAW_FILTERS}}
     keys, long, blank = _search(git, {oid for entries in differ.values() for _mode, oid in entries.values()})
-    bad = {where: {x: "secret" if secret_name(x) else "changed by a git filter" if x in closed else "looks like a key" for x, (_mode, oid) in entries.items()
-                   if secret_name(x) or x in closed or oid in keys} for where, entries in differ.items()}
+    behind = _behind(git, staged) | _behind(git, work)
+
+    def why_not(path: str, oid: str) -> str:
+        return ("secret" if secret_name(path) else "changed by a git filter" if path in closed else "looks like a key" if oid in keys
+                else "the same as a secret" if _inside(path, behind) else "")
+    bad = {where: {x: why for x, (_mode, oid) in entries.items() if (why := why_not(x, oid))} for where, entries in differ.items()}
     # the same words or the same file under another name, staged or on disk, stay with the one that stays
-    inside, all_seen = _nested(git.top, [x for x in (*stays, *hidden) if x.endswith("/") or stays.get(x) == "submodule"])
-    oids, files = _secrets(git, [*(x for x, why in stays.items() if not x.endswith("/") and why != "git refuses its name"), *(x for x in hidden if secret_name(x)), *bad["work"], *inside])
+    oids, files = _secrets(git, [*(x for x, why in stays.items() if not x.endswith("/") and why != "git refuses its name"), *(before[0].keys() - tracked), *bad["work"]])
     oids |= {differ[where][x][1] for where in trees for x in bad[where]} - blank
     oids -= {oid for _mode, oid in committed.values()}
+    after = _closed(git)
+    sure = after == before and {*after[1].values()} <= {"somebody else's"}      # one that changed held other words, and they may be in any file that was read by then
     for where, entries in differ.items():
         for path, (_mode, oid) in entries.items():
             if oid in oids or files.get(_file(git.top, path), path) != path:
                 bad[where].setdefault(path, "the same as a secret")
-            elif not all_seen:
+            elif not sure:
                 bad[where].setdefault(path, "not compared")
     for where, older in (("staged", committed), ("work", staged)):
         for path, why in bad[where].items():
@@ -499,7 +524,8 @@ def _judge(git: _Git, p: Pack, index: str, committed: dict, staged: dict, work: 
     for path, why in stays.items():                     # an older version goes: say so
         if path in work:
             stays[path] = {"secret": "secret changes", "looks like a key": "key in the changes"}.get(why, why)
-    p.stays = list(stays.items()) + [(x, "ignored") for x in ignored]
+    stays = before[1] | after[1] | stays
+    p.stays = list(stays.items()) + [(x, "ignored") for x in ignored if x not in stays]
     older = {x: committed[x][1] for entries in bad.values() for x in entries if x in committed and committed[x] in (staged.get(x), work.get(x))}
     found = _search(git, set(older.values()))[0]
     p.goes += [(path, "looks like a key") for path in sorted(older) if older[path] in found]
@@ -512,18 +538,43 @@ def _inside(path: str, listed: set) -> bool:
     return path in listed or any(path[:i + 1] in listed for i, x in enumerate(path) if x == "/")
 
 
-def _nested(top: str, folders: list) -> tuple[list, bool]:
-    """Files named like a secret in the projects inside this one, and whether all of their files were looked at."""
-    found, seen = [], 0
-    for folder in folders:
-        for at, dirs, files in os.walk(os.path.join(top, folder)):
-            dirs[:] = [x for x in dirs if x != ".git"]
-            seen += len(dirs) + len(files)
-            if seen > INSIDE_MAX:
-                return found, False
-            at = os.path.relpath(at, top)
-            found += [x for name in files if secret_name(x := os.path.join(at, name))]
-    return found, True
+def _closed(git: _Git) -> tuple[dict, dict]:
+    """The files that must stay whatever is in them, by name or by filter, ignored ones and those of projects inside too: ({path: its state},
+    {path: why it could not be looked at}). A link counts with the file it leads to."""
+    ours = _split(git("ls-files", "-c", "-o", "--exclude-standard", "-z"))
+    found, shut = _named(git.top)
+    found |= {x for x, name in _filters(git, ours).items() if name not in RAW_FILTERS and not x.endswith("/")}
+    states = {x: (now, _state(git.top, os.path.realpath(os.path.join(git.top, x)))) for x in found if (now := _state(git.top, x))}
+    return states, shut | {x: _whose(os.path.join(git.top, x)) for x in states if not _readable(git.top, x)}
+
+
+def _named(top: str) -> tuple[set, dict]:
+    """Every file in this folder with a secret's name, and {path: why} for what could not be looked at. Git would pass over a folder that is
+    shut and say nothing."""
+    found, seen, shut = set(), 0, []
+    for at, dirs, files in os.walk(top, onerror=shut.append):
+        if not os.access(at, os.X_OK):                  # its names can be read, and nothing else
+            shut.append(PermissionError(errno.EACCES, "", at))
+            dirs.clear()
+        dirs[:] = [x for x in dirs if x != ".git"]
+        seen += len(dirs) + len(files)
+        if seen > LOOK_MAX:
+            return found, {"": "too many files"}
+        at = os.path.relpath(at, top)
+        names = {os.path.normpath(os.path.join(at, x)): x in files for x in (*files, *dirs)}
+        found |= {x for x, file in names.items() if secret_name(x) and (file or os.path.islink(os.path.join(top, x)))}
+    return found, {os.path.relpath(e.filename, top) + "/": _whose(e.filename) for e in shut if not isinstance(e, (FileNotFoundError, NotADirectoryError))}
+
+
+def _whose(path: str) -> str:
+    """Why this could not be read. What is another user's (a container's data) was as shut to the person's own programs, so no copy of it can
+    be in the project. Except in a folder they may go through: who knows a name in it can read that file."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return "cannot be read"
+    through = stat.S_ISDIR(st.st_mode) and os.access(path, os.X_OK)
+    return "cannot be read" if st.st_uid == os.geteuid() or through else "somebody else's"
 
 
 def _search(git: _Git, oids) -> tuple[set, set, set]:
@@ -550,14 +601,14 @@ def _file(top: str, path: str, follow: bool = False):
 
 def _secrets(git: _Git, paths: list) -> tuple[set, dict]:
     """What the files that stay hold, of any size, to know it again under another name: (the objects git would make of it, {file: path})."""
-    kind, oids, files = git("rev-parse", "--show-object-format").decode().strip(), set(), {}
+    oids, files = set(), {}
     for path in paths:
         file = _file(git.top, path, True)
         if file is None or file in files:
             continue
         files[file] = path
         with contextlib.suppress(OSError), open(os.path.join(git.top, path), "rb") as f:
-            oids |= _objects(f, kind)
+            oids |= _objects(f, git.kind)
     return oids, files
 
 
@@ -580,10 +631,10 @@ def _unix_ends(git: _Git, entries: dict) -> list:
     """Which of these files have Windows line ends here and will not have them there: git took them out, and no rule that goes along puts them back."""
     sizes = _sizes(git, {oid for _mode, oid in entries.values()}) if entries else {}
     other = {x: oid for x, (_mode, oid) in entries.items() if (now := _state(git.top, x)) and now[1] != sizes[oid]}
-    back, kind, got = _filters(git, other, attr="eol"), git("rev-parse", "--show-object-format").decode().strip(), []
+    back, got = _filters(git, other, attr="eol"), []
     for path, oid in other.items():
         with contextlib.suppress(OSError), open(os.path.join(git.top, path), "rb") as f:
-            if back.get(path) != "crlf" and oid in _objects(f, kind):
+            if back.get(path) != "crlf" and oid in _objects(f, git.kind):
                 got.append(path)
     return got
 
@@ -630,14 +681,10 @@ def _once_committed(git: _Git, head: str, committed: dict) -> list:
     return sorted({n.lstrip("\n") for n in names if secret_name(n)} - committed.keys())
 
 
-def _bundle(git: _Git, p: Pack, out: str, c_staged: str, c_work: str, shallow: bool) -> None:
-    """One file with the branch and our two commits. Made by a bare repository of our own, whose config is empty."""
-    bare = os.path.join(git.tmp, "bare")
-    kind = git("rev-parse", "--show-object-format").decode().strip()
-    git("init", "-q", "--bare", "--template=", f"--object-format={kind}", bare)
-    here = {"GIT_DIR": bare}
+def _bundle(git: _Git, p: Pack, out: str, c_staged: str, c_work: str) -> None:
+    """One file with the branch and our two commits."""
     head = p.head
-    if shallow:
+    if git.shallow:
         head = _rebuilt(git, p.head, "")
         c_staged = _rebuilt(git, c_staged, head)
         c_work = _rebuilt(git, c_work, c_staged)
@@ -647,9 +694,9 @@ def _bundle(git: _Git, p: Pack, out: str, c_staged: str, c_work: str, shallow: b
     if p.branch:                                        # before the first commit there is no branch yet, only its name
         refs[f"refs/heads/{p.branch}" if head else f"refs/kirx/unborn/{p.branch}"] = head or c_work
     for name, oid in refs.items():
-        git("update-ref", name, oid, env=here)
+        git("update-ref", name, oid)
     made, part = os.path.join(git.tmp, "bundle"), out + ".part"        # git's lock file goes with our folder when this is killed
-    git("bundle", "create", "-q", made, *refs, env=here)
+    git("bundle", "create", "-q", made, *refs)
     p.bytes = os.path.getsize(made)
     if not out:
         return
