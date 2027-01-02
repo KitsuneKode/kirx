@@ -1,3 +1,3 @@
 ### Fixed
 
-- **Read code and test failures in a pane.** Ordinary assignments, command flags and unmatched quotes no longer hide unrelated output. Known credentials and sensitive assignments are still masked.
+- **Agents can read code and test failures in a pane.** Ordinary assignments, sort keys, types, flags and unmatched quotes no longer hide a line. A value given to a password, token or key is still masked.

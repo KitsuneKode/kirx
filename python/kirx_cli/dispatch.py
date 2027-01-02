@@ -45,13 +45,14 @@
   kirx settings    every on/off setting in one list (bar, notifications, safety, opt-in), what each does and why it is on or off:
                          settings [list] | on NAME [--yes] | off NAME | toggle NAME [--yes] | set NAME CHOICE | reset NAME|GROUP|all | apply | open     (open: the palette's Settings page)
   kirx skill       install or print the kirX agent skill for Claude Code, Codex, and OpenCode: skill [app] setup|status|remove|show [--agent NAME] [--project [DIR]] [--dry-run] [--json]
-  kirx grant       grant [TARGET]   let a pane start commands and control its own background companions (asks first)
-  kirx revoke      revoke [TARGET]  withdraw the grant, leaving its programs running
+  kirx grant       grant [TARGET] | --list   let the agent in a pane start commands and control the panes it opens (asks first)
+  kirx revoke      revoke [TARGET] | --all   take that back at once, leaving its programs running
   kirx open        open [--target TARGET] [--tab|--split] [--json] -- COMMAND [ARGS...]
   kirx read        read TARGET [--json] (redacted visible screen)
   kirx send        send TARGET TEXT [--enter] [--json] (plain programs only)
   kirx wait        wait TARGET (--exit|--state STATE...) [--timeout SECONDS] [--json]
   kirx close       close TARGET [--json]
+  kirx events      state changes and inbox events as they happen, one JSON object per line: events [--after CURSOR] [--pane KEY] [--once] [--timeout SECONDS]
   kirx tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
   kirx target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
   kirx activity    every agent in every kitty, what needs you first (--json: data with memory and CPU, add --all-panes for all pane readings). `kirx panel` opens the same page
@@ -195,6 +196,9 @@ def _dispatch(argv: list[str]) -> int:
         import kittymux_panes
         from .sockets import _own_kitty_socket
         return kittymux_panes.command(cmd, argv[1:], _own_kitty_socket())
+    if cmd == "events":
+        from kittymux_events import command as events
+        return events(argv[1:])
     if cmd == "skill":
         from .skill import skill_cmd
         return skill_cmd(argv[1:])

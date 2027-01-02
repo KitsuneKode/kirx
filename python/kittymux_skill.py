@@ -20,7 +20,7 @@ GUIDE = """# kirX
 
 ## Ask another agent to review this and tell me when it's done
 
-Before opening companions, ask the person to run `kirx grant TARGET` for your pane. They can withdraw access with `kirx revoke TARGET`. Never grant access yourself or bypass a refusal.
+Before opening companions, ask the person to run `kirx grant TARGET` for your pane, from another pane. It is for you alone and ends with your session. They can withdraw it with `kirx revoke TARGET`. Never grant access yourself or bypass a refusal.
 
 Hand over one clear task as a launch argument. Use an installed agent and the project's commands. Examples use jq. Keep each returned ID.
 
@@ -31,6 +31,13 @@ kirx read "$review" --json
 ```
 
 If timed_out, check progress before waiting again. Silence proves nothing. Surface questions, errors and limits to the person. Never answer a permission prompt.
+
+To wait for several panes at once, take a cursor first and pass back the cursor of the last line you handled:
+
+```sh
+cursor=$(kirx events --timeout 0 | jq -er .cursor)
+kirx events --after "$cursor" --pane "w$KITTY_PID.${review##*:}" --once --timeout 30
+```
 
 ## What did that agent change?
 

@@ -328,7 +328,7 @@ see [docs/inbox.md](docs/inbox.md) and the Quickshell sample in [`addons/quicksh
 
 Press `Tab` on an agent in the Activity page to read its request and answer it. **Allow** and **Deny** go to the permission hook of Claude Code, Codex or Devin, for exactly the request on the card. If the hook is missing, **Allow and deny from here** shows which file changes and asks once. Until then **Deny** cancels a Claude Code or Codex request with Escape. **Reply** puts your words in the prompt of Claude Code, Codex or Antigravity, and you press Enter. Everything else opens the pane. `kirx answer KEY` does the same from a kitty pane. An agent cannot allow its own request by accident or with one command, but [a program that runs as you can](SECURITY.md#known-limits). See [what works with each agent](docs/users/notifications-and-inbox.mdx#what-works-with-each-agent).
 
-Use `kirx-mcp` as a local stdio server to list tabs and unread events, read a redacted screen tail and wait for state changes. It is read-only by default. If you set `KIRX_MCP_ALLOW_ANSWER=1` for the server, you must still confirm each decision in a local Zenity dialog. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
+Use `kirx-mcp` as a local stdio server to list tabs and unread events, read a redacted screen tail and wait for the next change in any pane. In a kirX pane it can also open, type in and close panes of its own once you run `kirx grant`. `kirx events` prints the same changes for a script, one JSON object per line. If you set `KIRX_MCP_ALLOW_ANSWER=1` for the server, you must still confirm each decision in a local Zenity dialog. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
 
 ### `kirx explain` — why is it in that state?
 
@@ -353,7 +353,7 @@ reason codes and window ids, never screen text.
 
 ## Work with coding agents
 
-Run `kirx skill show` for a review handoff, tests beside you and a dev server. Use `kirx grant TARGET` to give a pane permission to start local commands as you and `kirx revoke TARGET` to withdraw it. From that pane, `kirx open --split --json -- python3 -m unittest` keeps focus where it is. Save the returned ID for `kirx wait ID --exit`, `kirx read ID` and `kirx close ID`. Use `kirx send ID TEXT` only with plain programs.
+Run `kirx skill show` for a review handoff, tests beside you and a dev server. Use `kirx grant TARGET` to let the agent in a pane start commands as you, until that agent ends. `kirx grant --list` shows who may and `kirx revoke TARGET` or `kirx revoke --all` takes it back at once. From that pane, `kirx open --split --json -- python3 -m unittest` keeps focus where it is. Save the returned ID for `kirx wait ID --exit`, `kirx read ID` and `kirx close ID`. Use `kirx send ID TEXT` only with plain programs.
 
 ## Drive a terminal app without a display
 

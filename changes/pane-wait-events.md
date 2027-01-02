@@ -1,3 +1,3 @@
 ### Added
 
-- **Wait directly for changes.** On Linux the companion runner signals exit to its waiting clients and state waits wake when the agent snapshot changes.
+- **Follow every agent from one place.** `kirx events` prints each new state and inbox event as one JSON line, with a cursor to go on from after a break. Agents get the same from the MCP tool `kirx_events`. Waits wake on the change instead of checking again and again.

@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -17,6 +18,11 @@ import kittymux_target as targets
 
 VERBS = ("open", "read", "send", "wait", "close")
 RUNNER = Path(__file__).resolve().parents[1] / "bin/mux-run"
+MAX_COMPANIONS = 12       # a confused loop must not fill the screen and the machine
+
+
+class NoGrant(mcp.Unavailable):
+    """This agent was never given access, or it was taken back."""
 
 
 def parse(verb, argv):
@@ -25,6 +31,7 @@ def parse(verb, argv):
     parser.add_argument("--json", action="store_true")
     if verb in ("grant", "revoke"):
         parser.add_argument("target", nargs="?", default=os.getenv("KITTY_WINDOW_ID"))
+        parser.add_argument("--list" if verb == "grant" else "--all", dest="every", action="store_true")
         return parser.parse_args(argv)
     if verb == "open":
         parser.add_argument("--target", default=os.getenv("KITTY_WINDOW_ID"))
@@ -52,8 +59,6 @@ def parse(verb, argv):
     args = parser.parse_args(argv)
     if verb == "wait" and not 0 <= args.timeout <= 30:
         parser.error("timeout must be 0 to 30 seconds")
-    if verb == "send" and not args.text.isprintable():
-        parser.error("send accepts one line of printable text")
     return args
 
 
@@ -65,7 +70,9 @@ def control(sock, *args, data=None):
     return result.stdout.decode("utf-8")
 
 
-def check_send(root, key, window):
+def check_send(root, key, window, text):
+    if not text.isprintable():
+        raise mcp.Unavailable("Send takes one line of printable text.")
     variables = window.get("user_vars", {})
     commands = [p.get("cmdline", []) for p in window.get("foreground_processes", [])]
     if (not commands or not all(commands) or "kirx_exit" in variables or variables.get("kittymux_agent") or variables.get("kittymux_status")
@@ -104,46 +111,125 @@ def grant_path(root, pid, wid):
     return root / "pane-access" / f"w{int(pid)}.{int(wid)}.json"
 
 
-def identity(window):
+def _argv(pid):
+    with open(f"/proc/{pid}/cmdline", "rb") as stream:
+        return stream.read().decode(errors="replace").rstrip("\0").split("\0")
+
+
+def _agent(argv):
+    """The agent this command line runs. An agent named after a kirX command is only what that command was told to start."""
+    cut = next((i for i, arg in enumerate(argv) if os.path.basename(arg) in ("kirx", "kittymux")), len(argv))
+    return agents.agent_in(argv[:cut])
+
+
+def holder(window, pid):
+    """(process, start time, agent) a grant belongs to, for a process in this pane: the outermost agent above it, or the pane's own program
+    when there is none. So a grant ends with its agent, and the next agent in the same shell has to ask again. A process that only carries
+    the pane's number in its environment is not in the pane."""
+    from kittymux_requests import _tty
     from kittymux_resume import proc_start
-    pid = window.get("pid")
-    started = proc_start(pid) if type(pid) is int and pid > 0 else None
-    if not started:
-        raise mcp.Unavailable("Cannot verify the original pane process.")
-    return [pid, started]
+    root, chain = window.get("pid"), []
+    try:
+        if type(root) is not int or root <= 1:
+            raise ValueError
+        while pid != root:
+            if pid <= 1:
+                raise mcp.Unavailable("This command does not run in the pane it names.")
+            chain.append(pid)
+            pid = _tty(pid, parent=True)
+        for pid in [root, *reversed(chain)]:
+            if agent := _agent(_argv(pid)):
+                break
+        else:
+            pid, agent = root, ""
+        if started := proc_start(pid):
+            return [pid, started], agent
+    except (OSError, ValueError, IndexError):
+        pass
+    raise mcp.Unavailable("Cannot verify the original pane process.")
 
 
-def access(root, pid, wid, window, verb):
-    from kirx_cli.answer import _confirm
+def running(window):
+    """The holder a person means when they name this pane: the agent in front there, or its own program."""
+    for process in window.get("foreground_processes") or []:
+        if _agent(process.get("cmdline") or []):
+            return holder(window, process["pid"])
+    return holder(window, window.get("pid"))
+
+
+def grants(root):
+    """{pane key: agent} of the grants whose process still runs. The others go."""
+    from kittymux_resume import proc_start
+    found = {}
+    for path in sorted((root / "pane-access").glob("w*.json")):
+        record = files.read_json(path, {}, limit=512)
+        try:
+            pid, started = record["owner"]
+            if re.fullmatch(mcp.PANE, path.stem) and proc_start(pid) == started and mcp.snap._alive(int(path.stem[1:].split(".")[0])):
+                found[path.stem] = str(record.get("agent") or "")
+                continue
+        except (KeyError, TypeError, ValueError):
+            pass
+        path.unlink(missing_ok=True)
+    return found
+
+
+def request(window, wid, agent):
+    """What the person reads before they say yes. A folder's name is a program's word, so it is shown and never obeyed."""
+    import kittymux_reply
+    cwd = "".join(c if c.isprintable() else "?" for c in str(window.get("cwd") or "an unknown folder"))[:300]
+    who = kittymux_reply.name(agent) if agent else "The program"
+    return (f"{who} in pane {wid} wants to start commands as you in new panes, and to type in and close the panes it opened. "
+            f"This lasts until {'that agent' if agent else 'that program'} ends, or you run kirx revoke {wid}."), cwd
+
+
+def grant(root, pid, wid, window, confirm):
+    """Give this pane's agent a grant when `confirm(words, folder)` is a person's yes to exactly this agent."""
+    owner, agent = running(window)
+    if not confirm(*request(window, wid, agent)):
+        raise mcp.Unavailable("Pane access was not granted.")
+    if running(window) != (owner, agent):
+        raise mcp.Unavailable("The pane changed while you were asked. Nothing was granted.")
+    grants(root)
+    files.write_json(grant_path(root, pid, wid), {"owner": owner, "agent": agent, "grant": targets.new_kid()})
+
+
+def typed(words, folder):
+    """A person's yes in a terminal of their own (kittymux_requests.nobody)."""
+    from kirx_cli.answer import ask
     from kittymux_requests import nobody
-    path = grant_path(root, pid, wid)
-    if verb in ("grant", "revoke"):
-        if why := nobody():
-            raise mcp.Unavailable(why)
-        if verb == "revoke":
-            path.unlink(missing_ok=True)
-            return
-        owner = identity(window)
-        what = (f"Let pane {wid} in kitty {pid} start local commands as you and send input to or close its own background panes? "
-                f"Run kirx revoke {wid} to withdraw access.")
-        if not _confirm(f"w{pid}.{wid}", "grant", "", {"agent": "kirx", "what": what}):
-            raise mcp.Unavailable("Pane access was not granted.")
-        files.write_json(path, {"owner": owner, "grant": targets.new_kid()})
-        return
-    record = files.read_json(path, {}, limit=512)
-    if not record.get("grant") or record.get("owner") != identity(window):
-        raise mcp.Unavailable(f"Ask the person to run kirx grant {wid} from a terminal in this kitty.")
+    if why := nobody():
+        raise mcp.Unavailable("Only a person can grant access, typed in a kitty pane with no agent in between."
+                              if "agent" in why else "Only a person can grant access, typed in a kitty pane.")
+    return ask(f"{words}\n  in {folder}", "Grant this?")
+
+
+def dialog(key, command):
+    """The same question on the desktop, for an MCP client whose person switched such dialogs on."""
+    def ask(words, folder):
+        import secrets
+        import shlex
+        import kittymux_answer
+        return kittymux_answer.confirm_mcp_answer(key, "grant", secrets.token_hex(8), {"asks": words, "folder": folder, "first command": shlex.join(command)})
+    return ask
+
+
+def access(root, pid, wid, window, caller=None):
+    """The current grant of this pane for the process that asks (`caller`, this one unless a test says so)."""
+    record = files.read_json(grant_path(root, pid, wid), {}, limit=512)
+    if not record.get("grant") or record.get("owner") != holder(window, caller or os.getpid())[0]:
+        raise NoGrant(f"No grant for this agent. Ask the person to run kirx grant {wid} in another pane of this kitty.")
     return record["grant"]
 
 
-def owned(window, opener, grant):
+def owned(window, opener, token):
     # A terminal can set user variables. Its original launch command must agree as well.
     command = window.get("cmdline", [])
     return (window.get("user_vars", {}).get("kirx_opener") == opener and
-            any(command[i:i + 3] == [str(RUNNER), opener, grant] for i in range(3)))
+            any(command[i:i + 3] == [str(RUNNER), opener, token] for i in range(3)))
 
 
-def execute(args, sock):
+def execute(args, sock, confirm=typed):
     pid, caller = os.getenv("KITTY_PID", ""), os.getenv("KITTY_WINDOW_ID", "")
     if not (pid.isdecimal() and caller.isdecimal() and sock and sock.endswith("/mykitty-" + pid)):
         raise mcp.Unavailable("Run inside kirX with allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty.")
@@ -160,20 +246,25 @@ def execute(args, sock):
     wid = row["window_id"]
     key = f"w{pid}.{wid}"
     match = f"id:{wid}"
-    if args.verb in ("grant", "revoke"):
-        access(root, pid, wid, window, args.verb)
+    if args.verb == "grant":
+        grant(root, pid, wid, window, confirm)
+        return row
+    if args.verb == "revoke":              # taking access away needs no proof
+        grant_path(root, pid, wid).unlink(missing_ok=True)
         return row
     if args.verb in ("open", "send", "close"):
-        grant = access(root, pid, caller, windows[int(caller)][1], args.verb)
-        if not (args.verb == "open" and wid == int(caller)) and not owned(window, opener, grant):
+        token = access(root, pid, caller, windows[int(caller)][1])
+        if not (args.verb == "open" and wid == int(caller)) and not owned(window, opener, token):
             raise mcp.Unavailable("Only companions opened by this pane under its current grant can be controlled.")
     if args.verb == "open":
+        if sum(owned(w, opener, token) for _, w in windows.values()) >= MAX_COMPANIONS:
+            raise mcp.Unavailable(f"{MAX_COMPANIONS} panes are already open. Close one with kirx close first.")
         kid = targets.new_kid()
         placement = ["--type=window", "--location=vsplit"] if args.split else ["--type=tab"]
         placement.append("--keep-focus")
         new = control(sock, "launch", "--match", f"window_id:{wid}", "--source-window", match,
                       "--next-to", match, "--cwd=current", *placement, "--var", "kittymux_id=" + kid,
-                      "--var", "kirx_opener=" + opener, "--", str(RUNNER), opener, grant, *args.command)
+                      "--var", "kirx_opener=" + opener, "--", str(RUNNER), opener, token, *args.command)
         return dict(id=targets.address(pid, new), kid=kid, window_id=int(new), key=f"w{pid}.{int(new)}")
     if args.verb in ("send", "close"):
         if window.get("is_active") and any(t.get("is_active") and t["id"] == row["tab_id"]
@@ -183,8 +274,8 @@ def execute(args, sock):
         if args.verb == "close":
             control(sock, "close-window", "--match", match)
         else:
-            check_send(root, key, window)
-            if access(root, pid, caller, windows[int(caller)][1], "send") != grant:
+            check_send(root, key, window, args.text)
+            if access(root, pid, caller, windows[int(caller)][1]) != token:
                 raise mcp.Unavailable("Pane access changed.")
             control(sock, "send-text", "--match", match, "--stdin",
                     data=(args.text + ("\r" if args.enter else "")).encode())
@@ -197,9 +288,28 @@ def execute(args, sock):
     return row
 
 
+def _every(args):
+    """`kirx grant --list` and `kirx revoke --all`: from any terminal, whichever kitty the grants belong to."""
+    root = Path(mcp.layout.state_dir())
+    held = grants(root)
+    if args.verb == "revoke":
+        for key in held:
+            (root / "pane-access" / (key + ".json")).unlink(missing_ok=True)
+    if args.json:
+        print(json.dumps({"revoked" if args.verb == "revoke" else "grants": [{"key": k, "agent": a} for k, a in held.items()]}))
+    else:
+        for key, agent in held.items():
+            print(("revoked " if args.verb == "revoke" else "") + f"{key}  {agent or 'a program'}")
+        if not held:
+            print("No pane has access.")
+    return 0
+
+
 def command(verb, argv, sock):
     try:
         args = parse(verb, argv)
+        if getattr(args, "every", False):
+            return _every(args)
         result = execute(args, sock)
     except SystemExit as exc:
         if exc.code and "--json" in argv:

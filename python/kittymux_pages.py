@@ -123,7 +123,8 @@ def request(ev: dict, width: int = 56, room: int = 99, offer: dict | None = None
     offer = offer or {}
     held, who = offer.get("request"), kittymux_reply.name(offer.get("agent") or ev.get("agent") or "")
     out = _lines(held["what"] + "\nin " + held["cwd"] if held else str(ev.get("body") or ev.get("title") or ""), width)
-    out = [it for it in out if it["title"].strip() or len(out) > 1]
+    if not held:                                 # a row of spaces is part of a command
+        out = [it for it in out if it["title"].strip() or len(out) > 1]
     first = _row("Go to its pane", {k: v for k, v in kittymux_inbox.action(ev).items() if v}, kittymux_answer.jump_only_reason(ev))
     previous = None
     if held and (room < 5 or width < 16):

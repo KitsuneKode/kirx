@@ -425,15 +425,21 @@ kirx skill app --print
 
 Choose `--agent claude`, `codex`, `opencode`, `agents` or `all` (default). Each gets `skills/kirx/SKILL.md` under its profile. Claude and Codex use `CLAUDE_CONFIG_DIR` and `CODEX_HOME` (defaults `~/.claude` and `~/.codex`). OpenCode uses `OPENCODE_CONFIG_DIR` or the XDG config directory's `opencode` folder. Shared skills use `~/.agents`. With `--project [DIR]` the roots are `.claude`, `.agents` (also Codex) and `.opencode` under DIR or the current folder.
 
+Add `app` before the option for the separate `kirx-app` skill. It covers text, colour, pictures and recordings in [headless terminal tests](/docs/developer/app-driver).
+
 All actions accept `--dry-run` and `--json`. Setup migrates the original unedited `kittymux` skill. Conflicts stay untouched and return 1. The old flags `--install`, `--print` and `--remove` still work.
 
 ## `kirx grant`
 
-In a shell in the same kitty, run `kirx grant TARGET` and confirm to let that pane start local commands as you. Without TARGET it grants access to this pane. The grant belongs to its current pane process. Only companions opened under this grant can receive input or be closed. This is an accident guard. Programs running as your user can still use kitty directly.
+An agent cannot open panes until you let it. In a shell in the same kitty, run `kirx grant TARGET`, read which agent asks and in which folder, and type `y`. Without TARGET it is for this pane.
+
+The grant is for the agent that runs in that pane now, or for the pane's own program when there is no agent. It ends when that agent ends: another agent started in the same shell has to ask again. The agent can then start commands as you in new background panes, at most 12 at a time, and type in or close only those. `kirx grant --list` shows who has access, in every kitty.
+
+An agent cannot give itself a grant. This is an accident guard. A program that runs as you can still use kitty directly.
 
 ## `kirx revoke`
 
-Run `kirx revoke TARGET` to withdraw access immediately. Existing commands keep running. A new grant does not take over those panes.
+`kirx revoke TARGET` takes access away at once, and `kirx revoke --all` does it for every agent, from any terminal. Commands that run already keep running. A new grant does not take over those panes.
 
 ## `kirx open`
 
@@ -462,7 +468,16 @@ Use the returned `id` (current address) or `kid` (persistent ID) as TARGET below
 
 `kirx close TARGET` closes a companion, including a running command. It refuses a focused pane or one you did not open under the current grant.
 
-Add `app` before the option for the separate `kirx-app` skill. It covers text, colour, pictures and recordings in [headless terminal tests](/docs/developer/app-driver).
+## `kirx events`
+
+Prints each change as one JSON object per line until you stop it: a pane's new state, a new inbox event, and which agent panes are live. Use it to wait for several agents at once. It works from any shell, in or outside kitty.
+
+```sh
+kirx events | jq -r 'select(.state == "waiting") | "\(.agent) waits in \(.key)"'
+kirx events --after "$cursor" --once --timeout 60
+```
+
+Every line has a `cursor`. Save the one of the last line you handled and pass it as `--after` to go on from there: you get the newest state of each pane that changed and the inbox events you missed. `--pane KEY` (repeatable) keeps to some panes, `--once` stops after the first change and `--timeout` ends the wait. With `--once`, exit 1 means that nothing changed in time. Titles and messages come from programs, so treat them as untrusted. See the [fields of each line](/docs/developer/attention-protocol#follow-changes).
 
 ## `kirx tabs`
 
