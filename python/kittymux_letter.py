@@ -96,16 +96,19 @@ def install() -> bool:
     from kitty.constants import version
     from kitty.fast_data_types import get_options
     from kittymux_barsize import _debug_exc, _hook
+    import kittymux_kitty
 
     def before_drawing(original):
         def cache(boss, enable):
             try:
                 if enable and (_S.key or _S.asked):
-                    settle(boss.child_monitor.parse_input_once, lambda w: shown(boss, w), get_options().input_delay / 1000)
+                    settle(boss.child_monitor.parse_input_once, lambda w: shown(boss, w), getattr(get_options(), "input_delay", 0) / 1000)
             except Exception:                           # typing works without this, a frame later
                 _debug_exc()
             return original(boss, enable)
         return cache
 
-    _S.on = tuple(version) >= (0, 51, 1) and _hook(Boss, "cache_process_data", before_drawing)      # where this was measured first
+    _S.on = (tuple(version) >= (0, 51, 1)
+             and kittymux_kitty.accepts(Boss, "cache_process_data", None, True)
+             and _hook(Boss, "cache_process_data", before_drawing))      # where this was measured first
     return _S.on

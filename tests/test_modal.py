@@ -565,6 +565,29 @@ class AboveTests(unittest.TestCase):
         self.assertEqual(above.position(1240, 800, 330, 750, margin=22), (455, 22))
         self.assertEqual(above.position(1240, 800, 330, 100, (1239, 799)), (902, 692))
 
+    def test_centred_card_stays_in_central_area_in_both_modes(self):
+        import kittymux_above as above
+        # 128 DPI wide window (sidebar 330 px, 520 pt Activity card = 715 px): must sit in [330, 1240], not overlap sidebar.
+        for atlas, inset in ((0, 0), (330, 11)):
+            view = [1240, 800, 1.333, atlas, inset, 330, 1240]
+            rw, rh = above.room(view, False, 1.375)
+            self.assertEqual((rw, rh), (910, 800))
+            left, top, h = above.menu_place(1240, 800, 715, 500, None, 110, atlas, inset, scale=1.375, area=(330, 1240))
+            self.assertEqual((left, top, h), (427, 110, 500))
+            self.assertGreaterEqual(left, 330)
+            self.assertLessEqual(left + 715, 1240)
+        # Narrow window (760 px, 240 px left sidebar): room is 520 px, card shrinks to 488 px and stays right of 240.
+        for atlas, inset in ((0, 0), (240, 8)):
+            view = [760, 800, 1.0, atlas, inset, 240, 760]
+            self.assertEqual(above.room(view, False, 1.0), (520, 800))
+            left, _, _ = above.menu_place(760, 800, 488, 400, None, 110, atlas, inset, area=(240, 760))
+            self.assertEqual(left, 256)
+            self.assertGreaterEqual(left, 240)
+            self.assertLessEqual(left + 488, 760)
+        # Right sidebar (1240 px window, central [0, 1000]): Activity card centred in [0, 1000].
+        left, _, _ = above.menu_place(1240, 800, 520, 400, None, 110, 0, 0, area=(0, 1000))
+        self.assertEqual(left, 240)
+
     def test_one_local_listing_and_no_picker_process_match_pick_json(self):
         import json
         import subprocess

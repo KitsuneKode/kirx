@@ -195,14 +195,34 @@ def doctor_cmd(argv: list[str]) -> int:
     return 0
 
 
+def _probe_kitty() -> dict:
+    """Ask kitty's own Python about compatibility, Cairo/Pango/Rsvg, the native encoder and shaders in one call."""
+    code = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import kittymux_kitty as compat
+ok, detail = compat.check()
+out = {"compat": ok, "detail": detail}
+try:
+    import kittymux_paint, kittymux_layout as layout, kittymux_cards as cards
+    out.update(paint=True, encoder=cards.available(), shader=layout.shader_support())
+except Exception:
+    pass
+print(json.dumps(out))
+"""
+    rc, out = _run(["kitty", "+runpy", code, os.path.join(HOME_DIR, "python")], 2.5)
+    if rc != 0:
+        return {}
+    try:
+        data = json.loads(out.strip().splitlines()[-1])
+        return data if isinstance(data, dict) else {}
+    except (ValueError, IndexError):
+        return {}
+
+
 def _can_draw() -> bool:
     """Whether the Python kitty runs can draw the pictures: asked in kitty itself, since a packaged kitty may bring its own."""
-    path = os.path.join(HOME_DIR, "python")
-    try:
-        return subprocess.run(["kitty", "+runpy", f"import sys; sys.path.insert(0, {path!r}); import kittymux_paint"], timeout=1.5,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+    return bool(_probe_kitty().get("paint"))
 
 
 def _check_requirements(r) -> None:
@@ -225,7 +245,11 @@ def _check_requirements(r) -> None:
     for dep, why in (("fzf", "terminal pickers"), ("git", "worktrees and change tracking"),
                      ("notify-send", "desktop notifications")):
         r.ok(f"{dep} (optional)") if shutil.which(dep) else r.warning(f"{dep} not found — {why} disabled")
-    if _can_draw():
+    probe = _probe_kitty() if ver is not None else {}
+    if probe.get("compat") is False:
+        detail = probe.get("detail") or "this kitty's internals changed"
+        r.warning(f"floating cards, menus, rail padding and hover previews fell back: {detail}")
+    if probe.get("paint"):
         r.ok("pictures: cairo, Pango and librsvg (optional)")
     else:
         r.warning("kitty's Python has no cairo, Pango or librsvg", "the sidebar and the card are drawn in text; install python-cairo, python-gobject, pango and librsvg for pictures")
@@ -514,13 +538,10 @@ def quick_check() -> int:
         print("Next: run install.sh to connect kirX to kitty.")
         return 1
     print("Keys and sidebar linked.")
-    code = """
-import sys
-sys.path.insert(0, sys.argv[1])
-import kittymux_paint, kittymux_layout as layout, kittymux_cards as cards
-print('paint', 'encoder' if cards.available() else '', 'shader' if layout.shader_support() else '')
-"""
-    _, out = _run(["kitty", "+runpy", code, os.path.join(HOME_DIR, "python")], 1.8)
+    probe = _probe_kitty()
+    if probe.get("compat") is False:
+        detail = probe.get("detail") or "this kitty's internals changed"
+        print(f"Floating cards, menus, rail padding and hover previews fell back — {detail}.")
     layout = kittymux_layout.base_layout(STATE, 0, CFG)
     reason = ""
     if layout.edge != "left" or layout.mode == "hidden":
@@ -529,11 +550,11 @@ print('paint', 'encoder' if cards.available() else '', 'shader' if layout.shader
         reason = "disabled in settings"
     elif ver < (0, 51, 1):
         reason = "needs kitty 0.51.1 or newer"
-    elif "paint" not in out:
+    elif not probe.get("paint"):
         reason = "text sidebar, kitty's Python needs Cairo, Pango and Rsvg"
-    elif "encoder" not in out:
+    elif not probe.get("encoder"):
         reason = "native encoder unavailable"
-    elif "shader" not in out:
+    elif not probe.get("shader"):
         reason = "no matching shaders or slangc"
     print("Pane cards off — " + reason if reason else "Pane cards ready if the GPU accepts the shaders.")
     if not re.search(r"(?m)^\s*allow_remote_control\s+socket-only\b", text) or not re.search(r"(?m)^\s*listen_on\s+unix:", text):
