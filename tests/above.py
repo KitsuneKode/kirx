@@ -397,7 +397,7 @@ for name, px, py in (("tl", 1, 1), ("tr", W-1, 1), ("bl", 1, H-1), ("br", W-1, H
     bounds = differs(baseline, snap("corner-"+name))
     size = bounds and (bounds[2]-bounds[0], bounds[3]-bounds[1])
     assert size and size == (whole := whole or size), f"{name}: the menu is cut, {size} of {whole}"
-    assert abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
+    assert max(abs(bounds[0 if px == 1 else 2] - px), abs(bounds[1 if py == 1 else 3] - py)) <= round(8 * ui_scale) + 1, bounds
     x("key", "Escape")
     time.sleep(.35)
     assert active() == origin

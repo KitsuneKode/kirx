@@ -16,13 +16,13 @@ def left_cmd(argv: list[str]) -> int:
             print("Nothing was left running by a closed pane.")
         for r in rows:
             minutes = int(max(0, time.time() - r.get("t", 0)) // 60)
-            why = "kirX may not end it" if r.get("refused") else "detached"
+            why = "kirX could not end it" if r.get("refused") else "detached"
             print(f"  {r['pid']:<8} {r['name']:<20} {c('2', (r.get('where') or '') + f'  {minutes} min  {why}')}")
         if rows:
             print(c("2", "\n  end one for good: kirx left end PID   (or: all)"))
         return 0
-    if len(argv) == 2 and argv[0] == "end" and (argv[1] == "all" or argv[1].isdigit()):
-        pick = [r for r in rows if argv[1] == "all" or r["pid"] == int(argv[1])]
+    if len(argv) == 2 and argv[0] == "end" and (argv[1] == "all" or argv[1].isdecimal()):
+        pick = [r for r in rows if argv[1] == "all" or str(r["pid"]) == argv[1]]
         if not pick and argv[1] != "all":
             print(f"{BAD} {argv[1]} is not in the list. See: kirx left", file=sys.stderr)
             return 1

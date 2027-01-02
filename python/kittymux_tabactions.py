@@ -108,12 +108,15 @@ def row_pane(osw, tid, pointer):
 
 
 def run_menu(boss, action, args, origin):
-    """The external reader gets its target from the opening arguments, never a later hit test."""
+    """The external reader gets its target from the opening arguments, never a later hit test. A tab that moved to another OS window
+    meanwhile is left alone, as the menu kitty draws does."""
     from kittymux_modal import word_after
     tid = int(action.get("tab") or 0)
-    wid = word_after(args, "--row-pane")
+    tab, osw, wid = boss.tab_for_id(tid), word_after(args, "--row-window"), word_after(args, "--row-pane")
+    if tab is None or osw and tab.os_window_id != int(osw):
+        return
     if wid and action.get("do") == "close":
-        close_pane(boss, int(word_after(args, "--row-window")), tid, int(wid), "right-click it and choose Close")
+        close_pane(boss, tab.os_window_id, tid, int(wid), "right-click it and choose Close")
         return
     run(boss, str(action.get("do")), tid, target_window_id=origin)
 

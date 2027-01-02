@@ -1,12 +1,13 @@
-"""Programs still running after their pane was closed: detached on purpose, so kirX did not end them (kittymux_ending). The list is a small
-file in the state folder; who is gone drops out when it is read. `kirx left` and the palette show it and can end one for good."""
+"""Programs still running after their pane was closed: detached on purpose, so kirX did not end them, or it could not (kittymux_ending). The
+list is a small file in the state folder; who is gone drops out when it is read. `kirx left` and the palette show it and can end one for good.
+Every process is in the file; what was started by another one of the list shows under it, and by itself once that one is gone."""
 from __future__ import annotations
 
 import json
 import os
 import time
 
-KEEP = 64
+KEEP = 256                       # processes; those that show under another one go first
 SERVERS = ("tmux", "screen", "zellij", "dtach", "abduco", "rex", "ssh-agent", "gpg-agent", "dbus-", "systemd", "dirmngr", "keyboxd", "ssh")
 # made to outlive a terminal: found by searching, never put in front of you
 
@@ -16,7 +17,13 @@ def path(sdir: str) -> str:
 
 
 def load(sdir: str) -> list[dict]:
-    """Who still runs, the newest first."""
+    """Who still runs, the newest first, without what another one of them started."""
+    rows = _alive(sdir)
+    have = {r["pid"] for r in rows}
+    return [r for r in rows if r.get("under") not in have]
+
+
+def _alive(sdir: str) -> list[dict]:
     import kittymux_procs as P
     try:
         with open(path(sdir), encoding="utf-8") as f:
@@ -34,15 +41,15 @@ def add(sdir: str, spared, refused=()) -> None:
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     with os.fdopen(os.open(path(sdir) + ".lock", os.O_RDWR | os.O_CREAT, 0o600), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        rows = load(sdir)
+        rows = _alive(sdir)
         have = {r["pid"] for r in rows}
-        mine = {p.pid for p, _where in [*spared, *refused]}
+        all_of_them = have | {p.pid for p, _where in [*spared, *refused]}
         new = [{"pid": p.pid, "start": p.start, "name": name_of(p), "where": where, "t": round(time.time()),
-                **({"refused": True} if (p, where) in refused else {})}
-               for p, where in [*spared, *refused] if p.pid not in have and p.ppid not in mine and p.ppid not in have]       # its children go with it
+                **({"under": p.ppid} if p.ppid in all_of_them else {}), **({"refused": True} if (p, where) in refused else {})}
+               for p, where in [*spared, *refused] if p.pid not in have]
         tmp = f"{path(sdir)}.{os.getpid()}"
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
-            json.dump({"v": 1, "left": (new + rows)[:KEEP]}, f)
+            json.dump({"v": 1, "left": sorted(new + rows, key=lambda r: "under" in r)[:KEEP]}, f)
         os.replace(tmp, path(sdir))
 
 
@@ -58,26 +65,41 @@ def server(row: dict) -> bool:
     return str(row.get("name", "")).startswith(SERVERS)
 
 
+def _family(roots: set) -> dict:
+    """`roots`, each a (pid, start), and what they started, by the same pair. Never somebody who only has the number one of them had."""
+    import kittymux_procs as P
+    ours, pids = {}, set()
+    for p in P.family([pid for pid, _start in roots]).values():                  # parents come first
+        if (p.pid, p.start) in roots or p.ppid in pids:
+            ours[p.pid, p.start] = p
+            pids.add(p.pid)
+    return ours
+
+
 def finish(sdir: str, pid: int, start: int, wait: float = 1.0) -> bool:
-    """End one of the list for good, with everything it started. True when it is gone."""
+    """End one of the list for good, with everything it started. True when all of it is gone; what is not stays in the list."""
     import signal
     import kittymux_procs as P
-    if not any(r["pid"] == pid and r["start"] == start for r in load(sdir)):
+    row = next((r for r in _alive(sdir) if r["pid"] == pid and r["start"] == start), None)
+    if row is None:
         return not P.alive(pid, start)                       # only what is on the list: never a process somebody names
-    family = list(P.family([pid]).values())
-    for p in family:
+    family = _family({(pid, start)})
+
+    def still() -> set:
+        until = time.monotonic() + wait
+        while (left := {who for who in family if P.alive(*who)}) and time.monotonic() < until:
+            time.sleep(.02)
+        return left
+    for p in family.values():
         P.send(p, signal.SIGTERM)
         P.send(p, signal.SIGCONT)
-    until = time.monotonic() + wait
-    while time.monotonic() < until and any(P.alive(p.pid, p.start) for p in family):
-        time.sleep(.03)
-    for p in {**P.family([p.pid for p in family if P.alive(p.pid, p.start)]), **{p.pid: p for p in family}}.values():
-        if P.alive(p.pid, p.start):
+    if left := still():
+        family.update(_family(left))
+        for p in family.values():
             P.send(p, signal.SIGKILL)
-    until = time.monotonic() + wait
-    while time.monotonic() < until and P.alive(pid, start):
-        time.sleep(.02)
-    return not P.alive(pid, start)
+        left = still()
+        add(sdir, (), [(family[who], row.get("where", "")) for who in left])
+    return not left
 
 
 def items(sdir: str) -> list:

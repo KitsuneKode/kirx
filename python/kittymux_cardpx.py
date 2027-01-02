@@ -19,7 +19,8 @@ import kittymux_theme as th
 WIDTH = 520                      # other pages: Activity, Usage, Settings, Keys, Themes, Goto, Request
 PALETTE_WIDTH = 330              # palette page (docs/design/PARITY.md)
 MENU_WIDTH = 330
-MENU_TICK = 18
+MENU_TICK = 18                                   # the room of the tick, its points from the left middle, and its pen
+TICK, TICK_STROKE = ((0, 0), (3, 3), (9, -4)), 1.5
 MENU_GAP = 22
 MENU_DIVIDER = 9
 MENU_PAD = 8
@@ -393,7 +394,7 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         pt.fill_rrect(PALETTE_INSET, y, width - 2 * PALETTE_INSET, PALETTE_ROW_H, PALETTE_PILL_R, row_bg)
     if "checked" in it:
         if it["checked"]:
-            B._stroke(pt, p.text, 1.5, ((left, cy), (left + 3, cy + 3), (left + 9, cy - 4)))
+            B._stroke(pt, p.text, TICK_STROKE, tuple((left + x, cy + y) for x, y in TICK))
         left += MENU_TICK
     tiles = _tiles_for(it)
     if tiles:

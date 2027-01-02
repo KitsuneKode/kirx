@@ -24,7 +24,7 @@ run() { mkdir -p "$T/$1"; env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LIS
   __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY="$DISP" DBUS_SESSION_BUS_ADDRESS="$2" python3 "$HOME_DIR/tests/ending_rig.py" "$1" "$T/$1" || exit 1; }
 run tree unix:path=/nonexistent & first=$!
 second=""
-if [ -S "${bus#unix:path=}" ]; then run scope "$bus" & second=$!; fi
+if DBUS_SESSION_BUS_ADDRESS=$bus systemctl --user show-environment >/dev/null 2>&1; then run scope "$bus" & second=$!; fi
 bad=0; wait "$first" || bad=1; [ -z "$second" ] || wait "$second" || bad=1
 [ "$bad" = 0 ] || { echo "FAIL: closing did not end what it should, or ended what it should not"; exit 1; }
 echo "PASS: closing ends what ran there, spares and lists what was detached$([ -n "$second" ] || echo " (no user systemd here: the scope was not tested)")"

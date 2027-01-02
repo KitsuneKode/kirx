@@ -134,6 +134,22 @@ class PaneMenuClose(unittest.TestCase):
         A.run_menu(boss, action, args, 1)
         boss.run_kitten_with_metadata.assert_called_once()
 
+    def test_a_tab_that_moved_to_another_os_window_is_left_alone(self):
+        from unittest.mock import Mock
+        here, moved, there = Tab(1, [1]), Tab(2, [2]), Tab(3, [3])
+        boss = Boss([here, moved, there])
+        boss.os_window_map = {1: [here, moved], 2: [there]}
+        args = ["--row-window", "1"]
+        with patch.object(A, "ask_tabs", Mock()) as ask:
+            A.run_menu(boss, {"tab": 2, "do": "others"}, args, 1)
+            ask.assert_called_once_with(boss, 1, [1], other=True)
+            moved.os_window_id, there.os_window_id = 2, 2
+            boss.os_window_map = {1: [here], 2: [there, moved]}
+            A.run_menu(boss, {"tab": 2, "do": "others"}, args, 1)
+            ask.assert_called_once()
+        A.run_menu(boss, {"tab": 2, "do": "rename"}, args, 1)
+        self.assertEqual(boss.calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()
