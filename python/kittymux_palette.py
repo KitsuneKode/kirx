@@ -606,8 +606,6 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         if isinstance(obj.get("ack"), str) and _ID.fullmatch(obj["ack"]):
             out["ack"] = obj["ack"]
         return out
-    if op == "rex-event" and isinstance(obj.get("id"), str) and _ID.fullmatch(obj["id"]):
-        return {"op": op, "id": obj["id"]}
     if op == "rex-connect" and R.valid_host_id(obj.get("host")) and obj["host"] != "local":
         return {"op": op, "host": obj["host"]}
     if op == "reopen" and isinstance(obj.get("key"), str) and _KEY.fullmatch(obj["key"]) and ".." not in obj["key"]:

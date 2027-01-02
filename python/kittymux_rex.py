@@ -460,7 +460,9 @@ class Client:
 
 def cli_endpoint(value: str) -> str:
     """The external Rex CLI can handle TLS itself. Normalize local TCP before delegating."""
-    if value.startswith(("https://", "ssh://", "unix:///")):
+    if rexssh.is_address(value):
+        return rexssh.reach(value)
+    if value.startswith(("https://", "unix:///")):
         return value
     from kittymux_rexattach import Endpoint
     ep = Endpoint.parse(value)

@@ -52,9 +52,9 @@ class Hold(unittest.TestCase):
         p.fresh()
         return p.before_paint
 
-    def first_write(self, p, key="z"):
+    def first_write(self, p, key="z", sent=""):
         os.write(p.fd, key.encode())
-        self.assertEqual(p.reply(WRITE)["args"]["data"], key)
+        self.assertEqual(p.reply(WRITE)["args"]["data"], sent or key)
 
     def closed(self, p):
         self.assertEqual(p.child.wait(2), 0)
@@ -91,6 +91,30 @@ class Hold(unittest.TestCase):
         said = p.until(b"live")
         self.assertNotIn(PUSH, said)
         self.assertNotIn("lost", plain(said))
+
+    def test_a_paste_cut_in_two_is_closed_first(self):
+        for answered in (True, False):
+            with self.subTest(answered=answered), Pane() as p:
+                p.open()
+                os.write(p.fd, rexhold.PASTE + b"echo one\r")
+                if answered:
+                    self.assertEqual(p.reply(WRITE)["args"]["data"], "\x1b[200~echo one\r")
+                else:
+                    message(p.ctrl)
+                self.lose(p)
+                os.write(p.fd, b"echo two\r" + rexhold.PASTE_END)       # the rest of it, refused like everything else
+                time.sleep(.05)
+                self.rejoin(p)
+                self.first_write(p, "ls\r", "\x1b[201~ls\r")
+                self.first_write(p)
+
+    def test_a_whole_paste_needs_no_end(self):
+        p = self.pane()
+        os.write(p.fd, rexhold.PASTE + b"one" + rexhold.PASTE_END)
+        p.reply(WRITE)
+        self.lose(p)
+        self.rejoin(p)
+        self.first_write(p)
 
     def test_pause_means_pause(self):
         p = self.pane()
@@ -173,6 +197,22 @@ class Hold(unittest.TestCase):
             p.child.send_signal(signal.SIGWINCH)
             line = rexhold.notice(DOWN, "Not trying again.", False, True, cols)[0].encode()
             want = b"\r\x1b[J\x1b[30;1H\x1b[0m\r\x1b[2K" + line + b"\r"
+            self.assertIn(want, p.until(want))
+            self.assertLess(len(plain(line)), max(cols, 1))
+
+    def test_lost_keys_are_said_at_every_width(self):
+        p = self.pane()
+        os.write(p.fd, b"x")
+        message(p.ctrl)
+        said = plain(self.lose(p))
+        self.assertIn(" Your last keys may not have arrived.  ", said)
+        os.write(p.fd, b"\x10")
+        p.until(LINE)
+        for cols in (200, 120, 79, 70, 56, 52, 46, 30, 13, 6):
+            termios.tcsetwinsize(p.fd, (30, cols))
+            p.child.send_signal(signal.SIGWINCH)
+            line = rexhold.notice(DOWN, "Not trying again.", False, True, cols, doubt=True)[0].encode()
+            want = b"\x1b[2K" + line + b"\r"
             self.assertIn(want, p.until(want))
             self.assertLess(len(plain(line)), max(cols, 1))
 

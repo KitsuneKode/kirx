@@ -4,9 +4,8 @@ The system's ssh carries it, signed in once: it asks its questions itself, in th
 never turns the host key check off and writes nothing in ~/.ssh. Rex has the list of machines. Rex's own way, `rex -S ssh://...`,
 signs in again for every command, which takes seconds on a far machine.
 
-For other code: `open_link` (the local socket), `state` (how the link is, and when it was last heard), `configure` (a command to run
-before every connection, a command that wakes the machine, and ssh options), `let_go`. The process that keeps a link is
-kittymux_rexkeep.py."""
+For other code: `open_link` (the local socket), `state` (how the link is, and when it was last heard), `let_go`. The process that keeps
+a link is kittymux_rexkeep.py."""
 import fcntl
 import hashlib
 import json
@@ -26,9 +25,7 @@ import kittymux_rexlink as link
 
 FAR = 0.15                      # seconds there and back. From here on a person notices
 PATIENCE = 30                   # for a try that cannot ask anybody anything
-# Nothing here can switch the host key check off.
-OPTIONS = frozenset({"CertificateFile", "ConnectTimeout", "HostKeyAlias", "HostName", "IdentitiesOnly", "IdentityAgent",
-                     "IdentityFile", "Port", "ProxyCommand", "ProxyJump", "User"})
+PERSIST = 60                    # ssh ends by itself this long after the last thing that used it: nobody else may be left to end it
 _ADDRESS = re.compile(r"ssh://(?:[\w.+~-]+@)?([a-z0-9][\w.-]*)(?::\d{1,5})?/?", re.ASCII | re.IGNORECASE)
 
 
@@ -41,7 +38,7 @@ class Link(NamedTuple):
     @property
     def waits(self):
         """Trying again without the person is useless, or would wake a machine that may sleep."""
-        return bool(self.act) or self.state == link.RESTING
+        return bool(self.act)
 
 
 class Unlinked(OSError):
@@ -137,9 +134,6 @@ def open_link(host, ask=False):
         found = state(host)
         if found.waits and not ask:
             raise Unlinked(found)
-        wake = settings(host).get("wake")
-        if wake and found.state == link.ASLEEP:
-            run(wake, 120)
         try:
             _start(host)
         except Unlinked as err:
@@ -201,63 +195,18 @@ def use(host):
     return file
 
 
-def let_go(host, to=link.LET_GO, why="Link closed."):
+def let_go(host):
     """End the link, so that the machine may sleep. Panes stay, and connect again when the person asks."""
     with open(_file(host, "lock"), "a+") as lock:
         lock.seek(0)
         pid = lock.read().strip()
-        end = Link(to, state(host).heard, why, "" if to == link.RESTING else "Connect")
         if _free(lock):
-            _write(_file(host, "json"), end)
+            _write(_file(host, "json"), Link(link.LET_GO, state(host).heard, "Link closed.", "Connect"))
             return hang_up(host)                                             # its keeper was killed, but ssh stayed
-        _write(_file(host, "bye"), end)
         os.kill(int(pid), signal.SIGTERM)
         end = time.monotonic() + 5
         while os.path.exists(f"/proc/{pid}") and time.monotonic() < end:
             time.sleep(.02)
-
-
-def settings_file():
-    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kittymux", "rex-ssh.json")
-
-
-def settings(host):
-    """{"options": {...}, "before": [...], "wake": [...]} for this machine. The file runs commands, so only its owner may write it."""
-    try:
-        with open(settings_file(), encoding="utf-8") as f:
-            about = os.fstat(f.fileno())
-            if about.st_uid != os.getuid() or about.st_mode & 0o022:
-                raise ValueError("others can change it")
-            found = json.load(f).get(host.rstrip("/"), {})
-        return _checked(**found)
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError, TypeError, AttributeError) as err:
-        raise Unlinked(Link(link.REFUSED, None, "Check kirX's rex-ssh.json.", "Answer")) from err
-
-
-def _checked(options=None, before=None, wake=None):
-    for key, value in (options or {}).items():
-        if key not in OPTIONS or not isinstance(value, str) or not value.isprintable() or '"' in value:
-            raise ValueError(f"{key} cannot be set here")
-    for command in (before, wake):
-        if command is not None and not (isinstance(command, list) and command and all(isinstance(a, str) for a in command)):
-            raise ValueError("a command is a list of words")
-    return {k: v for k, v in (("options", options), ("before", before), ("wake", wake)) if v}
-
-
-def configure(host, **values):
-    """Set options, before and wake for one machine. Without any, forget it. Never touches ~/.ssh."""
-    values, path = _checked(**values), settings_file()
-    settings(host)                                                           # refuses a file that is not ours to trust
-    os.makedirs(os.path.dirname(path), 0o700, exist_ok=True)
-    try:
-        with open(path, encoding="utf-8") as f:
-            every = json.load(f)
-    except FileNotFoundError:
-        every = {}
-    every.pop(host.rstrip("/"), None)
-    _write(path, {**every, **({host.rstrip("/"): values} if values else {})})
 
 
 # --- starting a link -----------------------------------------------------------------------------------------------------
@@ -290,13 +239,6 @@ def _held(host):
         return True
     except OSError:
         return False
-
-
-def run(argv, limit):
-    try:
-        return subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=limit).returncode
-    except (OSError, subprocess.SubprocessError):
-        return 127
 
 
 def at_prompt():
@@ -353,27 +295,23 @@ def unanswered(said, host):
 
 def sign_on(host, ask=False, **kw):
     """Start the one connection. It goes to the background once it is signed in, and everything else travels in it."""
-    mine = settings(host)
-    if (first := mine.get("before")) and run(first, PATIENCE):
-        raise Unlinked(Link(link.REFUSED, state(host).heard, f"The command before {name(host)} failed."))
-    options = [f'-o{key}="{value}"' if "File" in key else f"-o{key}={value}" for key, value in mine.get("options", {}).items()]
-    if not ask:                                                              # nobody is there to answer
-        options.append("-oBatchMode=yes")
-    return subprocess.run(["ssh", *options, "-fN", "-oControlMaster=yes", "-oControlPath=" + _file(host, "ssh"), "-oControlPersist=no",
+    quiet = [] if ask else ["-oBatchMode=yes"]                               # nobody is there to answer
+    return subprocess.run(["ssh", *quiet, "-fN", "-oControlMaster=yes", "-oControlPath=" + _file(host, "ssh"), f"-oControlPersist={PERSIST}",
                            "-oClearAllForwardings=yes", "-oRemoteCommand=none", "-oStreamLocalBindMask=0177", "-oStreamLocalBindUnlink=yes",
                            "--", host.rstrip("/")], **kw).returncode == 0
 
 
 def inside(host, *words, command=()):
-    """An ssh command that travels in it. It never makes a connection of its own."""
-    return ["ssh", "-oControlPath=" + _file(host, "ssh"), "-oControlMaster=no", "-oProxyCommand=false", "-oBatchMode=yes", "-oRemoteCommand=none",
+    """An ssh command that travels in it. It never makes a connection of its own, and does not read the person's settings: those are for
+    the connection, and `-O forward` would open every forward they have for this machine, on both sides."""
+    return ["ssh", "-F", "none", "-oControlPath=" + _file(host, "ssh"), "-oControlMaster=no", "-oProxyCommand=false", "-oBatchMode=yes", "-oRemoteCommand=none",
             *words, "--", host.rstrip("/"), *command]
 
 
 def hang_up(host):
     if _accepts(_file(host, "ssh")):
         subprocess.run(inside(host, "-O", "exit"), stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
-    forget(host, "sock", "ssh", "line", "rows", "rows.new", "bye")
+    forget(host, "sock", "ssh", "line", "rows", "rows.new")
 
 
 def sign_in(host):
@@ -385,6 +323,8 @@ def sign_in(host):
         plain[0] |= termios.ICRNL
         plain[1] |= termios.OPOST | termios.ONLCR
         plain[3] |= termios.ICANON | termios.ECHO | termios.ISIG
+        for key in (termios.VSUSP, termios.VQUIT):                           # a stopped or killed ssh would keep the terminal for good
+            plain[6][key] = os.fpathconf(0, "PC_VDISABLE").to_bytes(1)
         try:
             termios.tcsetattr(0, termios.TCSANOW, plain)                     # a pane that waited reads its keys raw
             if not sign_on(host, True, stdout=screen, stderr=screen):

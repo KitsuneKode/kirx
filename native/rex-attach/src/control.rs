@@ -1,4 +1,5 @@
 use crate::{
+    tty,
     wire::{Endpoint, Ws, CONTROL},
     Client, Error, Result, Revision, TIMEOUT,
 };
@@ -30,6 +31,7 @@ fn told(reason: &[u8]) -> Error {
 }
 
 const TERM: &str = "com.superlogical.terminal";
+const WRITE: &str = "com.superlogical.terminal.write";
 fn rows(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
@@ -65,16 +67,14 @@ impl Control {
         }
         Ok(())
     }
-
-    fn receive(&mut self, deadline: Instant) -> Result<Value> {
-        let (op, body) = self.ws.receive(deadline)?;
-        if op == 1 {
-            if let Ok(msg @ Value::Object(_)) = serde_json::from_slice(&body) {
-                return Ok(msg);
-            }
+}
+fn parse((op, body): (u8, Vec<u8>)) -> Result<Value> {
+    if op == 1 {
+        if let Ok(msg @ Value::Object(_)) = serde_json::from_slice(&body) {
+            return Ok(msg);
         }
-        Err(Error::Protocol("invalid Rex control message"))
     }
+    Err(Error::Protocol("invalid Rex control message"))
 }
 
 impl Client {
@@ -114,9 +114,9 @@ impl Client {
         if far && self.data.is_none() {
             self.open_ahead()?;
         }
-        let msg = match ctrl.receive(Instant::now() + TIMEOUT) {
+        let msg = match ctrl.ws.receive(Instant::now() + TIMEOUT) {
             Err(Error::Closed(1008)) => return Err(told(&ctrl.ws.reason)),
-            msg => msg?,
+            msg => parse(msg?)?,
         };
         if msg["type"] != "welcome" || msg["protocol"] != CONTROL {
             return Err(Error::Protocol("invalid Rex control welcome"));
@@ -280,7 +280,16 @@ impl Client {
             let ctrl = self.control.as_mut().unwrap();
             let taken = ctrl.answers.remove(&id);
             if taken.is_none() {
-                let msg = ctrl.receive(deadline)?;
+                let Some(msg) = ctrl.ws.message()? else {
+                    if method == WRITE {
+                        self.draw_meanwhile(deadline)?;
+                    }
+                    let ws = &mut self.control.as_mut().unwrap().ws;
+                    tty::readable(ws.fd(), deadline)?;
+                    ws.read()?;
+                    continue;
+                };
+                let msg = parse(msg)?;
                 if msg["type"] == "event" {
                     self.event(&msg)?;
                 } else if let Some(id) = msg["id"].as_str().map(str::to_owned) {
@@ -301,6 +310,47 @@ impl Client {
                 return Ok(msg["payload"].take());
             }
         }
+    }
+
+    /// Until the control connection has something, draw what the program prints.
+    fn draw_meanwhile(&mut self, deadline: Instant) -> Result<()> {
+        let answer = self.control.as_ref().unwrap().ws.fd();
+        while self.broken.is_none() && self.ended.is_none() {
+            let data = self.data.as_mut().unwrap();
+            let [answered, printed] = tty::either(answer, data.fd(), deadline)?;
+            if printed {
+                match data.read().and_then(|()| self.output()) {
+                    Ok(ended) => self.ended = ended,
+                    Err(err @ (Error::Io(_) | Error::Closed(_))) => self.broken = Some(err),
+                    Err(err) => return Err(err),
+                }
+            }
+            if answered {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// One write at a time: Rex does not keep the order of two. Once sent, it is never sent again.
+    pub fn write_keys(&mut self, mut data: String) -> Result<()> {
+        if std::mem::take(&mut self.close_paste) {
+            data.insert_str(0, "\x1b[201~");
+        }
+        let (start, end) = (data.rfind("\x1b[200~"), data.rfind("\x1b[201~"));
+        let after = if start == end {
+            self.far_paste
+        } else {
+            start > end
+        };
+        self.far_paste |= after; // without an answer, either may be true
+        let sent = self.terminal(WRITE, json!({"data":data}));
+        if let Err(Error::Io(_) | Error::Closed(_)) = sent {
+            self.doubt = true;
+        }
+        sent?;
+        self.far_paste = after;
+        Ok(())
     }
 
     pub fn terminal(&mut self, name: &'static str, args: Value) -> Result<Value> {

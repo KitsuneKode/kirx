@@ -386,8 +386,12 @@ def attachments(data):
                     yield w, ep
 
 
+def machine(ep):
+    return ep.link.removeprefix("ssh://") or ep.host or "local"
+
+
 def detected(data):
-    return [row(w["id"], n, ep.link.removeprefix("ssh://") or ep.host or "local") for w, ep in attachments(data)
+    return [row(w["id"], n, machine(ep)) for w, ep in attachments(data)
             for n in listed(w["user_vars"])]
 
 
@@ -407,7 +411,7 @@ def forwards(data, origin, snapshot):
     import kittymux_rex as rex
     import kittymux_remote as rm
     import kittymux_rexattach as ra
-    hosts = {w["id"]: ep.host or "local" for w, ep in attachments(data)}
+    hosts = {w["id"]: machine(ep) for w, ep in attachments(data)}
     items = [row(wid, n, hosts[wid], active=True) for wid, n in snapshot if wid in hosts]
     client = rex.Client.discover()
     if client and client.can_read():

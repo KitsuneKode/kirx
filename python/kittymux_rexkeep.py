@@ -6,6 +6,7 @@ for you, also when no pane shows them. It notices silence, and lets the machine 
 import fcntl
 import json
 import os
+import re
 import select
 import signal
 import socket
@@ -25,6 +26,13 @@ BEAT = 15                       # the machine is asked this often whether it sti
 SILENT = 20                     # without an answer for this long it is lost
 AWOKEN = 5                      # the same, right after this computer slept
 IDLE = 300                      # no pane, no forward and no working agent for this long: let the machine sleep
+UNUSED = 60                     # the same, for a link that was opened in advance and never used
+ANSWER = 1 << 16                # bytes. Nothing that the far side says is read or kept without a limit
+VIEWS = 1 << 20                 # of all its sessions together. What does not fit is listed without its windows
+SESSIONS = 1000
+WRITE = 1.0                     # the picture of the machine is written this often at most
+STUCK = 0.5                     # seconds for a command on this computer to take its answer
+_SOCKET = re.compile(r"unix:///[\w./@+-]{1,100}", re.ASCII)      # ssh would fill in ${NAME} from this computer's environment
 STATUS = 'exec "$SHELL" -lc "rex --autostart=false server status --json"'
 
 
@@ -50,12 +58,12 @@ def connect(host):
             return _forward(host, f.read())                                  # where it was last time: saves starting a shell there
     except OSError:
         pass
-    out = subprocess.run(ssh.inside(host, command=[STATUS]), stdin=subprocess.DEVNULL, capture_output=True, timeout=ssh.PATIENCE)
+    said = _status(host)
     try:
-        listeners = json.loads(out.stdout[out.stdout.index(b"{"):])["listeners"]      # a login shell may say hello first
-        far = next(e["endpoint"][7:] for e in listeners if e["endpoint"].startswith("unix:///"))
-    except (ValueError, KeyError, TypeError, StopIteration):
-        raise ssh.Unlinked(ssh.unanswered(out.stderr.decode("utf-8", "replace"), host)) from None
+        listeners = json.JSONDecoder().raw_decode(said[said.index("{"):])[0]["listeners"]      # a login shell may say hello first
+        far = next(e["endpoint"][7:] for e in listeners if _SOCKET.fullmatch(e["endpoint"]))
+    except (ValueError, KeyError, TypeError, StopIteration, RecursionError):
+        raise ssh.Unlinked(ssh.unanswered(said, host)) from None
     try:
         control = _forward(host, far)
     except OSError:
@@ -65,12 +73,28 @@ def connect(host):
     return control
 
 
+def _status(host):
+    """What `rex server status` says there, or why it could not."""
+    said, end = b"", time.monotonic() + ssh.PATIENCE
+    with subprocess.Popen(ssh.inside(host, command=[STATUS]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as out:
+        try:
+            while len(said) < ANSWER:
+                if not select.select([out.stdout], [], [], max(0, end - time.monotonic()))[0]:
+                    raise subprocess.TimeoutExpired("rex", ssh.PATIENCE)
+                if not (more := os.read(out.stdout.fileno(), ANSWER - len(said))):
+                    break
+                said += more
+        finally:
+            out.kill()
+    return said.decode("utf-8", "replace")
+
+
 def _forward(host, far):
     path = ssh.socket_path(host)
     ssh.forget(host, "sock")
     subprocess.run(ssh.inside(host, "-O", "forward", "-L", f"{path}:{far}"), stdin=subprocess.DEVNULL, capture_output=True, timeout=ssh.PATIENCE)
     try:
-        return RA.RexControl(RA.Endpoint(path=path))
+        return RA.RexControl(RA.Endpoint(path=path), early=True)
     except RA.ProtocolError as err:
         raise ssh.Unlinked(ssh.Link(link.REFUSED, None, getattr(err, "short", "The server did not accept kirX."))) from None
     except OSError:
@@ -86,7 +110,8 @@ class Desk:
         self.waiting = {}                                # request id → what to do with the answer
         self.clients = {}                                # a command that shares the connection → what it has sent so far
         self.model = rex.Model(host)
-        self.blocks, self.lag, self.written, self.told = {}, 0.0, "", None
+        self.blocks, self.sizes, self.lag = {}, {}, 0.0
+        self.written, self.stale, self.next = "", True, 0.0
         ssh.forget(host, "line")
         self.door = socket.socket(socket.AF_UNIX)
         self.door.bind(ssh._file(host, "line"))          # in a folder only the person can enter
@@ -107,27 +132,35 @@ class Desk:
         if self.control.ws.sock in ready:
             self.control.drain()
         if self.door in ready:
-            self.clients[self.door.accept()[0]] = b""
+            client = self.door.accept()[0]
+            client.settimeout(STUCK)                     # one that stops reading must not hide a machine that is gone
+            self.clients[client] = b""
         for client in [c for c in self.clients if c in ready]:
             try:
                 more = client.recv(65536)
             except OSError:
                 more = b""
-            if not more:
-                del self.clients[client]
-                client.close()
-                continue
-            *lines, self.clients[client] = (self.clients[client] + more).split(b"\n")
-            for line in lines:
-                self.request(client, json.loads(line))
-        self.publish()
+            *lines, rest = (self.clients[client] + more).split(b"\n")
+            self.clients[client] = rest
+            try:
+                for line in lines:
+                    self.request(client, json.loads(line))
+            except ValueError:
+                more = b""
+            if not more or len(rest) > ANSWER:
+                self.drop(client)
+        self.stale = True
+
+    def drop(self, client):
+        if self.clients.pop(client, None) is not None:
+            client.close()
 
     def request(self, client, message):
         def reply(answer):
             try:
                 client.sendall(json.dumps(answer).encode() + b"\n")
             except OSError:
-                pass                                     # the command did not wait
+                self.drop(client)                        # it did not wait
 
         if message.get("type") == "hello":
             return reply({"type": "welcome", "protocol": RA.CONTROL, "api_revision": self.control.revision,
@@ -147,17 +180,24 @@ class Desk:
             if then := self.waiting.pop(message.get("id"), None):
                 then(message)
         elif session := self.model.event(json.dumps(message)):
+            if len(self.model.labels) > SESSIONS:
+                return self.model.remove(session)
             self.look(session)
 
     def listed(self, answer):
-        for row in rex._objects((answer.get("payload") or {}).get("sessions")):
+        for row in rex._objects((answer.get("payload") or {}).get("sessions"))[:SESSIONS]:
             if rex.valid_session_id(row.get("session_id")):
                 self.model.labels[row["session_id"]] = rex._text(row.get("label")) or "Session"
                 self.look(row["session_id"])
 
     def look(self, session):
         def seen(answer):
-            for block in self.model.set_view(session, answer.get("payload") or {}):
+            view = answer.get("payload") or {}
+            self.sizes = {s: n for s, n in self.sizes.items() if s in self.model.views and s != session}
+            if (size := len(json.dumps(view))) + sum(self.sizes.values()) > VIEWS:
+                return
+            self.sizes[session] = size
+            for block in self.model.set_view(session, view):
                 target = {"session_id": session, "block_id": block, "args": {}}
                 self.ask("com.superlogical.terminal.program_status", target,
                          lambda a, b=block: self.model.set_records(session, b, (a.get("payload") or {}).get("records")))
@@ -168,41 +208,13 @@ class Desk:
         return any(state == "working" for records in self.model.blocks.values() for state, _ in records.values())
 
     def publish(self):
+        self.stale, self.next = False, time.monotonic() + WRITE
         sessions = self.model.sessions()
         self.blocks.update({block: session for _, session, block in self.model.blocks})
         text = json.dumps({"sessions": [asdict(s) for s in sessions], "views": self.model.views, "blocks": self.blocks, "lag": round(self.lag, 1)})
         if text != self.written:
             self.written = text
             ssh._write(ssh._file(self.host, "rows"), text, raw=True)
-            self.news(sessions)
-
-    def news(self, sessions):
-        """Agents there that wait for you, in the inbox with their machine's name. A pane that shows one reports it itself."""
-        if any(s.windows is None for s in sessions):
-            return                                       # still reading
-        import kittymux_inbox as inbox
-        import kittymux_layout
-        sdir, now = kittymux_layout.state_dir(), time.time()
-        waiting = {bid: s for s in sessions for bid, state in s.block_states if state == "waiting"}
-        if self.told is None:                            # a new link: what the inbox still asks is known already
-            self.told = {e["w"] for e in inbox.load(sdir) if e.get("status") == "unread" and e.get("rex", {}).get("server") == self.host}
-        for bid in self.told - waiting.keys():
-            inbox.settle(sdir, now, window=bid, pid=0)
-        for bid in waiting.keys() - self.told:
-            if not _shown(bid):
-                session = waiting[bid]
-                agent = next((app for app in (a for st, a in self.model.blocks[(self.host, session.id, bid)].values() if st == "waiting") if app), "")
-                event = inbox.make_event("question", agent, bid, "agent", now, tab=f"{session.label} · {ssh.name(self.host)}",
-                                         title=f"Needs you on {ssh.name(self.host)}")
-                inbox.add(sdir, dict(event, rex={"server": self.host, "session": session.id}))
-        self.told = set(waiting)
-
-
-def _shown(block):
-    """Does a pane of any kitty here show this block?"""
-    import kittymux_rexclient as RC
-    import kittymux_sockets as sockets
-    return any(block in RC.kitty_rex_map(RC._kitty_ls(sock)) for sock in sockets.discover(sockets.directories()))
 
 
 def _used(host):
@@ -215,6 +227,7 @@ def watch(host, desk):
     clock = wake_clock()
     now = used = beat = time.monotonic()
     began, asked, heard, limit = now, None, time.time(), SILENT
+    idle = UNUSED
 
     def answered(_):
         nonlocal asked, limit
@@ -227,14 +240,18 @@ def watch(host, desk):
         try:
             if now >= beat:
                 beat = now + BEAT
-                if desk.busy or _used(host):
+                if _used(host):
+                    used, idle = now, IDLE
+                elif desk.busy and idle == IDLE:
                     used = now
-                elif now - used > IDLE:
+                elif now - used > idle:
                     raise Stop()
                 if asked is None:
                     asked = now
                     desk.ask("server.whoami", {}, answered)
-            wait = beat - now if asked is None else min(beat, asked + limit) - now
+            if desk.stale and now >= desk.next:
+                desk.publish()
+            wait = min(beat, *([asked + limit] if asked is not None else []), *([desk.next] if desk.stale else [])) - now
             ready = select.select([x for x in (clock, *desk.sources()) if x is not None], [], [], max(0, wait))[0]
             if clock in ready:
                 read_clock(clock)
@@ -267,7 +284,7 @@ def main(host):
     lock.truncate(0)
     lock.write(str(os.getpid()))
     lock.flush()
-    ssh.forget(host, "bye", "rows")
+    ssh.forget(host, "rows")
     before, up = ssh.state(host).heard, False
     end = ssh.Link(link.LOST, before, "Connection lost.")
     nobody = ssh.Link(link.LOST, before, f"No answer from {ssh.name(host)}.")
@@ -287,11 +304,6 @@ def main(host):
         end = nobody
         if up:
             end = ssh.Link(link.LET_GO, ssh.state(host).heard, "Link closed.", "Connect")
-            try:
-                with open(ssh._file(host, "bye"), encoding="utf-8") as f:
-                    end = ssh.Link(*json.load(f))._replace(heard=end.heard)
-            except (OSError, ValueError, TypeError):
-                pass
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         ssh._write(ssh._file(host, "json"), end)         # first, because a pane asks the moment its line drops

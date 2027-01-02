@@ -24,10 +24,10 @@ impl Found {
     }
     /// Trying again without the person is useless, or would wake a machine that may sleep.
     pub fn waits(&self) -> bool {
-        !self.act.is_empty() || self.state == "resting"
+        !self.act.is_empty()
     }
     pub fn sleeps(&self) -> bool {
-        matches!(self.state.as_str(), "asleep" | "resting")
+        self.state == "asleep"
     }
 }
 

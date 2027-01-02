@@ -21,7 +21,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const QUIET: Duration = Duration::from_secs(1); // a shorter gap is never mentioned
+const QUIET: Duration = Duration::from_secs(1); // a shorter gap is never mentioned, unless keys were on their way
+const READ: Duration = Duration::from_secs(2); // then the line stays at least this long
+const DOUBT: &str = "Your last keys may not have arrived.";
 const PAUSES: [u64; 9] = [250, 500, 1000, 2000, 4000, 8000, 15000, 30000, 60000];
 const LOCAL: usize = 7; // a socket on this computer costs nothing to try: every 15 s
 const SLOW: usize = 8; // a server that answers and says no is not asked every second
@@ -61,16 +63,25 @@ fn notice(
     paused: bool,
     cols: usize,
     ask: &str,
+    doubt: bool,
 ) -> (String, Vec<Spot>) {
     let mut left = why.to_owned();
-    for part in [if typed { "Typing is not sent." } else { "" }, step] {
+    for part in [
+        if doubt { DOUBT } else { "" },
+        if typed { "Typing is not sent." } else { "" },
+        step,
+    ] {
         if !part.is_empty() {
             left.push(' ');
             left.push_str(part);
         }
     }
     let middle = format!("{why}{}", if typed { " Not sent." } else { "" });
-    let short = if typed { "Not sent." } else { why };
+    let (middle, short) = match (doubt, typed) {
+        (true, _) => (DOUBT.into(), "Check your last keys."),
+        (_, true) => (middle, "Not sent."),
+        _ => (middle, why),
+    };
     let full = [
         (Action::Retry, ask, "Enter"),
         (Action::Pause, "Pause", "Ctrl+P"),
@@ -154,12 +165,13 @@ pub struct Hold {
     paste: bool,
     tail: Vec<u8>,
     detach: Option<Instant>,
+    doubt: bool,
     line: Option<String>,
     spots: Vec<Spot>,
 }
 
 impl Hold {
-    pub fn new(endpoint: &Endpoint, paste: bool) -> Self {
+    pub fn new(endpoint: &Endpoint, paste: bool, doubt: bool) -> Self {
         let now = Instant::now();
         let local = matches!(endpoint, Endpoint::Unix(_));
         Self {
@@ -185,6 +197,7 @@ impl Hold {
             paste,
             tail: Vec::new(),
             detach: None,
+            doubt,
             line: None,
             spots: Vec::new(),
         }
@@ -217,6 +230,7 @@ impl Hold {
                 Some(found) if !found.act.is_empty() => &found.act,
                 _ => "Retry now",
             },
+            self.doubt,
         );
         self.spots = spots;
         if resized || self.line.as_ref() != Some(&line) {
@@ -232,7 +246,7 @@ impl Hold {
         Ok(())
     }
 
-    fn show(&mut self, out: &mut Output) -> Result<()> {
+    pub fn show(&mut self, out: &mut Output) -> Result<()> {
         if !self.shown {
             self.shown = true;
             self.line = None;
@@ -428,6 +442,15 @@ impl Hold {
         }
     }
 
+    /// The server is back. Somebody who just lost keys reads that first.
+    pub fn settle(&mut self, out: &mut Output) -> Result<()> {
+        if self.doubt && !self.paused {
+            self.at = Some(self.since + READ);
+            self.wait(out, None)?;
+        }
+        Ok(())
+    }
+
     /// Connect in a thread: a name lookup or a silent network must not take the keys away.
     pub fn dial(&mut self, out: &mut Output, to: &Endpoint, protocol: &'static str) -> Result<Ws> {
         self.met = false;
@@ -485,7 +508,7 @@ impl Hold {
 
 #[test]
 fn the_line_fits_every_width() {
-    for paused in [false, true] {
+    for (paused, doubt) in [(false, false), (false, true), (true, false), (true, true)] {
         for typed in [false, true] {
             for cols in 1..200 {
                 let (line, spots) = notice(
@@ -495,6 +518,7 @@ fn the_line_fits_every_width() {
                     paused,
                     cols,
                     "Retry now",
+                    doubt,
                 );
                 let plain = line.replace("\x1b[2m", "").replace("\x1b[22m", "");
                 assert!(plain.len() < cols || plain.is_empty(), "{cols}: {plain}");

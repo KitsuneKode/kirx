@@ -17,7 +17,9 @@ import kittymux_rexlink as link
 import kittymux_rexssh as rexssh
 from kittymux_psp import Boundary
 
-QUIET = 1.0                                             # a shorter gap is never mentioned
+QUIET = 1.0                                             # a shorter gap is never mentioned, unless keys were on their way
+READ = 2.0                                              # then the line stays at least this long
+DOUBT = "Your last keys may not have arrived."
 PAUSES = (.25, .5, 1, 2, 4, 8, 15, 30, 60)
 SLOW = PAUSES.index(30)                                 # a server that answers and says no is not asked every second
 LOCAL = PAUSES.index(15)                                # a socket on this computer costs nothing to try
@@ -44,11 +46,13 @@ def reason(err):
     return link.LOST, "Connection lost."
 
 
-def notice(why, step, typed, paused, cols, ask="Retry now"):
+def notice(why, step, typed, paused, cols, ask="Retry now", doubt=False):
     """The line for this width: (text, actions from column, to column, action). Plain ASCII, so a letter is a column."""
-    left = " ".join(filter(None, (why, "Typing is not sent." if typed else "", step)))
+    left = " ".join(filter(None, (why, DOUBT if doubt else "", "Typing is not sent." if typed else "", step)))
     middle = f"{why} Not sent." if typed else why
     short = "Not sent." if typed else why
+    if doubt:
+        middle, short = DOUBT, "Check your last keys."
     full = [(RETRY, ask, "Enter"), (PAUSE, "Pause", "Ctrl+P"), (CLOSE, "Close", "Ctrl+Q")]
     if paused:
         del full[1]
@@ -111,6 +115,7 @@ class Hold:
         self.paste = pane.input.paste
         self.tail = b""
         self.detach_by = 0.0
+        self.doubt = pane.doubt
         self.line, self.spots = None, []
 
     def __enter__(self):
@@ -119,6 +124,8 @@ class Hold:
         self.bell.setblocking(False)
         self.old = signal.set_wakeup_fd(self.bell.fileno(), warn_on_full_buffer=False)
         self.net = None if self.pane.endpoint.near else network_events()
+        if self.doubt:
+            self.show()
         return self
 
     def __exit__(self, *_):
@@ -137,14 +144,14 @@ class Hold:
         if self.asked:
             return "Trying now."
         if self.person:
-            return "Its work is paused too." if self.state in (link.ASLEEP, link.RESTING) else ""
+            return "Its work is paused too." if self.state == link.ASLEEP else ""
         pause = PAUSES[max(0, min(self.tries, len(PAUSES)) - 1)]
         return "Trying again." if pause < 15 else "Trying again every minute." if pause == 60 else f"Trying again every {pause} s."
 
     def draw(self, resized=False):
         cols, rows = os.get_terminal_size(self.pane.stdin)
         ask = self.person and self.person.act or "Retry now"
-        line, self.spots = notice(self.why, self.step(), self.typed, self.paused or bool(self.person), cols, ask)
+        line, self.spots = notice(self.why, self.step(), self.typed, self.paused or bool(self.person), cols, ask, self.doubt)
         if resized or line != self.line:
             self.line = line
             # kitty kept the cursor on our line, wherever the new size put it.
@@ -174,6 +181,7 @@ class Hold:
             self.follow_paste(data)
         self.shown = False
         self.pane.input = type(self.pane.input)()
+        self.pane.close_paste, self.pane.doubt = self.pane.far_paste, False
         self.pane.write(_LEAVE)
         self.pane.publish_link("")
 
@@ -283,6 +291,12 @@ class Hold:
                 self.keys(data)
             if done in ready:
                 return
+
+    def settle(self):
+        """The server is back. Somebody who just lost keys reads that first."""
+        if self.doubt and not self.paused:
+            self.at = max(self.since + READ, time.monotonic())
+            self.wait()
 
     def dial(self, protocol):
         """Connect in a thread: a name lookup or a silent network must not take the keys away."""

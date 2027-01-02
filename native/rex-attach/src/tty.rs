@@ -77,6 +77,15 @@ fn watch(fd: RawFd) -> libc::pollfd {
         revents: 0,
     }
 }
+/// Which of the two can be read? At least one, or it is an error.
+pub fn either(a: RawFd, b: RawFd, deadline: Instant) -> Result<[bool; 2]> {
+    let mut fds = [watch(a), watch(b)];
+    poll(&mut fds, Some(deadline))?;
+    match fds.map(|p| p.revents != 0) {
+        [false, false] => Err(Error::Io(io::ErrorKind::TimedOut)),
+        ready => Ok(ready),
+    }
+}
 pub fn readable(fd: RawFd, deadline: Instant) -> Result<()> {
     let mut fds = [watch(fd)];
     if deadline > Instant::now() {

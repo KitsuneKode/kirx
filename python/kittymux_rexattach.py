@@ -196,9 +196,12 @@ class WebSocket:
             else:
                 raise ProtocolError("unexpected WebSocket opcode")
 
-    def receive(self, deadline):
+    def receive(self, deadline, beside=None):
+        """`beside` is called before each wait, with the deadline, and returns when there is something to read here."""
         try:
             while (message := self.message()) is None:
+                if beside:
+                    beside(deadline)
                 self.sock.settimeout(remaining(deadline))
                 self.read()
             return message
@@ -301,9 +304,9 @@ class TerminalStream:
 
 
 class RexControl:
-    def __init__(self, endpoint, reconnect_token=None, ws=None, *, attach=None):
+    def __init__(self, endpoint, reconnect_token=None, ws=None, *, attach=None, early=False):
         """A link's commands share its connection. `attach`: a pane needs its own, for this session if it is known, because the server
-        keeps a terminal's size and owner per connection."""
+        keeps a terminal's size and owner per connection. `early`: say hello together with the upgrade, which saves a far machine one answer."""
         self.shared = False
         self.request_id = 0
         self.sent, self.answers = {}, {}     # requests sent before anybody waits for the answer, and answers nobody has taken yet
@@ -316,7 +319,7 @@ class RexControl:
             ws, self.shared = rexssh.Line(endpoint.link, rexssh.at_prompt()), True
         if ws is None:
             first = []
-            if endpoint.link:
+            if endpoint.link or early:
                 first, hello = [hello], None
                 if attach:
                     self.request_id = 1
@@ -347,8 +350,8 @@ class RexControl:
     def send(self, message):
         self.ws.send(1, json.dumps(message, ensure_ascii=False).encode("utf-8"))
 
-    def receive(self, deadline):
-        opcode, data = self.ws.receive(deadline)
+    def receive(self, deadline, *beside):
+        opcode, data = self.ws.receive(deadline, *beside)
         if opcode == 1:
             try:
                 message = json.loads(data.decode("utf-8"))
@@ -368,13 +371,13 @@ class RexControl:
         for method, payload in requests:
             self.sent[method, json.dumps(payload)] = self.request(method, payload)
 
-    def call(self, method, payload):
+    def call(self, method, payload, *beside):
         request_id = self.sent.pop((method, json.dumps(payload)), None) or self.request(method, payload)
         deadline = time.monotonic() + HANDSHAKE_TIMEOUT
         while True:
             reply = self.answers.pop(request_id, None)
             if reply is None:
-                reply = self.receive(deadline)
+                reply = self.receive(deadline, *beside)
                 if self.on_event and reply.get("type") == "event":
                     self.on_event(reply)
                 elif reply.get("type") == "response":
@@ -516,6 +519,9 @@ class Attachment:
         self.held = ""             # input not sent yet: half an answer, or a key whose "take" failed
         self.held_by = 0.0
         self.take_failed = False
+        self.ended = self.broken = None                  # how the program or its stream ended, seen while a key waited for its answer
+        self.doubt = False                               # the line dropped with keys on it: nobody knows whether they arrived
+        self.far_paste = self.close_paste = False        # the program there is inside a paste; and it must be told that the paste is over
         self.link = ""             # the state kitty was told, one of kittymux_rexlink
         self.clock = None          # readable after the computer slept
         self.answer_by = None      # the line must carry something by then
@@ -722,7 +728,7 @@ class Attachment:
 
     def recover(self, *, fresh=False):
         """Back to the same program, however long it takes. Ends only with Detach or Gone."""
-        self.ports = None
+        self.ports = self.broken = None
         self.publish_status()
         self.drop_data()
         deadline = time.monotonic() + self.welcome.keep_ms / 1000
@@ -752,6 +758,7 @@ class Attachment:
                     if self.control is None:
                         self.connect_control(ws=hold.dial(CONTROL))
                     ports.resumed(self)
+                    hold.settle()
                     return self.fresh_stream(hold)
                 except (OSError, ProtocolError) as err:
                     self.drop_data()
@@ -762,6 +769,11 @@ class Attachment:
                     hold.failed(err)
 
     def output(self):
+        if self.broken:
+            err, self.broken = self.broken, None
+            raise err
+        if self.ended:
+            return self.ended
         while (message := self.data.message()) is not None:
             opcode, payload = message
             if opcode != 2:
@@ -772,6 +784,34 @@ class Attachment:
                 if event.get("type") == "child_exited":
                     return event
         return None
+
+    def draw_meanwhile(self, deadline):
+        """Until the control connection has something, draw what the program prints."""
+        control = self.control.ws.sock
+        while not (self.broken or self.ended):
+            ready = select.select([control, self.data.sock], [], [], remaining(deadline))[0]
+            if self.data.sock in ready:
+                try:
+                    self.data.read()
+                    self.ended = self.output()
+                except OSError as err:
+                    self.broken = err
+            if control in ready:
+                return
+
+    def write_keys(self, data):
+        """One write at a time: Rex does not keep the order of two. Once sent, it is never sent again."""
+        if self.close_paste:
+            data, self.close_paste = rexhold.PASTE_END.decode() + data, False
+        start, end = (data.rfind(mark.decode()) for mark in (rexhold.PASTE, rexhold.PASTE_END))
+        after = start > end if start != end else self.far_paste
+        self.far_paste = self.far_paste or after         # without an answer, either may be true
+        try:
+            self.control.call(f"{TERMINAL_CREATOR}.write", {**self.target, "args": {"data": data}}, self.draw_meanwhile)
+        except OSError:
+            self.doubt = True
+            raise
+        self.far_paste = after
 
     def write_input(self, payload):
         now = time.monotonic()
@@ -792,7 +832,7 @@ class Attachment:
                 self.held = ""
         self.take_failed = False
         if data:
-            self.terminal("write", data=data)
+            self.write_keys(data)
         if detach:
             raise Detach()
 
@@ -856,7 +896,7 @@ class Attachment:
                 # A write may have reached Rex before the reply dropped. Never replay it.
                 self.answer_by = None
                 self.drop_control()
-                exit_event = self.recover()
+                exit_event = self.ended or self.recover()
 
         code = exit_event.get("exit_code")
         detail = f" (exit {code})" if type(code) is int and code >= 0 else ""

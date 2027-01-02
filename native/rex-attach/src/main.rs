@@ -101,6 +101,14 @@ struct Client {
     spare: Option<mpsc::Receiver<Result<Ws>>>,
     welcome: Option<Welcome>,
     stream: output::Stream,
+    /// How the program or its stream ended, seen while a key waited for its answer.
+    ended: Option<Value>,
+    broken: Option<Error>,
+    /// The line dropped with keys on it: nobody knows whether they arrived.
+    doubt: bool,
+    /// The program there is inside a paste; and it must be told that the paste is over.
+    far_paste: bool,
+    close_paste: bool,
 }
 
 impl Client {
@@ -193,8 +201,12 @@ impl Client {
     fn recover(&mut self, mut fresh: bool) -> Result<Option<Value>> {
         self.out.disconnected()?;
         self.data = None;
+        self.broken = None;
         let deadline = Instant::now() + self.welcome.as_ref().unwrap().keep;
-        let mut hold = Hold::new(&self.endpoint, self.keys.paste);
+        let mut hold = Hold::new(&self.endpoint, self.keys.paste, self.doubt);
+        if self.doubt {
+            hold.show(&mut self.out)?;
+        }
         let result = loop {
             let resume = !fresh && !hold.shown && Instant::now() < deadline;
             let attempt = if resume {
@@ -257,16 +269,25 @@ impl Client {
             _ => None,
         };
         self.restore_control(ws)?;
+        hold.settle(&mut self.out)?;
         self.fresh(Some(hold)).map(Some)
     }
     fn leave(&mut self, hold: &mut Hold) -> Result<()> {
         if hold.leave(&mut self.out)? {
             self.keys = Default::default(); // what was not sent by now is not sent at all
+            self.close_paste = self.far_paste;
+            self.doubt = false;
         }
         Ok(())
     }
 
     fn output(&mut self) -> Result<Option<Value>> {
+        if let Some(err) = self.broken.take() {
+            return Err(err);
+        }
+        if self.ended.is_some() {
+            return Ok(self.ended.take());
+        }
         let ws = self.data.as_mut().unwrap();
         while let Some((op, body)) = ws.message()? {
             if op != 2 {
@@ -295,7 +316,7 @@ impl Client {
     fn send_key(&mut self) -> Result<()> {
         // If take failed, keep the key. Once write starts it must never be replayed.
         if let Some(data) = self.keys.unsent.take() {
-            self.terminal("com.superlogical.terminal.write", json!({"data":data}))?;
+            self.write_keys(data)?;
         }
         Ok(())
     }
@@ -398,7 +419,10 @@ impl Client {
                 Err(Error::Io(_) | Error::Closed(_)) => {
                     self.control = None;
                     answer = None;
-                    exit = self.recover(false)?;
+                    exit = match self.ended.take() {
+                        None => self.recover(false)?,
+                        ended => ended,
+                    };
                 }
                 Err(e) => return Err(e),
             }
@@ -508,6 +532,11 @@ fn attach(mut endpoint: Endpoint, query: String) -> Result<()> {
         spare: None,
         welcome: None,
         stream: Default::default(),
+        ended: None,
+        broken: None,
+        doubt: false,
+        far_paste: false,
+        close_paste: false,
     };
     let result = client.run(&query);
     client.close();

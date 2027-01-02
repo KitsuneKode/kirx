@@ -14,10 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 
 import kittymux_groups as G                            # noqa: E402
-import kittymux_inbox as inbox                         # noqa: E402
 import kittymux_palette as P                           # noqa: E402
 import kittymux_rex as R                               # noqa: E402
 import kittymux_rexattach as RA                        # noqa: E402
+import kittymux_rexkeep as K                           # noqa: E402
 import kittymux_rexlink as link                        # noqa: E402
 import kittymux_rexssh as S                            # noqa: E402
 
@@ -102,20 +102,6 @@ class SshTests(Case):
             self.assertEqual(caught.exception.found.act, "Answer")
         self.assertEqual(self.args().count("-oControlMaster=yes"), 1)
 
-    def test_a_machine_that_rests_is_not_woken_by_a_look(self):
-        self.ssh(rc=0)
-        self.note(link.RESTING, 5.0, "studio rests.")
-        with self.assertRaises(S.Unlinked) as caught:
-            S.open_link(HOST)
-        self.assertEqual((caught.exception.found.state, self.args()), (link.RESTING, []))
-
-    def test_the_first_command_comes_first_and_stops_everything(self):
-        self.ssh(rc=0)
-        S.configure(HOST, before=["false"])
-        with self.assertRaises(S.Unlinked):
-            S.sign_on(HOST)
-        self.assertEqual(self.args(), [])
-
 
 class StateTests(Case):
     def test_states(self):
@@ -128,8 +114,8 @@ class StateTests(Case):
     def test_letting_go_of_nothing(self):
         self.ssh()
         S._private_folder(HOST)
-        S.let_go(HOST, link.RESTING, "studio rests.")
-        self.assertEqual(S.state(HOST), S.Link(link.RESTING, None, "studio rests."))
+        S.let_go(HOST)
+        self.assertEqual(S.state(HOST), S.Link(link.LET_GO, None, "Link closed.", "Connect"))
         self.assertEqual(self.args(), [])
 
     def test_a_folder_others_can_enter_is_refused(self):
@@ -139,33 +125,85 @@ class StateTests(Case):
             S.open_link(HOST)
 
 
-class SettingsTests(Case):
-    def test_round_trip_and_forget(self):
-        S.configure(HOST, options={"User": "me"}, wake=["true"])
-        S.configure("ssh://other", before=["true"])
-        self.assertEqual(S.settings(HOST), {"options": {"User": "me"}, "wake": ["true"]})
-        self.assertEqual(os.stat(S.settings_file()).st_mode & 0o777, 0o600)
-        S.configure(HOST)
-        self.assertEqual((S.settings(HOST), S.settings("ssh://other")), ({}, {"before": ["true"]}))
+class FarWordsTests(Case):
+    def far(self, said):
+        with mock.patch.object(K, "_status", return_value=said), mock.patch.object(S, "_accepts", return_value=True), \
+             mock.patch.object(K, "_forward", side_effect=lambda host, far: far):
+            return K.connect(HOST)
 
-    def test_the_host_key_check_cannot_be_switched_off(self):
-        for key in ("StrictHostKeyChecking", "stricthostkeychecking", "UserKnownHostsFile", "GlobalKnownHostsFile", "KnownHostsCommand", "LocalCommand"):
-            with self.assertRaises(ValueError):
-                S.configure(HOST, options={key: "no"})
-            path = Path(S.settings_file())
-            path.parent.mkdir(exist_ok=True)
-            path.write_text(json.dumps({HOST: {"options": {key: "no"}}}))
-            with self.assertRaises(S.Unlinked):
-                S.settings(HOST)
-            path.unlink()
-        with self.assertRaises(ValueError):             # a second option in the value of the first
-            S.configure(HOST, options={"IdentityFile": 'x"\nStrictHostKeyChecking no'})
+    def test_only_a_plain_path_is_taken_from_the_far_side(self):
+        S._private_folder(HOST)
+        status = lambda path: 'Welcome!\n{"listeners": [{"endpoint": "https://a"}, {"endpoint": "unix://%s"}]} bye' % path      # noqa: E731
+        self.assertEqual(self.far(status("/run/user/1000/rex/server.sock")), "/run/user/1000/rex/server.sock")
+        S.forget(HOST, "far")
+        for bad in ("/tmp/${HOME}", "/tmp/a:b", "/tmp/a b", "/tmp/%h", "relative", "/" + "a" * 101, "/tmp/a\\n"):
+            with self.assertRaises(S.Unlinked, msg=bad):
+                self.far(status(bad))
 
-    def test_a_file_others_can_change_runs_nothing(self):
-        S.configure(HOST, before=["true"])
-        os.chmod(S.settings_file(), 0o666)
-        with self.assertRaises(S.Unlinked):
-            S.settings(HOST)
+    def test_an_answer_without_an_end_is_cut(self):
+        fake = self.top / "bin/ssh"
+        fake.write_text("#!/bin/sh\nexec cat /dev/zero\n")
+        fake.chmod(0o755)
+        self.assertEqual(len(K._status(HOST)), K.ANSWER)
+
+    def test_commands_inside_the_link_ignore_the_persons_forwards(self):
+        words = S.inside(HOST, "-O", "forward")
+        self.assertEqual(words[words.index("-F") + 1], "none")
+        self.assertIn("-oProxyCommand=false", words)
+
+    def test_the_cli_is_never_sent_to_ssh_itself(self):
+        command = R.Client("rex", HOST, local=False).command("ls")
+        self.assertEqual(command[command.index("-S") + 1], S.reach(HOST))
+
+
+class DeskTests(Case):
+    def desk(self):
+        S._private_folder(HOST)
+        control = mock.Mock(request_id=0, revision=76, client_id="me")
+        desk = K.Desk(HOST, control)
+        self.addCleanup(desk.door.close)
+        return desk
+
+    def view(self, n, size=10):
+        sid = f"session:0a1b2c3d-0000-4000-8000-{n:012}"
+        return sid, {"session_id": sid, "revision": 1, "label": "lab", "windows": [{"window_id": "w", "label": "x" * size, "layers": []}]}
+
+    def answer(self, desk, payload):
+        desk.event({"type": "response", "id": str(desk.control.request_id), "payload": payload})
+
+    def test_a_machine_with_too_much_to_say_is_still_listed(self):
+        desk = self.desk()
+        views = [self.view(n, K.VIEWS // 3) for n in range(5)]
+        for sid, view in views:
+            desk.model.labels[sid] = "lab"
+            desk.look(sid)
+            self.answer(desk, view)
+        desk.publish()
+        found = S._file(HOST, "rows")
+        self.assertLess(os.path.getsize(found), 2 * K.VIEWS)
+        rows = json.loads(Path(found).read_text())["sessions"]
+        self.assertEqual([s["windows"] for s in rows], [1, 1, None, None, None])
+
+    def test_sessions_have_a_limit(self):
+        desk = self.desk()
+        for n in range(K.SESSIONS + 5):
+            desk.event({"type": "event", "payload": {"type": "session_created", "payload": {"session": {"session_id": self.view(n)[0], "label": "a"}}}})
+        self.assertEqual(len(desk.model.labels), K.SESSIONS)
+
+    def test_a_command_that_stops_reading_is_dropped(self):
+        desk = self.desk()
+        with socket.socket(socket.AF_UNIX) as stuck:
+            stuck.connect(S._file(HOST, "line"))
+            desk.turn([desk.door])
+            client, = desk.clients
+            start = time.monotonic()
+            for _ in range(200):
+                if client in desk.clients:
+                    stuck.sendall(b'{"type": "request", "id": "1", "method": "x"}\n')
+                    desk.turn([client])
+                    self.answer(desk, {"much": "x" * 100_000})
+            self.assertEqual(desk.clients, {})
+            self.assertLess(time.monotonic() - start, 3)
 
 
 class SharedLineTests(Case):
@@ -200,11 +238,6 @@ class LookTests(Case):
         host = R.Host(STUDIO, "studio", tuple(R.Session(f"s{i}", f"otter {i}", 1, 1, rows=rows) for i in range(2)), lag=.44)
         self.assertEqual([g.heading for g in G.rex_groups((host,))], ["otter 0 · studio · far away, 0.4 s", "otter 1 · studio"])
         self.assertIn("far away, 0.4 s", P.from_rex((host,))[0]["section"])
-
-    def test_an_event_from_there_opens_its_session(self):
-        event = inbox.make_event("question", "claude", "block:a", "agent", time.time(), tab="lab · studio")
-        self.assertEqual(inbox.action(dict(event, rex={"server": HOST, "session": "session:a"}))["op"], "rex-event")
-        self.assertEqual(inbox.action(dict(event, pid=1, w=2))["op"], "jump")
 
 
 if __name__ == "__main__":

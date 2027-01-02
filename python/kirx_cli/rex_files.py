@@ -63,7 +63,7 @@ def forward(argv: list[str]) -> int:
             return 2
         parsed = kittymux_remote.parse_forward_spec(specs[0])
         if parsed is None:
-            print(f"kirx rex forward new: invalid port spec {specs[0]!r}", file=sys.stderr)
+            print(f"kirx rex forward new: invalid port spec {specs[0]!r}. A forward listens on 127.0.0.1 only.", file=sys.stderr)
             return 2
         client = kittymux_rex.Client.discover()
         rex_bin = client.binary if client else shutil.which("rex")
@@ -92,7 +92,8 @@ def forward(argv: list[str]) -> int:
         sys.stdout.flush()
         os.closerange(3, os.sysconf("SC_OPEN_MAX"))
         if kittymux_rexssh.is_address(server):
-            os.set_inheritable(kittymux_rexssh.use(server).detach(), True)     # the link stays as long as the forward does
+            in_use = kittymux_rexssh.use(server)
+            os.set_inheritable(in_use.fileno(), True)    # the link stays as long as the forward does
         try:
             os.execvp(cmd[0], cmd)
         except OSError as err:

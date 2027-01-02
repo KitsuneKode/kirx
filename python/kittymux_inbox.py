@@ -87,14 +87,6 @@ _RESET_AT = re.compile(r"(?:resets?|available|try\s+again)\s+(?:at\s+)?(\d{1,2})
 _UNIT = {"d": 86400, "h": 3600, "m": 60, "s": 1}
 
 
-def action(ev: dict) -> dict:
-    """What opening this event does: to its pane, or, for an agent on another machine that has none here, to its Rex session."""
-    eid = str(ev.get("id") or "")
-    if isinstance(ev.get("rex"), dict):
-        return {"op": "rex-event", "id": eid}
-    return {"op": "jump", "pid": ev.get("pid"), "w": ev.get("w"), "ack": ev.get("id")}
-
-
 def parse_reset(text: str, now: float, tz_offset_s: float = 0.0) -> float | None:
     """When a usage limit lifts, as epoch seconds, from phrasings like "resets in 10h 50m" or "resets at 5pm"; None if there is no such hint.
     Best effort by design: the result only labels the inbox entry and de-duplicates repeats, nothing depends on it being exact."""

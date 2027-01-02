@@ -84,13 +84,49 @@ class Attach(unittest.TestCase):
         p = self.pane()
         os.write(p.fd, b"x")
         self.assertEqual(message(p.ctrl)["payload"]["args"]["data"], "x")
+        start = time.monotonic()
         p.ctrl.close()
-        sock = p.accept("data", "rex.data.terminal.v1")
-        self.assertEqual(message(sock)[0], 2)
-        sock.sendall(frame(WELCOME))
-        p.control(reconnect=True)
+        p.control(reconnect=True)                       # the line is on the screen at once, so a new picture follows, after it was read
+        p.fresh()
+        self.assertGreater(time.monotonic() - start, 1.5)
+        self.assertIn(b"Your last keys may not have arrived.", p.before_paint)
         os.write(p.fd, b"z")
         self.assertEqual(p.reply(WRITE)["args"]["data"], "z")
+
+    def test_output_is_drawn_while_a_key_waits(self):
+        p = self.pane()
+        os.write(p.fd, b"x")
+        first = message(p.ctrl)
+        p.data.sendall(frame(b"echo"))
+        p.until(b"echo")                                # Rex has not answered yet
+        os.write(p.fd, b"y")
+        os.write(p.fd, b"z")
+        p.ctrl.settimeout(.3)
+        with self.assertRaises(TimeoutError):           # and the next keys wait for that answer, so they cannot overtake it
+            message(p.ctrl)
+        p.ctrl.settimeout(5)
+        p.ctrl.sendall(frame(json.dumps({"type": "response", "id": first["id"], "payload": {}}).encode(), 1))
+        self.assertEqual(p.reply(WRITE)["args"]["data"], "yz")
+
+    def test_the_end_comes_while_a_key_waits(self):
+        for end, says in ((frame(b'\x1b_rex1;27;{"type":"child_exited","exit_code":3}\x1b\\'), b"Rex terminal exited (exit 3)."),
+                          (frame(struct.pack(">H", 4000), 8), b"Rex terminal block closed.")):
+            for answered in (True, False):
+                with self.subTest(says=says, answered=answered), Pane() as p:
+                    p.open()
+                    os.write(p.fd, b"x")
+                    first = message(p.ctrl)
+                    p.data.sendall(end)
+                    time.sleep(.1)
+                    if answered:
+                        p.ctrl.sendall(frame(json.dumps({"type": "response", "id": first["id"], "payload": {}}).encode(), 1))
+                    elif b"exited" in says:
+                        p.ctrl.close()
+                    else:
+                        continue
+                    p.until(says + b" Press any key to close.")
+                    os.write(p.fd, b" ")
+                    self.finish(p)
 
     def test_take_failure_keeps_unsent_key(self):
         with Pane() as p:
