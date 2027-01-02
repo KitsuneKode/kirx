@@ -806,6 +806,8 @@ def hold_shaders(conf: str, sdir: str) -> str:
         from kitty.fast_data_types import get_boss
     except ImportError:
         return conf
+    if not _start_supported():
+        return conf
     rt = sys.modules.setdefault("_kittymux_start_rt", types.SimpleNamespace(shaders=(), helper=None, timer=None))
     if get_boss() is not None and not rt.shaders:
         return conf
@@ -826,6 +828,13 @@ def reopen_conf(sdir: str) -> str:
         if not isinstance(err, ImportError):
             sys.stderr.write(f"kirx reopen: {err!r}\n")
         return ""
+
+
+def _start_supported() -> bool:
+    try:
+        return _import_here("kittymux_start").supported()
+    except Exception:
+        return False
 
 
 def _shaders_ready(names, sdir: str) -> bool:

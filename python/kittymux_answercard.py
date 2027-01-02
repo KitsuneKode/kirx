@@ -7,8 +7,11 @@ from pathlib import Path
 import subprocess
 import time
 
+import kittymux_agents
 import kittymux_answer as answer
+import kittymux_bartext
 import kittymux_inbox
+import kittymux_modal as M
 import kittymux_pages as PG
 import kittymux_reply
 import kittymux_requests as requests
@@ -67,6 +70,9 @@ def read(card, state_dir) -> None:
         new = {"offer": offer, "plan": old.get("plan") if matters else None, "since": old.get("since", 0.0), "asked": matters}
         if _asks(offer) != _asks(old.get("offer")):
             new["since"] = time.monotonic() if old else 0.0
+        for field in ("review_binding", "page"):
+            if field in old:
+                new[field] = old[field]
         if new != old:
             card.data["request"] = new
             card._rebuild()
@@ -100,18 +106,42 @@ def items(card) -> list:
         return PG.answers(plan, card.room[0]) if plan else []
     if card.page == "reply":
         return PG.reply(card.cur.query, card.room[0])
-    return PG.request(card.arg, *card.room, offer, plan)
+    binding = ((offer or {}).get("request"), card.room)
+    if binding != got.get("review_binding"):
+        got.update(review_binding=binding, page=0)
+    return PG.request(card.arg, *card.room, offer, plan, page=got.get("page", 0))
+
+
+def room(card) -> tuple:
+    """(characters a request's line may take, rows the card has for it), in the picture or in the text that stands in for it."""
+    if card.px:
+        import kittymux_cardpx as CP
+        s = card._scale()
+        w, h = card._pixel_room(s)
+        return CP.mono_columns(w / s), CP.list_room(h / s, None if card.fixed_top is None else card.fixed_top / s)
+    _x, _y, width, height = M.palette_rect(card.screen_size.cols, card.screen_size.rows, 999)
+    return width - 4, height - M.PALETTE_CHROME_ROWS - 2
 
 
 def title(card) -> str:
-    agent = kittymux_reply.name(((card.data.get("request") or {}).get("offer") or {}).get("agent") or "")
-    return {"answers": "Allow and deny from here", "reply": f"Reply to {agent}"}.get(card.page) or str((card.arg or {}).get("tab") or PG.PAGES["request"].title)
+    ev = card.arg or {}
+    agent = ((card.data.get("request") or {}).get("offer") or {}).get("agent") or ""
+    who, tab = agent or str(ev.get("agent") or ""), str(ev.get("tab") or "")
+    if who and (not tab or kittymux_agents.is_default_title(tab, who)):          # its program's name, not a conversation: as the sidebar writes it
+        tab = kittymux_bartext.agent_label(who)
+    return {"answers": "Allow and deny from here", "reply": f"Reply to {kittymux_reply.name(agent)}"}.get(card.page) or tab or PG.PAGES["request"].title
 
 
 def choose(card, action, state_dir) -> bool:
     """Do one pick of these pages. False: not ours."""
     op, got = action.get("op"), card.data.get("request") or {}
     offer, key = got.get("offer") or {}, answer.event_key(card.arg) if card.page == "request" else card.data.get("about")
+    if card.page == "request" and op == "review":                 # turn the page
+        got["page"] = action["page"]
+        card.hot = card.pressed = None
+        card.scroll, card.moved = 0, False
+        card._rebuild()
+        return True
     if card.page == "request" and time.monotonic() - got.get("since", 0.0) < SETTLE_S:
         return True
     if op == "answers":

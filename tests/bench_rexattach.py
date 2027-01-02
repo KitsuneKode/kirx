@@ -73,6 +73,7 @@ class Pane(ExitStack):
         self.attrs = termios.tcgetattr(self.slave)
         self.proc = Path()
         self.painted = False
+        self.in_line = True                             # this Rex runs client.action in order, and says so
         self.env = dict(os.environ, HOME=tmp, KITTYMUX_STATE=tmp, XDG_RUNTIME_DIR=tmp,
                         KITTYMUX_SOCKET_DIRS=tmp, REX_SERVER=self.server, REX_AUTOSTART="0")
 
@@ -101,11 +102,27 @@ class Pane(ExitStack):
                      b"Sec-WebSocket-Accept: " + accept + b"\r\nSec-WebSocket-Protocol: " + protocol.encode() + b"\r\n\r\n")
         return sock
 
-    def reply(self, method, result=None, extra=b""):
+    def request(self):
+        """The next request by its own name, also when it came through client.action."""
         req = message(self.ctrl)
+        if req["method"] == "client.action":
+            if not self.in_line:
+                self.answer(req, error={"code": "method_not_found", "status": 404})
+                return self.request()
+            req["action"], req["method"] = True, req["payload"]["action"]
+        return req
+
+    def answer(self, req, result=None, extra=b"", error=None):
+        result = result or {}
+        if req.get("action"):
+            result = {"result": result, "client_actions": [], "ordered_after": "0"}
+        body = {"error": error} if error else {"payload": result}
+        self.ctrl.sendall(frame(json.dumps({"type": "response", "id": req["id"], **body}).encode(), 1) + extra)
+
+    def reply(self, method, result=None, extra=b""):
+        req = self.request()
         assert req["method"] == method, req
-        self.ctrl.sendall(frame(json.dumps({"type": "response", "id": req["id"],
-                                            "payload": result or {}}).encode(), 1) + extra)
+        self.answer(req, result, extra)
         return req["payload"]
 
     def hello(self, reconnect=False):
@@ -144,9 +161,10 @@ class Pane(ExitStack):
         self.own("request", owner)
         assert self.reply(CREATOR + ".resize")["args"] == {"columns": 80, "rows": 24}
         if ports is None:
-            req = message(self.ctrl)
-            assert req["method"] == CREATOR + ".ports", req
-            self.ctrl.sendall(frame(json.dumps({"type": "response", "id": req["id"], "error": "unknown"}).encode(), 1))
+            for _ in range(1 + self.in_line):           # in line, and once more without the line
+                req = self.request()
+                assert req["method"] == CREATOR + ".ports", req
+                self.answer(req, error="unknown")
         else:
             self.reply(CREATOR + ".ports", {"ports": list(ports)})
         self.reply(CREATOR + ".program_status")

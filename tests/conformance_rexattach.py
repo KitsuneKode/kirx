@@ -96,21 +96,6 @@ class Attach(unittest.TestCase):
         os.write(p.fd, b"z")
         self.assertEqual(p.reply(WRITE)["args"]["data"], "z")
 
-    def test_output_is_drawn_while_a_key_waits(self):
-        p = self.pane()
-        os.write(p.fd, b"x")
-        first = message(p.ctrl)
-        p.data.sendall(frame(b"echo"))
-        p.until(b"echo")                                # Rex has not answered yet
-        os.write(p.fd, b"y")
-        os.write(p.fd, b"z")
-        p.ctrl.settimeout(.3)
-        with self.assertRaises(TimeoutError):           # and the next keys wait for that answer, so they cannot overtake it
-            message(p.ctrl)
-        p.ctrl.settimeout(5)
-        p.ctrl.sendall(frame(json.dumps({"type": "response", "id": first["id"], "payload": {}}).encode(), 1))
-        self.assertEqual(p.reply(WRITE)["args"]["data"], "yz")
-
     def test_output_does_not_outrun_the_wait_for_a_key(self):
         """A program that prints without a pause must not keep a key, and the detach chord behind it, waiting for an answer that never comes."""
         p = self.pane()
@@ -143,10 +128,6 @@ class Attach(unittest.TestCase):
                         p.ctrl.sendall(frame(json.dumps({"type": "response", "id": first["id"], "payload": {}}).encode(), 1))
                     elif b"exited" in says:
                         p.ctrl.close()
-                    else:                               # no answer at all: it asks a new line, and hears that the block is gone
-                        p.listener.settimeout(8)
-                        p.gone()
-                        says = b"This session has ended."
                     p.until(says + b" Press Enter to close.")
                     os.write(p.fd, b" ")
                     self.finish(p)

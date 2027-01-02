@@ -68,15 +68,15 @@ try:
     kittymux_reload.reload_all()
 except Exception:
     pass
+for _m, _f in (("kittymux_scan", "restart"), ("kittymux_barsize", "install"), ("kittymux_ports", "install"), ("kittymux_letter", "install")):
+    try:
+        getattr(__import__(_m), _f)()
+    except Exception:
+        pass
 try:
-    kittymux_scan.restart()          # the scan timer must run the reloaded code, and never stack
-    kittymux_barsize.install()
-    for name in ("kittymux_ports", "kittymux_letter"):
-        __import__(name).install()
     pending = getattr(sys.modules.get("_kittymux_start_rt"), "shaders", ())
     if any(str(name).endswith("kittymux-pxbar-cards.pipeline") for name in (*pending, *get_options().custom_shaders)):
-        import kittymux_cards
-        kittymux_cards.install()
+        __import__("kittymux_cards").install()
 except Exception:
     pass
 

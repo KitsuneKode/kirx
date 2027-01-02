@@ -38,3 +38,17 @@ def load(path) -> ct.CDLL:
             raise
         _held[key] = fd, lib
         return lib
+
+
+def encode_png(encode, src, width, height):
+    # A card or atlas is usually tens of KiB. Don't zero an entire uncompressed second
+    # surface for the encoded result. Keep the original bound for dense images.
+    limit = min(32_000_000, 4 * width * height + height + 4096)
+    for cap in (min(256 << 10, limit), limit):
+        buf = ct.create_string_buffer(cap)
+        size = encode(src, width, height, buf, cap)
+        if size:
+            return buf[:size]
+        if cap == limit:
+            break
+    raise ValueError("PNG rejected")

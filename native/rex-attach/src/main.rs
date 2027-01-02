@@ -7,6 +7,7 @@ mod link;
 mod output;
 mod picture;
 mod tty;
+mod typed;
 mod vt;
 mod wire;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -156,7 +157,7 @@ impl Client {
         self.target = target;
         self.size = size;
         self.own("request")?;
-        self.resize()?;
+        self.size_now()?;
         let (ws, welcome) = self.stream()?;
         self.stream = output::Stream::new(welcome.nonce);
         self.welcome = Some(welcome);
@@ -200,7 +201,7 @@ impl Client {
                 Err(err @ (Error::Detach | Error::Gone)) => return Err(err),
                 Err(_) => std::thread::sleep(Duration::from_millis(250)),
             }
-            self.control = None;
+            self.lose_control();
             exit = self.recover(true)?;
         }
     }
@@ -382,6 +383,12 @@ impl Client {
 
     /// Back to the same program, however long it takes. Ends only with Detach or Gone.
     fn recover(&mut self, mut fresh: bool) -> Result<Option<Value>> {
+        // Only the output may be lost: then the answers still come, and say what became of the keys.
+        match self.settle() {
+            Err(Error::Io(_) | Error::Closed(_)) => self.lose_control(),
+            Err(Error::Declined(_, true)) => return Err(Error::Gone),
+            settled => settled?,
+        }
         self.out.disconnected()?;
         self.data = None;
         self.broken = None;
@@ -427,7 +434,7 @@ impl Client {
                 break Err(Error::Gone);
             }
             if fresh || self.data.is_some() || !io {
-                self.control = None;
+                self.lose_control();
             }
             self.data = None;
             if let Err(err) = self.hold.as_mut().unwrap().failed(&mut self.out, &err) {
@@ -482,7 +489,7 @@ impl Client {
     /// A new picture, on a new connection where the old one is not known to work.
     fn rejoin(&mut self) -> Result<Option<Option<Value>>> {
         if self.hold.as_ref().unwrap().shown {
-            self.control = None;
+            self.lose_control();
         }
         let ws = match self.control {
             None => Some(self.dial(CONTROL)?),
@@ -502,7 +509,7 @@ impl Client {
     }
 
     /// Does what came already, and was not looked at, say that the program ended?
-    fn last_words(&mut self, exit: &mut Option<Value>) -> bool {
+    fn heard_end(&mut self, exit: &mut Option<Value>) -> bool {
         if exit.is_none() && self.data.is_some() {
             *exit = self.output().ok().flatten();
         }
@@ -544,6 +551,7 @@ impl Client {
             }
         }
         if take {
+            self.settle()?; // what was typed before comes before
             self.own("take")?;
         }
         self.send_key()?;
@@ -554,12 +562,17 @@ impl Client {
     }
     fn send_key(&mut self) -> Result<()> {
         // If take failed, keep the key. Once write starts it must never be replayed.
-        if let Some(data) = self.out.tty.keys.unsent.take() {
+        if self.out.tty.keys.unsent.is_some() {
+            self.room()?;
+            let data = self.out.tty.keys.unsent.take().unwrap();
             self.write_keys(data)?;
         }
         Ok(())
     }
     fn wait_key(&mut self, notice: &str) -> Result<()> {
+        if let Some(ctrl) = &mut self.control {
+            ctrl.typed = Default::default(); // the program has ended: no key arrives any more, so none is waited for
+        }
         self.out.clear();
         self.out.disconnected()?;
         self.out
@@ -620,7 +633,7 @@ impl Client {
                     if matches!(asked, Err(Error::Declined(..))) {
                         return Ok(None);
                     }
-                    self.control = None;
+                    self.lose_control();
                     exit = self.recover(true)?;
                     continue;
                 }
@@ -653,7 +666,8 @@ impl Client {
                 ];
                 let due = answer.or_else(|| tunnel.then_some(ask));
                 let keys_due = self.out.tty.keys.deadline();
-                let first = [keys_due, due].into_iter().flatten().min();
+                let answer_due = self.control.as_ref().unwrap().typed.due;
+                let first = [keys_due, due, answer_due].into_iter().flatten().min();
                 let [input, ctrl, data, clock, resize] = self.out.tty.ready(fds, first)?;
                 if ctrl || data {
                     answer = None;
@@ -675,6 +689,10 @@ impl Client {
                 }
                 if ctrl {
                     self.drain(true)?;
+                }
+                let typed = &self.control.as_ref().unwrap().typed;
+                if typed.due.is_some_and(|t| t <= Instant::now()) {
+                    return Err(Error::Io(io::ErrorKind::TimedOut));
                 }
                 if resize {
                     self.resize()?;
@@ -703,10 +721,13 @@ impl Client {
                 Ok(false) => (),
                 Err(Error::Detach) => return Err(Error::Detach),
                 // Rex takes a terminal away with its program. What came last says how that ended, and nobody comes back from it.
-                _ if self.last_words(&mut exit) => (),
+                _ if self.heard_end(&mut exit) => (),
                 Ok(true) => exit = self.recover(false)?,
+                Err(err @ Error::Declined(_, true)) if self.data.is_some() => {
+                    self.last_words(err)?
+                }
                 Err(Error::Io(_) | Error::Closed(_)) => {
-                    self.control = None;
+                    self.lose_control();
                     answer = None;
                     exit = match self.ended.take() {
                         None => self.recover(false)?,
@@ -719,6 +740,7 @@ impl Client {
         Ok(exit)
     }
     fn close(&mut self) {
+        let _ = self.settle_quietly();
         if let Some(data) = &mut self.data {
             data.close();
         }

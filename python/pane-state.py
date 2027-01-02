@@ -210,7 +210,10 @@ def on_set_user_var(boss, window, data) -> None:
         e = _entry(window)
         now = time.monotonic()
         if key == "kittymux_msg":
-            e["msg"] = _clean(value)
+            # The public id travels with its own message, never inferred from a later pending hook.
+            held = re.fullmatch(r"kirx-ask:([0-9a-f]{16}) (Allow .+\?)", value)
+            e["msg"] = _clean(held[2] if held else value)
+            e["hook_id"] = held[1] if held else ""
         else:
             e["status"] = value
             e["ts_status"] = now

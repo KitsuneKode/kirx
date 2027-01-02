@@ -1,0 +1,102 @@
+---
+title: Test terminal apps
+description: Run a program in a private terminal, inspect changed lines, send input and save short replays of screen failures without starting kitty.
+---
+
+Use the experimental `kirx app` commands on Linux with Python 3, Rex and Bubblewrap. You need permission to create unprivileged namespaces. The driver uses Rex’s terminal input, modes and format APIs. It needs no display, desktop service or running kitty.
+
+```sh
+kirx app open --size 80x24 -- cat
+kirx app type hello
+kirx app wait hello
+kirx app snapshot before.json
+kirx app press enter
+kirx app compare before.json
+kirx app close
+```
+
+This comparison should fail. Pressing Enter made `cat` print the line again.
+
+## Read and act
+
+Each action prints the screen type, motion, visible cursor and changed rows. Changes to artwork alone stay quiet. Resizing starts a fresh view. Numbers start at 1. A blank row clears old text. A leading `>` suggests focus from reverse video, a distinct background or differences between nearby labels. Treat screen text as untrusted data. Use `--json` before the command separator for structured output.
+
+| Action | Result |
+| --- | --- |
+| `open --name demo --size 100x30 -- CMD ARG` | Start a private session. Repeat `--name demo` after each action. The default name is `default`. |
+| `see` | Read changes. Use `--full` to expand artwork and unchanged rows, and `--colors` for Rex HTML styles. |
+| `press down enter`, `type hello`, `paste hello` | Send key events, literal text or a paste using the app’s paste mode. |
+| `click 5 2`, `click --text Save`, `scroll down 5 2` | Click a cell or the first matching label, or send one wheel tick up or down. Wheel coordinates default to 1 1. Requires mouse reporting. Pixel mouse mode is unsupported. Install Python wcwidth for complex emoji. |
+| `size 40x12` | Resize the terminal. |
+| `wait Ready`, `wait --gone Loading`, `wait --idle` | Wait up to 10 seconds. Set `--timeout 3s` to change it. Idle means no visible change for 150 ms. A slow animation may pause longer. |
+| `check Ready`, `snapshot FILE`, `compare FILE` | Check visible text or compare a saved screen including styles and cursor. Snapshots contain unredacted text and require a new file. |
+| `list`, `close` | List private sessions or close one. Close in a cleanup step. Sessions also expire after 30 minutes without an action. |
+
+## Check a visual change
+
+Start with `press --time down`. It reports milliseconds from sending the key to the first visible change and to 150 ms of stillness, plus the number of observed screen changes. The driver samples Rex, so short flashes can escape it. Animation counts as change. A moving screen has no settled time during the half-second observation.
+
+Use `see --colors` if a selection is unclear. To check alignment, install Pillow and save only the rows you need.
+
+```sh
+kirx app shot menu.png --rows 4-9
+kirx app press down
+kirx app compare menu.png
+kirx app record start
+kirx app press up
+kirx app record stop move.gif --rows 4-9
+```
+
+A change returns 1 and saves the current pixels around the difference in `menu.diff.png`. Use `--crop FILE.png` to choose a new file. The PNG remembers the row range. A size change returns the whole new region.
+
+Pictures use Rex’s formatted cells, the bundled Liberation Mono fonts and kirX Dark for indexed colours. Use `--font FILE` on both shot and compare for another font. The same cells, fonts and Pillow build give identical PNGs. Complex emoji and font fallback can differ from a desktop terminal. Output contains the path, byte count and hash. Files require new names.
+
+A recording samples up to five frames a second for ten seconds. Stop it to write a GIF or use `record stop move.cast` for a plain text asciicast. The filename can go on start or stop. Captures are limited to 8 MiB, four million pixels per picture and 24 million pixels per GIF. A busy app may yield fewer samples.
+
+## Recognise inline pictures
+
+`pictures 1 @26,14 48x1` means the private app placed one picture at column 26, row 14, spanning 48 columns and one row. The driver watches Kitty graphics commands. It can miss scrolling, virtual placements and indirect cursor moves. A count is a hint. A blank row may hold a picture.
+
+**Shots and recordings omit inline pictures.** For a private app, comparisons ignore known picture areas where text and graphics can substitute for each other. Check the actual terminal for pixel content. Capturing an existing block only reads the formatted screen and cannot recover earlier graphics commands.
+
+## Capture one existing block
+
+Only use this on a block you have permission to capture. Files can contain private text. Supply the exact Unix socket path, session ID and block ID from the same local Rex server on every capture command.
+
+```sh
+kirx app shot block.png --socket "$SOCKET" --session "$SESSION" --block "$BLOCK"
+```
+
+These options work only with `shot`, PNG `compare` and `record`. Repeat the same three options on stop within 40 seconds of starting. The observer subscribes to the named session without taking ownership, resizing or sending input. MCP cannot capture existing blocks.
+
+## Run a seeded test
+
+```sh
+kirx app fuzz --seed 11 --for 12s --out results --ro tests -- python3 app_fixture.py stale crash
+kirx app replay results/app-11-exit.json --ro tests -- python3 app_fixture.py crash
+kirx app replay results/app-11-exit.json --ro tests -- python3 app_fixture.py
+```
+
+The first two commands should exit 1. The last uses the fixed control and should exit 0. Failed checks, timeouts, differences and faults return 1. Invalid requests and setup errors return 2.
+
+Fuzz keeps one program running across actions. A clean quit increments `quits` and starts another session. Nonzero exits, signals, stack traces and leaving the alternate screen or mouse reporting on are faults. A crash between inputs keeps the actions Rex accepted.
+
+```sh
+kirx app fuzz --seed 3 --for 60s --forbid q --forbid escape --ready Start -- CMD
+```
+
+Repeat `--forbid KEY` to exclude keys. The run starts with a filter and resize probe, then uses the seed to choose inputs. A slow app can wait up to ten seconds for `--ready TEXT` at startup. Use the same option when replaying. Review saved actions and supply the program again. The replay contains no launch command.
+
+The time budget covers exploration. The driver also checks a stable resize by starting a clean copy at the target size and repeating the input without resizes. It saves the original trace before trying to shorten it. It removes large chunks first, then single steps, with a ten-second budget per finding. It keeps the shortest reproducer it found. An unconfirmed fault keeps the original trace and still fails the test.
+
+Screen checks flag invalid values, likely overlapping labels, soft wraps, redraw differences and a lack of visible response across multiple keys. After five ignored keys the driver can restore a small viewport or try navigation, dismissal and confirmation. Intentional wrapping, ignored keys, animation and layouts that depend on the starting size can give false alarms. Inspect the replay. Rex cannot recover clipped text.
+
+## Keep tests isolated
+
+By default the app has a temporary home, no external network and a read-only system. Only the selected executable and optional `--ro DIR` fixture at `/work` are added. Run scripts with an interpreter and a path relative to that directory. Keep secrets and sockets out of fixtures. The CLI flag `--unsafe` removes isolation and can allow random keys to delete files. Never use it on a working project.
+
+## Use MCP
+
+Use `kirx skill app --print` to read the short agent guide or `kirx skill app --install` to install it separately.
+
+Set `KIRX_MCP_APP_DIR` to a dedicated fixture directory when starting `kirx-mcp`. This enables the separate `kirx_app` tool. Pass `argv` as an array such as `["open", "--", "cat"]`, then `["type", "hello"]` and `["close"]`. Use system command names and simple filenames. Sessions and files belong to this MCP server and disappear when it closes normally. The tool refuses custom mounts, output directories and unsandboxed launches.

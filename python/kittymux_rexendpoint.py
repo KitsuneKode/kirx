@@ -65,6 +65,8 @@ class Endpoint:
         sock = socket.socket(socket.AF_UNIX)
         try:
             sock.settimeout(HANDSHAKE_TIMEOUT)
+            # With a timeout Python waits until three quarters of this are free: see MANY in kittymux_rextyped.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
             sock.connect(self.path)
             return sock
         except BaseException as err:

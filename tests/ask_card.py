@@ -52,7 +52,7 @@ def drawn(act, quiet, wait=4):
 
 def watched(act, quiet=.3):
     """Every picture kitty showed from just before `act` until it stopped drawing."""
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     record.touch()
     move(*B["at"]["tabs"][0]["row"])                         # a row that answers the pointer: swaps to compare with
     settle(.2)
@@ -67,7 +67,7 @@ def watched(act, quiet=.3):
 def leaving(name, act):
     """Every picture from `act` until the pane has the keyboard again and looks as it did, and stays so. On a busy machine the closing swap
     comes long after the key, and after swaps that change nothing: waiting for a silence of a quarter second was once too short."""
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     record.touch()
     at = act()
     until(f"{name}: the focus did not come back", lambda: active() == wid)
@@ -141,7 +141,7 @@ for name, act in (("n", lambda: key("n")), ("Escape", lambda: key("Escape")), ("
     assert not box(after[-1].crop(where), rest.crop(where)), f"{name}: the question came back"
     assert tab in tabs(), f"{name} closed the tab"
     move(*REST)
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     record.touch()
     key("F8")
     until("the question did not come back as it was", lambda: active() != wid and (seen := list(swaps())) and same(seen[-1][1], shown))
@@ -281,7 +281,7 @@ wid, tab = new_tab()
 # the menu lies over the strip where the sidebar hides the pane headers' pixels: closing it must never show them, not for one frame
 last = lambda: (seen := list(swaps())) and seen[-1][1]                                # noqa: E731
 for turn in range(8):
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     record.touch()
     move(*middle())
     until("the row did not answer the pointer", last)

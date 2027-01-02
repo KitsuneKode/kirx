@@ -75,6 +75,15 @@ class CloseCrossTest(unittest.TestCase):
         self.assertEqual(PX.close_hit(7, 290, 70), 11)
         self.assertEqual(PX.close_hit(7, 270, 95), 11)
 
+    def test_fractional_cross_boundaries_use_the_published_scale(self):
+        for dpi in (120, 128, 144):
+            s = PX.pixel_scale(dpi / 96)
+            PX._S.windows[7]["sig"] = ((), None, 300, 900, s, "")
+            left = 300 - PX.CLOSE_W * s
+            self.assertEqual(PX.close_hit(7, left, 70), 11)
+            self.assertEqual(PX.close_hit(7, left - 1, 70), 0)
+            self.assertEqual(PX.close_hit(7, 290, 64 + PX.TITLE_LINE * s), 0)
+
     def test_the_title_and_the_second_line_are_not_the_cross(self):
         self.assertEqual(PX.close_hit(7, 120, 70), 0)
         self.assertEqual(PX.close_hit(7, 290, 100), 0)
@@ -331,8 +340,8 @@ class UiScaleTest(unittest.TestCase):
                 patch.object(PX, "font_points", return_value=14.5), \
                 patch.dict(sys.modules, {"kitty.fast_data_types": fdt, "kittymux_barpx": types.SimpleNamespace(render=fake_render)}):
             PX.publish(9, G.group([G.Row(tab_id=1, title="t", project="p", active=True)]), None)
-        k = round(PX.ui_scale(14.5) * 8) / 8                      # eighths: the picture's scale run (8 x scale px) encodes it exactly,
-        self.assertEqual(seen["scale"] * 8, int(seen["scale"] * 8))   # so the shaders decode the same scale (CodeRabbit on #29)
+        k = round(PX.ui_scale(14.5) * 36) / 36
+        self.assertEqual(seen["scale"] * 36, round(seen["scale"] * 36))
         self.assertAlmostEqual(seen["scale"], k)
         self.assertAlmostEqual(seen["width"], 320 / k)
         self.assertAlmostEqual(seen["height"], 900 / k)
@@ -616,6 +625,130 @@ class ExitHookTests(unittest.TestCase):
         import kittymux_pxbar as P
         P.release_cairo()
         self.assertIsNone(P._S.resources)
+
+
+class ClickAreasAtEveryScaleTest(unittest.TestCase):
+    """Drawn picture, shader scale marker, and click hit areas must agree at 1.0, 1.25, 1.33, 1.5 and 2.0."""
+
+    SCALES = (1.0, 1.25, 4 / 3, 1.5, 2.0)
+
+    def _shader_scale(self, png_bytes):
+        import kittymux_theme as th
+        from test_barpx import decode_png
+        w, h, px = decode_png(png_bytes)
+        a = [round(th._lin(c) * 15) for c in px[h - 3][0][:3]]
+        b = [round(th._lin(c) * 15) for c in px[h - 4][0][:3]]
+        self.assertEqual((a[0], b[0]), (10, 5))
+        self.assertEqual(a[1:], b[1:])
+        return (16 * a[1] + a[2]) / 36.0, w, h, px
+
+    def test_sidebar_rail_headers_menus_and_questions_agree_at_every_scale(self):
+        try:
+            import kittymux_askpx as ask
+            import kittymux_atlas as atlas
+            import kittymux_barpx as bar
+            import kittymux_cardpx as cp
+            import kittymux_cards as cards
+            import kittymux_groups as G
+            import kittymux_pages as pages
+            import kittymux_theme as th
+        except (ImportError, ValueError):
+            self.skipTest("no painter")
+        from unittest.mock import patch
+
+        pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
+        rows = G.group([G.Row(1, "Alpha", "web", active=True, mark="claude"), G.Row(2, "Bravo", "web", mark="codex")])
+        saved = dict(PX._S.windows)
+        self.addCleanup(lambda: (PX._S.windows.clear(), PX._S.windows.update(saved)))
+
+        for raw in (1.0, 1.25, 1.33, 4 / 3, 1.5, 2.0):
+            s = atlas.pixel_scale(raw)
+            with self.subTest(scale=raw, snapped=s):
+                # 1. Scale helpers agree across sidebar, cards and menus/palette (at default 10.5pt font).
+                with patch.object(PX, "font_points", return_value=10.5):
+                    self.assertEqual(PX.draw_scale(s), s)
+                self.assertEqual(cp.scale_for(round(19 * s), font_pt=10.5, display_scale=s), s)
+
+                # 2. Full sidebar: shader scale, header buttons, tab row markers and close cross boundaries.
+                w_px, h_px = round(260 * s), round(600 * s)
+                out = bar.render(rows, pal, w_px / s, h_px / s, scale=s)
+                sc, w, h, px = self._shader_scale(out.png)
+                self.assertEqual((sc, w, h), (s, w_px, h_px))
+                PX._S.windows[7] = {"sig": (rows, pal, w_px, h_px, s, ""), "right": w_px, "hits": out.hits}
+                width_log = w_px / sc
+                for name, cx in (("collapse", 23.0), ("search", width_log - 55.0), ("activity", width_log - 23.0)):
+                    # Exact shader button center and edges: [cx-14, cx+14) x [8, 36)
+                    in_x, in_y = round(cx * sc), round(22.0 * sc)
+                    self.assertEqual(PX.band_at(7, in_x, in_y).project, name)
+                    self.assertEqual(PX.band_at(7, int(round((cx - 14) * sc)), int(round(8 * sc))).project, name)
+                    self.assertNotEqual(getattr(PX.band_at(7, int(round((cx - 14) * sc)) - 1, in_y), "project", ""), name)
+                tab_hits = [hb for hb in out.hits if hb.kind == "tab"]
+                self.assertEqual(len(tab_hits), 2)
+                for i, hb in enumerate(tab_hits):
+                    want = bar.marker(pal.bar, i, 1)
+                    rgb = ((want >> 16) & 255, (want >> 8) & 255, want & 255)
+                    self.assertEqual(px[hb.y0][0][:3], rgb)
+                    self.assertEqual(px[hb.y1 - 1][0][:3], rgb)
+                    self.assertEqual(PX.band_at(7, w_px // 2, hb.y0).tab_id, hb.tab_id)
+                    self.assertEqual(PX.band_at(7, w_px // 2, hb.y1 - 1).tab_id, hb.tab_id)
+                    with patch.object(PX, "cross_shown", return_value=True):
+                        x_edge = w_px - PX.CLOSE_W * sc
+                        self.assertEqual(PX.close_hit(7, x_edge, hb.y0 + 1), hb.tab_id)
+                        self.assertEqual(PX.close_hit(7, x_edge - 1, hb.y0 + 1), 0)
+                        self.assertEqual(PX.close_hit(7, w_px - 2, hb.y1 - 1), hb.tab_id)
+                # Multi-line activity row: the second line of the same row is not the close cross.
+                act = G.by_activity([G.Row(1, "Alpha", "web", active=True, mark="claude", state="waiting", age="2m", message="Run tests?")])
+                aout = bar.render(act, pal, w_px / s, h_px / s, scale=s, activity=True)
+                atab = next(hb for hb in aout.hits if hb.kind == "tab")
+                self.assertGreater(atab.y1 - atab.y0, PX.TITLE_LINE * sc)
+                PX._S.windows[7] = {"sig": (act, pal, w_px, h_px, s, ""), "right": w_px, "hits": aout.hits}
+                with patch.object(PX, "cross_shown", return_value=True):
+                    self.assertEqual(PX.close_hit(7, w_px - 2, atab.y0 + PX.TITLE_LINE * sc - 1), 1)
+                    self.assertEqual(PX.close_hit(7, w_px - 2, atab.y0 + PX.TITLE_LINE * sc), 0)
+
+                # 3. Rail (compact sidebar): shader scale, footer buttons, row markers and corner cross.
+                rw_px = round(52 * s)
+                rout = bar.render(rows, pal, rw_px / s, h_px / s, scale=s)
+                rsc, rw, rh, _ = self._shader_scale(rout.png)
+                self.assertEqual((rsc, rw, rh), (s, rw_px, h_px))
+                PX._S.windows[8] = {"sig": (rows, pal, rw_px, h_px, s, ""), "right": rw_px, "hits": rout.hits}
+                h_log = h_px / rsc
+                for name, cy in (("collapse", 22.0), ("search", h_log - 86.0), ("activity", h_log - 54.0), ("new", h_log - 22.0)):
+                    self.assertEqual(PX.band_at(8, rw_px // 2, round(cy * rsc)).project, name)
+                rtab = next(hb for hb in rout.hits if hb.kind == "tab")
+                with patch.object(PX, "cross_shown", return_value=True):
+                    start = min(rw_px - 20 * rsc, rw_px / 2 + 2 * rsc)
+                    self.assertEqual(PX.close_hit(8, start, rtab.y0 + 1), rtab.tab_id)
+                    self.assertEqual(PX.close_hit(8, start - 1, rtab.y0 + 1), 0)
+                    self.assertEqual(PX.close_hit(8, start + 1, rtab.y0 + 20 * rsc - 1), rtab.tab_id)
+                    self.assertEqual(PX.close_hit(8, start + 1, rtab.y0 + 20 * rsc), 0)
+
+                # 4. Pane card header buttons match kittymux-cards.slang button boxes.
+                rect = (w_px + round(8 * s), round(8 * s), round(1000 * s), round(592 * s))
+                drag, buttons = cards.targets(rect, s, True, 40.0)
+                self.assertEqual(drag[3] - rect[1], round(36 * s))
+                self.assertEqual(len(buttons), 5)
+                card_hit = (rect, drag, buttons)
+                for slot, (name, (x0, y0, x1, y1)) in enumerate(buttons):
+                    self.assertEqual((x0, y0, x1, y1), (
+                        rect[2] - round((138 - 26 * slot) * s), rect[1] + round(7 * s),
+                        rect[2] - round((116 - 26 * slot) * s), rect[1] + round(29 * s),
+                    ))
+                    self.assertEqual(cards.hit(card_hit, x0, y0), name)
+                    self.assertEqual(cards.hit(card_hit, x1 - 1, y1 - 1), name)
+                    self.assertEqual(cards.hit(card_hit, x0 - 1, y0), "header")
+
+                # 5. Menu and close question hit areas stay inside the picture and cover every item/button.
+                items = pages.tab({"id": 1, "title": "Tab", "muted": False})
+                menu = cp.render(items, "", 0, 0, pal, round(900 * s), round(700 * s), s, menu=True)
+                self.assertEqual(len(menu.hits), len(items))
+                for (y0, y1, idx), nxt in zip(menu.hits, (*menu.hits[1:], (menu.height, menu.height, -1))):
+                    self.assertTrue(0 <= y0 < y1 <= menu.height)
+                    self.assertLessEqual(y1, nxt[0])
+                q = ask.render("Close?", "Still working.", "Close", "Cancel", pal, round(900 * s), s)
+                self.assertEqual({name for *_, name in q.hits}, {"yes", "no"})
+                for x0, y0, x1, y1, _ in q.hits:
+                    self.assertTrue(0 <= x0 < x1 <= q.width and 0 <= y0 < y1 <= q.height)
 
 
 if __name__ == "__main__":

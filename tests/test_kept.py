@@ -226,7 +226,7 @@ class Requests(Folder):
         """kitty is closed while an agent waits for an answer, and the next one shows it: there it can be answered, and where it was it cannot."""
         asks = self.dir / "state/asks"
         asks.mkdir(parents=True)
-        (self.dir / "kitty").write_text("#!/bin/sh\n")
+        (self.dir / "kitty").write_text(f"#!/bin/sh\necho \"$*\" >>{self.dir}/said\n")
         (self.dir / "kitty").chmod(0o755)
         for late in (False, True):                                                          # late: answered just before it closed, and the answer counts
             with self.subTest(answered_before=late):
@@ -234,7 +234,7 @@ class Requests(Folder):
                 self.gone = str(old.pid)
                 (asks / f".looking-{old.pid}").write_text("5")
                 block = TWO if late else ONE
-                path = self.view(block, self.start("sleep", "60").pid, kitty=old.pid, KITTY_WINDOW_ID=3)
+                path = self.view(block, self.start("sleep", "60").pid, kitty=old.pid, KITTY_WINDOW_ID=3, KITTY_LISTEN_ON="unix:/new")
                 viewer = self.hold(path)
                 hook, first = self.ask(block, f"ls {late}")
                 was, now = f"w{old.pid}.3", f"w{os.getpid()}.9"
@@ -248,6 +248,8 @@ class Requests(Folder):
                 path.write_text(path.read_text().replace(f"KITTY_PID={old.pid}", f"KITTY_PID={os.getpid()}").replace("KITTY_WINDOW_ID=3", "KITTY_WINDOW_ID=9"))
                 self.hold(path)
                 (asks / f".looking-{os.getpid()}").write_text("5")
+                said = self.dir / "said"
+                said.write_text("")
                 if late:
                     os.kill(hook.pid, signal.SIGCONT)
                 else:
@@ -256,6 +258,12 @@ class Requests(Folder):
                             break
                         time.sleep(.05)
                     self.assertEqual({**(there or {}), "key": was}, first)
+                    mark = f"kirx-ask:{first['id']} Allow Bash?"                            # by this a pane's bell and its card know a held request
+                    for _ in range(40):
+                        if (told := [line for line in said.read_text().splitlines() if mark in line and "id:9" in line]):
+                            break
+                        time.sleep(.05)
+                    self.assertTrue(told, said.read_text())
                     self.assertEqual(list(asks.glob("w*")), [asks / f"{now}.json"])
                     with self.assertRaises((requests.Stale, OSError)):
                         requests.submit(asks, was, "deny", first)

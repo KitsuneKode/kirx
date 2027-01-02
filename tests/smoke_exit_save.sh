@@ -6,14 +6,25 @@ for d in kitty Xvfb python3; do command -v "$d" >/dev/null || { echo "SKIP: $d m
 ORIGINAL_RUNTIME=${XDG_RUNTIME_DIR:-/nonexistent}
 others() { for socket in /tmp/mykitty-* "$ORIGINAL_RUNTIME"/mykitty-*; do if [ -S "$socket" ] && [ -O "$socket" ]; then kitty @ --to "unix:$socket" ls 2>/dev/null | python3 -c 'import sys,json; print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))'; fi; done; }
 BEFORE=$(others)
-RUN=$(mktemp -d /tmp/kmx-exit.XXXXXX); KP= XP=
-trap '[ -z "$KP" ] || kill "$KP" 2>/dev/null || true; [ -z "$XP" ] || kill "$XP" 2>/dev/null || true; rm -rf "$RUN"' EXIT
+RUN=$(mktemp -d /tmp/kmx-exit.XXXXXX); KP= PG= XP=
+cleanup() {
+    [ -z "$KP" ] || { kill "$KP" 2>/dev/null || true; wait "$KP" 2>/dev/null || true; }
+    if [ -n "$PG" ]; then
+        kill -- -"$PG" 2>/dev/null || true
+        for _ in $(seq 50); do kill -0 -- -"$PG" 2>/dev/null || break; sleep .1; done
+        kill -KILL -- -"$PG" 2>/dev/null || true
+        for _ in $(seq 10); do kill -0 -- -"$PG" 2>/dev/null || break; sleep .05; done
+    fi
+    [ -z "$XP" ] || { kill "$XP" 2>/dev/null || true; wait "$XP" 2>/dev/null || true; }
+    rm -rf "$RUN"
+}
+trap cleanup EXIT
 mkdir -p "$RUN/cfg" "$RUN/state" "$RUN/home"
 for n in $(seq 480 509); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
 Xvfb "$DISP" -screen 0 1000x700x24 >/dev/null 2>&1 & XP=$!; sleep 1
 for f in "$ROOT"/python/tab_bar.py "$ROOT"/python/kittymux_*.py; do ln -s "$f" "$RUN/cfg/$(basename "$f")"; done
 printf 'allow_remote_control socket-only\nconfirm_os_window_close 0\ninclude %s/kittymux.conf\nwatcher %s/python/pane-state.py\ntab_bar_min_tabs 1\ngeninclude %s/python/kittymux_layout.py\n' "$ROOT" "$ROOT" "$ROOT" > "$RUN/cfg/kitty.conf"
-env -u WAYLAND_DISPLAY -u KITTY_PID -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTYMUX_TARGET HOME="$RUN/home" KITTY_CONFIG_DIRECTORY="$RUN/cfg" KITTYMUX_STATE="$RUN/state" KITTYMUX_SOCKET_DIRS="$RUN" KITTYMUX_NOTIFY=0 KITTYMUX_DEBUG=1 DISPLAY="$DISP" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa kitty -o linux_display_server=x11 --listen-on "unix:$RUN/sock" sh > "$RUN/log" 2>&1 & KP=$!
+setsid env -u WAYLAND_DISPLAY -u KITTY_PID -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTYMUX_TARGET HOME="$RUN/home" KITTY_CONFIG_DIRECTORY="$RUN/cfg" KITTYMUX_STATE="$RUN/state" KITTYMUX_SOCKET_DIRS="$RUN" KITTYMUX_NOTIFY=0 KITTYMUX_DEBUG=1 DISPLAY="$DISP" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa kitty -o linux_display_server=x11 --listen-on "unix:$RUN/sock" sh > "$RUN/log" 2>&1 & KP=$!; PG=$KP
 RC() { kitty @ --to "unix:$RUN/sock" "$@"; }
 for _ in $(seq 60); do [ ! -S "$RUN/sock" ] || break; sleep .2; done
 sleep 1

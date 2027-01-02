@@ -4,6 +4,7 @@ case "$1" in
   lint)
     bash tests/test_mux_status.sh
     bash tests/test_socket_lib.sh
+    python3 tests/rig_app.py   # skips, and says so, without Rex
     files=()
     for f in bin/* lib/*.sh install.sh tests/*.sh tools/ci-*.sh; do
       if [[ -f $f ]] && head -1 "$f" | grep -qE 'bash|/sh'; then files+=("$f"); fi

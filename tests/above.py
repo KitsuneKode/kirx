@@ -128,13 +128,15 @@ origin = active()
 start = snap("before")
 W, H = start.size
 scale = int(os.environ.get("KMX_DPI", 96)) / 96
+bar_right = json.loads((out / f"{prefix}.json").read_text())[0]["cards"]["1"][0][0] - round(8 * scale)
+cx = (bar_right + W) // 2
 grid = [(w["id"], w["columns"], w["lines"]) for w in panes()]
 initial = children()
 resized = root / "home/resized"
 resized.unlink(missing_ok=True)
-strip = (W//2-148, H//2-140, W//2+148, H//2+140)
+strip = (cx-148, H//2-140, cx+148, H//2+140)
 bad = 0
-ui_scale = round(scale * 8) / 8
+ui_scale = round(scale * 36) / 36
 opening_top = None
 # The pointer rests on a sidebar row, which stays lit until the menu is drawn: a lit row is not yet a menu. Look below it.
 row = (8, round(77*scale), 90, round(107*scale))
@@ -150,7 +152,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
         shot = until("the sidebar row stayed lit", lambda p: not differs(p, start), "rest")
     else:
         shot = steady("row-lit", row, start)
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     record.touch()
     time.sleep(.35)
     # A window at rest is not drawn again. The first batch needs a picture to compare the first key with, so move the pointer there and back.
@@ -193,7 +195,8 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
             assert (left, top) == (100, round(92*scale)), bounds
             assert round(160 * ui_scale) <= right - left <= round(330 * ui_scale) and bottom - top in {round((34 + n * 28) * ui_scale) for n in (7, 8, 9)}, bounds
         else:
-            assert abs(left + right - W) <= 1, (label, bounds)
+            assert abs(left + right - (bar_right + W)) <= 1, (label, bounds)
+            assert left >= bar_right, (label, bounds, bar_right)
             if label == page:
                 opening_top = top
                 assert abs((top + bottom) / 2 - H * .45) <= 1, (label, bounds)
@@ -229,8 +232,8 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
 assert bad == 0, "a swap showed an intermediate or stale frame"
 assert not children() - initial, "a child remained after Esc"
 (root / "home/printing").touch()
-# The middle of the card, which is centred at 45% of the height.
-middle = (W//2-148, round(H*.45)-140, W//2+148, round(H*.45)+140)
+# The middle of the card, which is centred in the central area at 45% of the height.
+middle = (cx-148, round(H*.45)-140, cx+148, round(H*.45)+140)
 x("key", "ctrl+alt+v")
 opened = steady("live", middle, start)
 first = kitty("get-text", "--match", f"id:{origin}")
@@ -305,7 +308,7 @@ assert active() == reader and narrow.size == (W-140, H-70)
 x("key", "Escape")
 until("Esc did not return to the pane", lambda: active() == origin and len(panes()) == len(grid))
 resize_box = differs(narrow, steady("narrow-closed"))
-assert resize_box and abs(resize_box[0]+resize_box[2]-narrow.width) <= 1, resize_box
+assert resize_box and abs(resize_box[0]+resize_box[2]-(bar_right+narrow.width)) <= 1, resize_box
 x("windowsize", xid, W, H)
 until("the window did not resize back", lambda p: p.size == (W, H), "wide")
 steady("wide")
@@ -353,7 +356,7 @@ if len(grid) == 4:
     baseline = steady("last-pane")
     x("key", "ctrl+alt+v")
     bounds = differs(baseline, steady("last-pane-palette", middle, baseline))
-    assert bounds and abs(bounds[0] + bounds[2] - W) <= 1, bounds
+    assert bounds and abs(bounds[0] + bounds[2] - (bar_right + W)) <= 1, bounds
     assert abs(bounds[1] + bounds[3] - .9 * H) <= 2, bounds
     x("key", "Escape")
     until("the lower pane did not come back unchanged", lambda p: active() == last and not differs(p, baseline), "last-pane-back")
@@ -361,7 +364,6 @@ if len(grid) == 4:
     until("the first pane did not get focus", lambda: active() == origin)
 
 # The three icon buttons are shader-only, no CPU hover or polling.
-bar_right = json.loads((out / f"{prefix}.json").read_text())[0]["cards"]["1"][0][0] - round(8 * scale)
 buttons = (round(23 * ui_scale), bar_right - round(55 * ui_scale), bar_right - round(23 * ui_scale))
 cy = round(22 * ui_scale)
 x("mousemove", W-20, H-20)
@@ -416,4 +418,13 @@ until("Esc did not return to the pane", lambda: active() == origin)
 bare = steady("frame-after", unlike=shown)
 edge = differs(shown, bare, (698, 0, 700, H))
 assert not edge, f"the card shows again at the window's right edge: {edge}"
+# With pane cards off, the 520 pt Activity card must stay clear of the sidebar and centre in the central area.
+narrow_central = json.loads(kitty("kitten", Path(__file__).with_name("probe_card_geometry.py")))[0]["central"]
+x("key", "ctrl+alt+g")
+until("activity did not open without pane cards", lambda: active() != origin)
+act_shown = steady("nocards-activity", unlike=bare)
+act_box = differs(act_shown, bare)
+assert act_box and act_box[0] >= narrow_central[0] and abs(act_box[0] + act_box[2] - (narrow_central[0] + narrow_central[2])) <= 1, (act_box, narrow_central)
+x("key", "Escape")
+until("Esc did not close activity", lambda: active() == origin)
 print("PASS: frames, live graphics, keys, hover, menu, outside click, reload, resize, rapid toggle, grids and focus")

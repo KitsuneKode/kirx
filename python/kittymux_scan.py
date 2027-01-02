@@ -434,6 +434,12 @@ def scan_window(window, now: float) -> bool:
             view["status"], view["ts_status"] = "done", adt    # the agent's own "finished" notification counts like its Stop hook
     _notices().guard_request(book, view, marker, now)
     new = st.resolve(view, agent, marker, now, focused)
+    import kittymux_requests
+    hook_id = kittymux_requests.held_id(state_dir(), wid, agent, entry) if entry.get("hook_id") else None
+    if hook_id:
+        new, view["why"] = "waiting", "a permission hook is waiting for this request"
+    fresh_hook = hook_id and hook_id != book.get("hook_id")
+    book["hook_id"] = hook_id
     if new == "done":
         book["done_status_ts"] = float(view.get("ts_status") or 0)
     import kittymux_reply
@@ -494,24 +500,19 @@ def scan_window(window, now: float) -> bool:
     if new == "working" and old_state != "working":
         book["work_ts"] = now                      # when this run of work began (completion threshold)
     known = old_state or vars(window).pop("_kirx_seen_shell", False)
-    if changed and known and new in agents.NEEDS_YOU and old_state not in agents.NEEDS_YOU:
+    if known and (fresh_hook or (changed and new in agents.NEEDS_YOU and old_state not in agents.NEEDS_YOU)):
         text = entry.get("msg") or reason
-        if new == "limited":
-            kind = "limit"
-        else:
-            kind = _inbox().classify_text("", text)[0]
-            kind = kind if kind in ("permission", "question") else "permission"
+        kind = "limit" if new == "limited" else "question" if not hook_id and _inbox().classify_text("", text)[0] == "question" else "permission"
         reset = reset_at if kind == "limit" else None
         source = "hook" if "hook" in why or "OSC 7501" in why else "screen"     # a report is the agent's own word, like a hook
         if kind == "limit" and _same_limit_episode(book, reset, wall):
             outcome = "suppressed: the same usage-limit episode was already announced"
         else:
-            # a binding and its card come from ONE screen read: a hook's message may still describe an earlier request, so a bound
-            # card says what the screen said; with no words from that read the event goes unbound (Jump-only)
-            bound = kind == "permission" and bool(screen_prompt and screen_cols and screen_words)
+            # Keep the words and binding from the same source. A live hook supersedes stale screen text.
+            bound = not hook_id and kind == "permission" and bool(screen_prompt and screen_cols and screen_words)
             outcome = _announce(window, kind, agent, source, screen_words if bound else text, confidence="high" if source == "hook" else "low",
                                 reset_at=reset, prompt=screen_prompt if bound else "", prompt_cols=screen_cols if bound else 0,
-                                prompt_jump=screen_jump if bound else "")
+                                prompt_jump=screen_jump if bound else "", hook_id=hook_id)
             if kind == "limit":
                 book["limit_announced"] = {"reset": reset, "t": wall}
         _record("notify", wid, agent, state=new, source=source, outcome=outcome)
@@ -1376,14 +1377,11 @@ def _ack_window(wid, auto=False):
 
 
 def _announce(window, kind: str, agent: str, source: str, detail: str, *, confidence: str = "high", worked=None, reset_at=None, tag: str = "",
-              origin: str = "agent", prompt: str = "", prompt_cols: int = 0, prompt_jump: str = "") -> str:
-    """Record the event and, if it is new and the policy allows, show the popup. Returns the outcome for the decision log. Never raises.
-    `source` is who reported it. `origin` is what it is about (`agent`, or `tool` for a sudo/ssh/git/pacman prompt). `prompt` is the
-    permission request read off the screen for this moment and `prompt_cols` the pane's width: the event keeps the fingerprint and the
-    width, which an inline Allow / Deny must match."""
+              origin: str = "agent", prompt: str = "", prompt_cols: int = 0, prompt_jump: str = "", hook_id=None) -> str:
+    """Record an event and return the popup outcome. Only a blocking hook supplies hook_id.
+    A screen prompt keeps its fingerprint and width separately for a possible Deny."""
     try:
-        agents = _mods()[0]
-        inbox = _inbox()
+        agents, inbox = _mods()[0], _inbox()
         wid = str(window.id)
         tab = agents.strip_agent_prefix(agents.strip_title_prefix(window.title or ""), agent) or agent
         focused = getattr(window, "is_focused", False)       # now: a busy inbox can save this much later
@@ -1393,6 +1391,8 @@ def _announce(window, kind: str, agent: str, source: str, detail: str, *, confid
         ev = inbox.make_event(kind, agent, wid, source, time.time(), pid=os.getpid(), tab=tab, title=f"{agent or 'agent'} {_TEXT_BY_KIND.get(kind, kind)}",
                               body=detail, confidence=confidence, reset_at=reset_at, private=private, tag=tag, origin=origin, prompt=prompt,
                               prompt_cols=prompt_cols, prompt_jump=prompt_jump)
+        if hook_id and kind == "permission":
+            ev["hook_id"] = hook_id
 
         def write():
             result = inbox.add(state_dir(), ev, wait=False)

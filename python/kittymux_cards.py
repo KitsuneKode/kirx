@@ -415,7 +415,7 @@ def frame(osw):
     """The bounds the cards keep clear of, the display's scale and the cell."""
     from kitty.fast_data_types import pt_to_px, viewport_for_window
     central, _, vw, vh, cw, ch = viewport_for_window(osw)
-    return (central.left, 0, vw, vh), max(1, pt_to_px(72, osw) / 96), (cw, ch)
+    return (central.left, 0, vw, vh), atlas.pixel_scale(pt_to_px(72, osw) / 96), (cw, ch)
 
 
 def scene(tm, width, height, drawn):
@@ -622,14 +622,4 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
 
 
 def _png(src, width, height):
-    # The atlas is usually tens of KiB. Don't zero an entire uncompressed second
-    # surface for the encoded result. Keep the original bound for dense images.
-    limit = min(32_000_000, 4 * width * height + height + 4096)
-    for cap in (min(256 << 10, limit), limit):
-        buf = ct.create_string_buffer(cap)
-        size = encoder()(src, width, height, buf, cap)
-        if size:
-            return buf[:size]
-        if cap == limit:
-            break
-    raise ValueError("cards PNG rejected")
+    return kittymux_sharedlib.encode_png(encoder(), src, width, height)

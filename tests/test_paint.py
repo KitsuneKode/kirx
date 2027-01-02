@@ -124,6 +124,48 @@ class Painting(unittest.TestCase):
         self.assertGreaterEqual(len(ink), 40)
         self.assertTrue(8 <= wide <= 20 and 10 <= high <= 20, (wide, high))
 
+    def test_a_command_is_drawn_sign_by_sign(self):
+        zeros = dp.Painter(dp.Canvas(dp.Surface(1, 1)), 1, th.from_colors({})).text_w("0" * 100, 20, family=dp.MONO_FONT)
+        size = 20 * 1199 / zeros                     # a sign is just under 12 pixels wide in any font, so that signs set one by one fall on the same pixels
+
+        def drawn(*parts, plain=True):
+            surf = dp.Surface(420, 40)
+            pt, x = dp.Painter(dp.Canvas(surf), 1, th.from_colors({})), 4
+            for part in parts:
+                x += pt.text(x, 20, part, size, 0xFFFFFF, family=dp.MONO_FONT, plain=plain)
+            surf.flush()
+            return bytes(surf.get_data())
+        for joined in ("->", "!=", "==", "www", "<=>"):
+            worst = max(abs(a - b) for a, b in zip(drawn(joined), drawn(*joined)))
+            self.assertLess(worst, 64, joined)
+
+    def test_a_command_hides_nothing_and_keeps_its_order(self):
+        """What a right-to-left override, a zero width space or a control does to a title, it cannot do to a command: the picture is the one of its written-out name."""
+        def drawn(text, plain):
+            surf = dp.Surface(900, 30)
+            width = dp.Painter(dp.Canvas(surf), 1, th.from_colors({})).text(4, 15, text, 13, 0xFFFFFF, family=dp.MONO_FONT, plain=plain)
+            surf.flush()
+            return width, bytes(surf.get_data())
+        for code in (0x202E, 0x2066, 0x200B, 0x200D, 0xFEFF, 0x3164, 0x2800, 0xFE0F, 0xA0, 0x07, 0x0A, 0x1B, 0x7F, 0x2028, 0xE0041):
+            hidden, written = f"rm {chr(code)}gpj.exe", f"rm ⟨U+{code:04X}⟩gpj.exe"
+            self.assertEqual(drawn(hidden, True), drawn(written, True), hex(code))
+            self.assertNotEqual(drawn(hidden, True), drawn("rm gpj.exe", True), hex(code))
+        # The signs between two words read from the right stay between them, in the order they run: "1" left of "2", not the other way round.
+        one, two, rest = "\u05d0/1", "/\u05d1", "/2\u05d2"     # a letter in each: signs after it are in its font
+        self.assertAlmostEqual(drawn(one + two + rest, True)[0], sum(drawn(part, True)[0] for part in (one, two, rest)), delta=3)
+        self.assertNotEqual(drawn("\u05d0/1/\u05d1", True)[1], drawn("\u05d0/1/\u05d1", False)[1])
+
+    def test_a_command_wider_than_its_room_gets_smaller(self):
+        surf = dp.Surface(400, 30)
+        pt = dp.Painter(dp.Canvas(surf), 1, th.from_colors({}))
+        for text, room in (("x" * 60, 200), ("short", 200), ("\u65e5" * 40, 300)):
+            try:
+                self.assertLessEqual(pt.whole(4, 15, text, 13, 0xFFFFFF, room, family=dp.MONO_FONT), room)
+            except dp.Error:                          # no font here has the letter: the command is asked in text
+                self.assertFalse(text.isascii())
+        with patch.object(pt, "text_w", return_value=900), self.assertRaises(dp.Error):        # letters that do not get smaller
+            pt.whole(4, 15, "short", 13, 0xFFFFFF, 200, family=dp.MONO_FONT)
+
     def test_titles_from_anywhere_draw(self):
         surf = dp.Surface(300, 30)
         pt = dp.Painter(dp.Canvas(surf), 1.33, self.pal)

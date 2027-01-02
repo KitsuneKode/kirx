@@ -15,6 +15,8 @@ Watch the directory for file replacements and reopen each snapshot by name. File
 | `tabs.json` | 1 | `t`, `windows` and the count of tabs needing attention in `needs_you` |
 | `inbox-snapshot.json` | 1 | `updated`, `unread`, `needs_you` and up to 60 `events` |
 
+`revision` in `agents.json` is the highest state number given so far, and each agent row has the `revision` of its last change. A change in any pane gets a higher number than all before it.
+
 Each agent row has a `key` of the form `w<PID>.<WINDOW_ID>`, e.g. `w1234.7`. Use both `kitty_pid` and `window_id` to identify a pane. Display `agent`, `title`, `account`, `state` and `since`. Optional details include `question`, `error`, `progress` and `limit_reset`. States are `limited`, `waiting`, `error`, `working`, `done` and `idle`. Only unmuted waiting and limited rows need attention. Publishers refresh `published_at` every 10 seconds while they have rows. Discard rows older than 30 seconds or whose Kitty process has exited.
 
 An idle scanner can skip an unchanged empty agents file. It records the file signature under the same lock that protects publication, so another kitty’s update invalidates that shortcut. The scanner retries failed writes and mute reads.
@@ -24,6 +26,32 @@ Each OS window includes `kitty_pid`, `os_window_id`, `focused`, `palette`, `geom
 ## Inbox events
 
 Counts cover the retained store. The snapshot prioritizes unread requests and then lists selected events newest first. Key cards by `id`. Multiple reports can merge under one ID. Read `pid` and `w` for the pane, `t` for the latest report and `status` for unread, read or dismissed. The `kind` is permission, question, limit, done, error or info. The subject is `source` (agent or tool). Reporters appear in `sources`. Private mode can omit the details needed to decide. Offer a jump whenever the full request cannot be shown.
+
+## Follow changes
+
+`kirx events` prints one JSON object per line, so a script or a desktop shell needs no file watching of its own. Each has `version` (1), `type` and `cursor`. Ignore types and fields you do not know.
+
+| `type` | When | Fields |
+| --- | --- | --- |
+| `live` | First, and when an agent's pane appears or goes | `keys`: every pane with an agent now |
+| `state` | A pane's state changed | `key`, `agent`, `state`, `since`, `revision`, `title` |
+| `inbox` | A new inbox event | `id`, `t`, `kind`, `severity`, `status`, `source`, `agent`, `key`, `title`, `body` with likely credentials masked |
+| `gap` | The inbox no longer holds the event you stopped at | None. Read `inbox-snapshot.json` if you must not miss one |
+
+```python
+import json, pathlib, subprocess
+
+place = pathlib.Path("cursor.txt")
+after = ["--after", place.read_text()] if place.exists() else []
+with subprocess.Popen(["kirx", "events", *after], stdout=subprocess.PIPE, text=True) as feed:
+    for line in feed.stdout:
+        event = json.loads(line)
+        if event.get("kind") in ("permission", "question"):
+            print(event["agent"], "asks in", event["key"])
+        place.write_text(event["cursor"])
+```
+
+kirX stores nothing for a reader. After a break you get the newest state of each pane that changed, not every state in between, and each inbox event that is still kept (up to 200). Write the cursor after you handled a line: a line may then come twice, and never gets lost. Compare `revision` or `id` to skip it.
 
 ## Hook requests in asks/
 
@@ -77,16 +105,25 @@ Run `bin/kirx-mcp` from your checkout as a local stdio server. It uses Python 3 
 }
 ```
 
-Use `kirx_tabs` to find a pane key such as `w1234.7`. You can use the tools alongside kuwai's `desk_ui`. The server reads the same private snapshots and changes nothing. By default it offers four read-only tools.
+Use `kirx_tabs` to find a pane key such as `w1234.7`. You can use the tools alongside kuwai's `desk_ui`. The server reads the same private snapshots. Six tools only read. Started inside a kirX pane, it offers three more that [open panes of their own](#let-an-agent-open-panes), which need your grant.
 
 | Tool | Arguments and result |
 | --- | --- |
-| `kirx_tabs` | Returns up to 100 tabs with pane `keys` and 100 live agent rows, including `state` and `since`. |
-| `kirx_inbox` | Returns unread `events` in snapshot order. The default `limit` is 20 and the cap is 50. An event has a `request_id` only while its request can be answered. `decisions` says how: allow and deny when a hook holds it, deny alone when it is a menu on screen. |
-| `kirx_read_pane` | Give a `key`. Returns the tail of the visible screen as `text`. The default `max_lines` is 60. The caps are 200 lines and 32,768 characters. |
-| `kirx_wait_state` | Give a `key` and a list of `states`, a previous `since` timestamp, or both. Returns when any state matches or the timestamp changes. Choose from `waiting`, `done`, `error`, `limited` and `idle`. The `timeout` defaults to 10 seconds and stops at 30. Check `timed_out` before acting. Other calls can continue during a wait. Cancel it with `notifications/cancelled` and the original `requestId`. |
+| `kirx_tabs` | Returns up to 100 tabs with pane `keys` and 100 live agent rows, including `state`, `revision` and `since`. |
+| `kirx_inbox` | Returns unread `events` in snapshot order. The default `limit` is 20 and the cap is 50. A hook event carries a public `hook_id` in the snapshot. MCP offers a `request_id` only for that same live request and keeps private bodies empty. `decisions` says how: allow and deny when a hook holds it, deny alone when it is a menu on screen. |
+| `kirx_read_pane` | Give a `key`. Returns the tail of the visible screen as `text`. It masks likely credentials and sensitive assignments. Ordinary code and diagnostics stay readable. The default `max_lines` is 60. The caps are 200 lines and 32,768 characters. |
+| `kirx_wait_exit` | Give the `key` from `kirx open --json` and an optional timeout (10 seconds by default, up to 30). Read `exit_status` when `timed_out` is false. A closed pane has no retained status. On Linux a wait connects to the companion process for its result. |
+| `kirx_wait_state` | Give a `key` and the last `revision` from that pane. The number rises whenever its published state changes, even twice within a tenth of a second. You can also supply a list of `states` or the older rounded `since` timestamp. The wait ends when any condition matches. On Linux it watches snapshot replacements, falling back to timed checks if the watch cannot be armed. Choose from `working`, `waiting`, `done`, `error`, `limited` and `idle`. The `timeout` defaults to 10 seconds and stops at 30. Check `timed_out` before acting. Other calls can continue during a wait. Cancel it with `notifications/cancelled` and the original `requestId`. |
+
+| `kirx_events` | Waits for the next change in any pane. Call it once without `after` for a `cursor`, then pass back the `cursor` of each reply. It returns up to 100 `events` ([their fields](#follow-changes)) and the `live` panes, or `timed_out`. `keys` keeps to some panes. The `timeout` works as above. |
+
+### Let an agent open panes
+
+`kirx_open` runs a `command` (an argument list) in a background split, or a tab with `place`, and returns the new pane's `key`. `kirx_send` types one line into a plain program it opened, and `kirx_close` closes such a pane. They follow the same rules as [`kirx open`, `send` and `close`](/docs/users/cli-reference#kirx-grant): a person gives the grant, for this agent, with `kirx grant`, and takes it back with `kirx revoke`. With `KIRX_MCP_ALLOW_ANSWER=1` the first `kirx_open` asks for it in a desktop dialog that names the agent, the folder and the command.
 
 ### Confirm a permission decision
+
+To test a separate, sandboxed program, see [the optional app tool](/docs/developer/app-driver#use-mcp). It has its own opt-in and cannot address desktop panes.
 
 The server hides `kirx_answer` and rejects direct calls with `disabled_by_default`. To enable it, install Zenity at `/usr/bin/zenity`, set `KIRX_MCP_ALLOW_ANSWER=1` in the server environment and restart the server.
 

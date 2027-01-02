@@ -68,7 +68,9 @@ def pick(menu, label):
 
 def escape():
     x("key", "Escape")
-    until(lambda s: not s["menu"] and s["active"] == start["active"], "Escape changed focus")
+    info = until(lambda s: not s["menu"] and s["active"] == start["active"], "Escape changed focus")
+    until(lambda s: s["all_images"] == 0 and s["live_images"] == 0, "leftover images after closing menu")
+    return info
 
 
 run("kitty", "@", "--to", sock, "goto-layout", "splits")
@@ -79,10 +81,21 @@ row = start["tabs"][0]["row"]
 first = open_at(start["tabs"][-1]["row"], "Close", "first-target")
 menu = open_at(row, "Close", "tab-menu", replacing=first)
 assert menu["labels"][0] == "Rename…" and menu["labels"][-2:] == ["Close other tabs", "Close"]
+assert menu["images"]["ids"] == [1] and 0 < menu["images"]["bytes"] <= (1 << 20), menu["images"]
 x("key", "Up")
-until(lambda s: s["menu"].get("index") == len(menu["labels"]) - 1, "Up did not wrap")
+info = until(lambda s: s["menu"].get("index") == len(menu["labels"]) - 1, "Up did not wrap")
+assert info["menu"]["images"]["ids"] == [1, 2] and info["menu"]["images"]["bytes"] <= (1 << 20), info["menu"]["images"]
+assert info["live_images"] == 0, info["live_images"]
 x("key", "Down", "s", "s")
 until(lambda s: s["menu"].get("index") == 2, "letters did not cycle through splits")
+# A mouse press invalidates the second cached image; dragging off cancels without choosing.
+left, top = menu["place"]
+rx0, ry0, rx1, ry1, _ = menu["hits"][0]
+x("mousemove", left + (rx0 + rx1) // 2, top + (ry0 + ry1) // 2, "mousedown", 1)
+info = until(lambda s: s["menu"].get("images", {}).get("ids") == [1], "press did not drop second cached image")
+assert info["menu"]["images"]["bytes"] <= (1 << 20), info["menu"]["images"]
+x("mousemove", left + menu["size"][0] + 30, top + 10, "mouseup", 1)
+time.sleep(.15)
 pick(menu, "Close")
 until(lambda s: "working" in str(s["menu"].get("said")), "no working question")
 snap("close-question")

@@ -171,17 +171,16 @@ class ViewportTest(unittest.TestCase):
                 self.assertEqual(len([h for h in hits if h.project == "undo"]), 1)
                 self.assertTrue(all(a.y1 <= b.y0 for a, b in zip(hits, hits[1:])), (height, start, hits))
 
-    def test_column_zero_ends_in_a_scale_run_of_eight_device_px_per_unit(self):
-        for scale in (1, 2):
-            out = B.render(self.many(3), pal(), width=268, height=200, scale=scale)
-            w, h, px = decode_png(out.png)
-            col = [px[y][0][:3] for y in range(h)]
-            run = col[h - 3]
-            n = 0
-            while col[h - 3 - n] == run:
-                n += 1
-            self.assertEqual(n, 8 * scale)
-            self.assertNotEqual(run, col[h - 1])
+    def test_shader_marker_encodes_header_pixels_even_on_glass(self):
+        for scale in (1, 1.25, 4 / 3, 1.5, 2):
+            for alpha in (1, .85):
+                out = B.render(self.many(3), pal(), width=268, height=200, scale=scale, alpha=alpha)
+                w, h, px = decode_png(out.png)
+                for row, tag in ((3, 10), (4, 5)):
+                    r, g, b, a = px[h-row][0]
+                    self.assertEqual((round(th._lin(r)*15), a), (tag, 255))
+                    self.assertEqual(round(th._lin(g)*15)*16 + round(th._lin(b)*15), 36 * scale)
+
 
 
 

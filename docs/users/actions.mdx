@@ -1,0 +1,104 @@
+---
+title: Write your own actions
+description: Add a program in any language to the kirX palette or tab menu, review its access and ask for input from a shell script.
+---
+
+In a kirX pane, run these three commands with Python 3.11 or newer installed.
+
+```sh
+kirx actions new sample
+kirx actions check sample
+kirx actions try sample --json
+```
+
+The card asks **Run Hello from sample?** and shows the exact command, the folder it runs for, what it receives and where its files are. **Cancel** is chosen at first. Click **Approve and run**, or press Tab and then Enter. Moving the pointer over a button only lights it up: it never changes what Enter does. A long command scrolls inside the card, and you have to reach its end before you can approve it. The card waits for you as long as it is open, and Esc cancels.
+
+The result includes `"exit_code": 0` and a greeting with your folder. Press Ctrl+Shift+P and type **sample** to run it again. You can also right-click a tab or a pane header and choose **Hello from sample**.
+
+**The program runs as you. There is no sandbox.** Read every file before approving it. It can read and change your files and use the network, whatever the card says: the card lists what kirX hands over, not everything a program could do.
+
+## What an approval covers
+
+kirX remembers what you approved and asks again, with **changed. Run it?** in the title, when any of this is different:
+
+- a file in the action’s folder, even a hidden one: its content, whether it can be executed, or a file that was added
+- the program that is really started. For `run = ["python3", "hello.py"]` that is the `python3` found on your PATH. For a script that begins with `#!/usr/bin/env tool` it is that `tool`, and the card shows its full path. Another PATH that finds another program, or an update of the program itself, asks again
+- a script outside the folder that `run` names by its full path
+
+Some things cannot be covered. kirX does not see which programs a script or `sh -c` calls, which packages and libraries it loads, or what a file says that is named inside an argument such as `--config=/path`. If one of those changes, the action runs without asking.
+
+## Change the starter
+
+Open `~/.config/kirx/actions/sample/action.toml` and `hello.py`. If you use `XDG_CONFIG_HOME`, start there instead of `~/.config`. kirX never searches the repository you enter.
+
+```toml
+title = "Hello from sample"
+run = ["python3", "hello.py"]
+where = ["palette", "tab-menu"]
+show = "quiet"
+needs = []
+```
+
+- **`run`** is a program on PATH or an executable like `./review.sh`. Each argument is a separate string. kirX runs a private copy of the folder and removes it afterwards, so save anything you want to keep somewhere else.
+- **`show`** is `quiet` for a result only, `pane` for a split or `float` for a kitty window of its own. A quiet action has nothing you could close, so it is stopped after 30 seconds. In a pane or a window it runs until it finishes or you close it.
+- **`needs`** asks for more. `read-screen` adds the text you can see in the pane. Treat that text as untrusted. `open-panes` lets the program control kitty: open panes, read them and type in them. An action that uses `kirx ask`, `kirx pick` or `kitty @` needs it. Without it the program is not given the way into kitty.
+- **`key`**, for example `key = "ctrl+shift+f9"`, asks for a shortcut. Use a letter, a digit or F1–F12 with Ctrl, Alt or Super. Run `kirx actions check`, approve with `try`, then reload kitty’s config.
+- **`where`** lists the menus it appears in.
+
+The program receives one JSON object on standard input with `origin` (script, palette, tab-menu or key), `kitty_pid`, `tab_id`, `window_id`, `cwd`, `branch`, `agent` and `state`, and `screen` if it asked for it. Unknown text is empty. kirX keeps the screen text in memory and never writes it to a file. From the menus or a key, a desktop notice shows the exit code and last line when notifications are on. From `try`, the terminal shows them and returns the program’s exit code.
+
+**Stopping.** When you close the pane or the terminal, or end `kirx`, the program ends too, with everything it started. It gets one second to clean up. A program that finishes by itself may leave something running, such as a browser it opened. Two things are out of reach: a program it started as another user with `sudo`, and a program that detached itself if both processes that watch it are killed at the same moment.
+
+### When a shortcut is refused
+
+kirX says why in one sentence and leaves the key alone. It refuses:
+
+- a key of your own kitty config, of kirX, of another action or of Hyprland
+- one of kitty’s own shortcuts, such as Ctrl+Shift+C and Ctrl+Shift+V
+- Ctrl+C, Ctrl+D, Ctrl+Z and the keys programs receive as Tab, Enter or Backspace, and Ctrl+Alt+F1 to F12, which switch Linux to another console. A letter without Ctrl, Alt or Super is never allowed
+- any key when it cannot tell. That happens when your kitty config uses `geninclude` or `envinclude`, which only kitty can read, or when kitty or Hyprland does not answer
+
+A shortcut you approved stays until something else certainly has that key. Window managers other than Hyprland are not checked.
+
+### After a change
+
+Run `kirx actions check` after copying, editing or deleting action folders. It brings both menus up to date, and a dim row there gives a reason. `kirx actions check NAME` prints the file, the line and the fix. `kirx actions list` only reads and changes nothing. With `--json` it also shows the command and the approval, with anything that looks like a credential removed.
+
+The menus belong to one actions folder. If `XDG_CONFIG_HOME` points somewhere else, for example because a project sets it, `check`, `new` and `try` refuse and name both folders. To move the menus there, run `kirx actions check --switch`.
+
+## Ask from a script
+
+```sh
+branch=$(kirx ask "Branch name") || exit $?
+format=$(printf 'short\nfull\n' | kirx pick) || exit $?
+printf '%s (%s)\n' "$branch" "$format"
+```
+
+Your question is the title of the card. For a choice, pass a title as well if you like: `kirx pick "Which format?"`. Only the answer goes to standard output. Esc exits 130, a timeout exits 124 and no originating kitty exits 4. Both commands accept `--timeout SECONDS` (default 30), which also covers the time spent reading the choices. Text you paste stays on the one line of the field, and only Enter sends it. Pipe one printable choice per line, up to 1,000 choices and 64 KiB. Input can come from a file, a pipe or a socket, as Node.js uses. With an interactive terminal or `--menu`, `kirx pick` still opens the agent launcher.
+
+## Two examples to copy
+
+These examples are off until you create and approve them. For each, make a starter with a different name, replace `hello.py` and set its title in `action.toml`.
+
+### Review changed files
+
+Set `show = "pane"` to see the list.
+
+```python
+import json, subprocess, sys
+
+ctx = json.load(sys.stdin)
+result = subprocess.run(["git", "status", "--short"], cwd=ctx["cwd"])
+sys.exit(result.returncode)
+```
+
+### Count errors on screen
+
+Use `needs = ["read-screen"]` and keep `show = "quiet"`.
+
+```python
+import json, sys
+
+screen = json.load(sys.stdin)["screen"]
+print(sum("error" in line.lower() for line in screen.splitlines()), "lines mention errors")
+```
