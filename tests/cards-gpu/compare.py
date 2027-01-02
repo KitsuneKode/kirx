@@ -2,13 +2,14 @@
 
 Both draw the same windows with their own picture and their own shader, on a real GPU and off screen: dark, light and glass; one to nine
 panes, in grids and in uneven splits; the full sidebar and the rail; scale 1 to 4; and what the pointer and the focus do. Prints the scenes
-that differ. Run by hand (probe_cards_gpu.sh builds GPU). OUT keeps the first pair that differs as raw RGBA.
+that differ by more than one step of 255 anywhere. CARDS_GPU_MOMENT=changed or lost: CHANGED in the frame in which the cards moved, or without the layer it keeps between frames. Run by hand (probe_cards_gpu.sh builds GPU). OUT keeps the first pair that differs as raw RGBA.
 CARDS_COMPARE_CONTROL=1 changes one pixel of one window in CHANGED: that run must name the scene and fail."""
 from concurrent.futures import ThreadPoolExecutor
 import io
 import os
 from pathlib import Path
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -140,16 +141,44 @@ def build(tree, out, theme, size):
                 scene_line(what, (x, y, x + cw, y + ch), ((x + 20) / w, (y + 20) / h), tag=tag, source=above)
 
 
-def shaders(tree, out):
+def shaders(tree, out, theme):
+    """With the theme in kitty.conf: the line around the focused pane is made of its colours."""
     code = ("import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1]);"
             "from prepare import shaders;shaders(Path(sys.argv[2]))")
+    conf = out / "conf"
+    conf.mkdir()
+    (conf / "kitty.conf").write_text("background #%06x\nforeground #%06x\n" % THEMES[theme][:2])
     env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+    env.update(KITTY_CONFIG_DIRECTORY=str(conf), KITTY_CACHE_DIRECTORY=str(out / "cache"))
     subprocess.run(["kitty", "+runpy", code, str(Path(__file__).resolve().parent), str(tree)], cwd=out, env=env, check=True)
 
 
 def gpu_env(**more):
     """gpu.c times or saves when these are set, and prints no hashes then."""
-    return {**{k: v for k, v in os.environ.items() if k not in ("CARDS_GPU_TIME", "CARDS_GPU_OUT")}, **more}
+    return {**{k: v for k, v in os.environ.items() if k not in ("CARDS_GPU_TIME", "CARDS_GPU_OUT", "CARDS_GPU_MOMENT")}, **more}
+
+
+def scenes_of(out):
+    """The scenes of a list, each as the text gpu.c reads."""
+    lines, found = iter((out / "list").read_text().splitlines()), []
+    for head in lines:
+        found.append("\n".join([head, *(next(lines) for _ in range(int(head.split()[3])))]) + "\n")
+    return found
+
+
+def steps(work, gpu, device, scene):
+    """The largest difference of one scene, in steps of 255, and how many pixels are off by more than one."""
+    import numpy as np
+    shots = []
+    for out, _, env in work:
+        shot = out / "shot"
+        shot.mkdir(exist_ok=True)
+        (out / "one").write_text(scenes_of(out)[scene])
+        subprocess.run([gpu, device, "scenes", "one", "kittymux-pxbar-cards"], cwd=out, capture_output=True, check=True,
+                       env={**env, "CARDS_GPU_OUT": str(shot)})
+        shots.append(np.fromfile(shot / "0.raw", np.uint8).astype(np.int16))
+    off = np.abs(shots[0] - shots[1])
+    return int(off.max()), int((off.reshape(-1, 4).max(1) > 1).sum())
 
 
 def differing(tmp, theme, size, reference, changed, gpu, device, keep):
@@ -157,10 +186,11 @@ def differing(tmp, theme, size, reference, changed, gpu, device, keep):
     for which, tree in (("a", reference), ("b", changed)):
         out = Path(tmp) / which
         (out / "cache").mkdir(parents=True)
-        work.append((out, subprocess.Popen([sys.executable, __file__, "build", tree, out, theme, size], stdout=open(out / "list", "w"))))
-        shaders(tree, out)
+        moment = {"CARDS_GPU_MOMENT": os.environ["CARDS_GPU_MOMENT"]} if which == "b" and os.environ.get("CARDS_GPU_MOMENT") else {}
+        work.append((out, subprocess.Popen([sys.executable, __file__, "build", tree, out, theme, size], stdout=open(out / "list", "w")), gpu_env(**moment)))
+        shaders(tree, out, theme)
     hashes, names = [], []
-    for out, job in work:
+    for out, job, env in work:
         if job.wait():
             sys.exit(f"{theme}: no pictures from {out.name}")
         if out.name == "b" and os.environ.get("CARDS_COMPARE_CONTROL"):
@@ -170,7 +200,7 @@ def differing(tmp, theme, size, reference, changed, gpu, device, keep):
                 old = f.read(4)
                 f.seek(-4, 1)
                 f.write(bytes((old[0] ^ 0x80, *old[1:])))
-        done = subprocess.run([gpu, device, "scenes", "list", "kittymux-pxbar-cards"], cwd=out, capture_output=True, text=True, env=gpu_env())
+        done = subprocess.run([gpu, device, "scenes", "list", "kittymux-pxbar-cards"], cwd=out, capture_output=True, text=True, env=env)
         if done.returncode:
             sys.exit(f"{done.stdout[-500:]} {done.stderr} {done.returncode}")
         hashes.append(done.stdout.splitlines())
@@ -179,18 +209,17 @@ def differing(tmp, theme, size, reference, changed, gpu, device, keep):
         sys.exit(f"FAIL: the checkouts did not draw the same {theme} scenes: {set(names[0]) ^ set(names[1])}")
     hashes = [[line.split()[1] for line in h] for h in hashes]
     differ = [i for i, (a, b) in enumerate(zip(*hashes)) if a != b]
-    print(f"{theme}, scale {size}: {len(names[0])} scenes, {len(set(hashes[0]))} different pictures, {len(differ)} differ", *(names[0][i] for i in differ[:12]), sep="\n  ", flush=True)
+    far = {i: steps(work, gpu, device, i) for i in differ}
+    close, differ = len([i for i in differ if far[i][1] == 0]), [i for i in differ if far[i][1]]
+    print(f"{theme}, scale {size}: {len(names[0])} scenes, {len(set(hashes[0]))} different pictures, {close} off by one step, {len(differ)} differ",
+          *(f"{names[0][i]}: {far[i][1]} pixels, up to {far[i][0]} steps" for i in differ[:12]), sep="\n  ", flush=True)
     if differ and keep:
-        for (out, _), side in zip(work, "ab"):
-            (Path(keep) / theme / size / side).mkdir(parents=True, exist_ok=True)
-            lines, n = iter((out / "list").read_text().splitlines()), -1
-            for head in lines:          # only the first scene that differs
-                n, body = n + 1, [next(lines) for _ in range(int(head.split()[3]))]
-                if n == differ[0]:
-                    (out / "one").write_text("\n".join([head, *body]) + "\n")
-                    print(f"  {head.split()[0]}x{head.split()[1]} kept in {Path(keep) / theme / size / side}")
-            subprocess.run([gpu, device, "scenes", "one", "kittymux-pxbar-cards"], cwd=out, capture_output=True, check=True,
-                           env=gpu_env(CARDS_GPU_OUT=str(Path(keep) / theme / size / side)))
+        steps(work, gpu, device, differ[0])             # only the first scene that differs
+        for (out, *_), side in zip(work, "ab"):
+            kept = Path(keep) / theme / size / side
+            kept.mkdir(parents=True, exist_ok=True)
+            shutil.copy(out / "shot/0.raw", kept / "0.raw")
+            print(f"  {scenes_of(out)[differ[0]].split()[:2]} kept in {kept}")
     return len(differ)
 
 
@@ -199,8 +228,10 @@ def main(reference, changed, gpu, device, keep=None):
         with tempfile.TemporaryDirectory() as tmp:          # up to 1 GB each: set TMPDIR to a disk
             return differing(tmp, *job, reference, changed, gpu, device, keep)
 
+    only = os.environ.get("CARDS_COMPARE_ONLY", "").split()           # such as "dark light/1.33"
+    jobs = [(theme, size) for size in SIZES for theme in THEMES if not only or theme in only or f"{theme}/{size}" in only]
     with ThreadPoolExecutor(3) as pool:
-        failed = sum(pool.map(run, [(theme, size) for size in SIZES for theme in THEMES]))
+        failed = sum(pool.map(run, jobs))
     print(f"{'FAIL' if failed else 'PASS'}: {failed} scenes differ")
     return 1 if failed else 0
 

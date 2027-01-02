@@ -246,6 +246,7 @@ if [[ "$1" == cards-* ]]; then
   fi
   echo "enabled_layouts grid,stack,splits" >> "$CFG/kitty.conf"
   echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
+  if [[ ${KMX_KEYS:-} == plain ]]; then touch "$STATE/pxbar-off"; fi      # no shader: the floor of smoke_frames.sh
 else
   rm -f "$STATE/cards-on"
 fi
@@ -254,7 +255,7 @@ if [[ -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || -n ${KMX_SHIFT:-} || ( "$1" == 
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
   audit=$T/frames.so
 fi
-if [[ -n ${KMX_COST:-} ]]; then
+if [[ -n ${KMX_COST:-}${KMX_KEYS:-} ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/gl_count.c" -o "$T/gl.so" || fail compiler
   audit=$T/gl.so
 fi
@@ -390,6 +391,7 @@ for s in $SCENES; do
         K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s-rail.json" || fail geometry
       fi
       if [[ -n ${KMX_COST:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/cost.py" "$SOCK" "$(win)" "$KPID" "$OUT" "$T" || fail cost; fi
+      if [[ -n ${KMX_KEYS:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/key_frames.py" "$SOCK" "$(win)" "$OUT/resize.frames" || fail keys; fi
       if [[ -n ${KMX_TOGGLE:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/check_toggle.py" "$SOCK" "$OUT" || fail toggle; fi
       if [[ -n ${KMX_CARDS_BENCH:-} ]]; then
         K kitten "$REPO/tests/probe_cards_redraw.py" "$STATE" || fail redraw

@@ -17,8 +17,7 @@ class Atlas(NamedTuple):
 
 
 def margin_limit(width):
-    """The header ink at each side is never wider than this, at any scale: between the two the shader draws the sidebar without a read.
-    The same sum is `marginLimit` in kittymux-cards.slang."""
+    """The header ink at each side is never wider than this, at any scale: the rows between the two stay whole."""
     return max(40, width * 4 / 29)
 
 

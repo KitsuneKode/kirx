@@ -1,6 +1,7 @@
-# kittymux pxbar: the pixel tab bar's shaders (kittymux_barpx). Emitted by the geninclude when the pxbar switch is on.
-# hover, the close cross and the terminal's card: static, kitty redraws it when the pointer moves
+# kittymux pxbar: the pixel tab bar's shaders (kittymux_barpx) without pane cards. Emitted by the geninclude when the pxbar switch is on.
+# The focused pane's outline, hover, the close cross and the terminal's card: static, kitty redraws it when the pointer moves.
+# ONE group: each further group is another pass over the whole window.
 startgroup
     animation_step 0
-    shaders kittymux-pxbar
+    shaders kittymux-panefocus kittymux-pxbar
 endgroup

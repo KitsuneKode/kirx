@@ -26,12 +26,15 @@ kitty +runpy 'import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1])
 for device in "${devices[@]}"; do
     echo "2560x1600: renderer panes shader pause_ms median_ms p95_ms"
     ./gpu "$device" 4 copy 0                 # the floor: a shader over the whole window that changes nothing
-    for gap in 0 50; do
+    for gap in 0 200; do                     # 200 ms between frames: the chip stays at the clock it has at rest
         ./gpu "$device" 4 kittymux-pxbar "$gap"
         ./gpu "$device" 4 kittymux-pxbar-cards "$gap"
     done | tee timing
+    for moment in 2 1; do                    # the frame in which the cards moved, and the one that keeps them
+        echo "moment $moment: $(CARDS_GPU_MOMENT=$moment ./gpu "$device" 4 kittymux-pxbar-cards 200)"
+    done
     awk '/Intel/ {if ($(NF-2)==0 && $(NF-3)=="kittymux-pxbar-cards" && $(NF-1)>6) bad=1;
-         if ($(NF-2)==50) {if ($(NF-3)=="kittymux-pxbar") base=$(NF-1); else if ($(NF-1)>1.5*base) bad=1}}
+         if ($(NF-2)==200) {if ($(NF-3)=="kittymux-pxbar") base=$(NF-1); else if ($(NF-1)>1.5*base) bad=1}}
          END {if (bad) {print "FAIL: Intel four-pane timing"; exit 1}}' timing
     for n in 1 8; do ./gpu "$device" "$n" kittymux-pxbar-cards 0; done
 done

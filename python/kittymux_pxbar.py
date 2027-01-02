@@ -235,6 +235,28 @@ def _laid_out(os_window_id, fb_h) -> bool:
     return viewport_for_window(os_window_id)[3] == int(fb_h)
 
 
+def shader_event(os_window_id: int) -> None:
+    """Headers, outlines or the focus changed, or the picture goes: the pane cards' shader works its kept layer out again
+    (kittymux-pxbar-cards.pipeline). kitty starts every window's layer anew when one window is larger than all before it."""
+    try:
+        from kitty.fast_data_types import fire_custom_shader_event, get_os_window_size
+        size = get_os_window_size(os_window_id) or {}
+        size = size.get("framebuffer_width", 0), size.get("framebuffer_height", 0)
+        largest = getattr(_S, "largest", (0, 0))
+        _S.largest = max(size[0], largest[0]), max(size[1], largest[1])
+        fire_custom_shader_event("kirx-cards", os_window_id if _S.largest == largest else 0)
+    except (ImportError, AttributeError):        # kitty before 0.51
+        pass
+
+
+def one_frame_per_letter() -> None:
+    try:
+        import kittymux_letter
+        kittymux_letter.install()
+    except Exception:                            # typing works without it, a frame later
+        pass
+
+
 def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     """Render and show the picture when what it shows changed. Returns True when it swapped."""
     try:
@@ -292,12 +314,16 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
     hook_exit(get_boss())
+    one_frame_per_letter()
+    chrome = pal, right, fb_h, scale, alpha, scene
+    if (w or {}).get("chrome") != chrome:
+        shader_event(os_window_id)
     get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
     inset = scene[1].margin if scene else 0
-    _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
+    _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset, "chrome": chrome,
                               "right": right, "shown": pic.shown, "total": pic.total}
     return True
 
@@ -390,6 +416,7 @@ def clear(os_window_id: int) -> None:
     try:
         from kitty.fast_data_types import get_boss, get_options, mark_os_window_dirty, wakeup_main_loop
         path, layout = configured_background(get_options())
+        shader_event(os_window_id)
         get_boss().set_background_image(path, (os_window_id,), False, layout)
         mark_os_window_dirty(os_window_id)
         wakeup_main_loop()
