@@ -138,7 +138,15 @@ board & A=$!; board & B=$!; wait "$A" "$B"
 expect 'No agent is open in this project'
 # The close key itself, then kitty's own action. No question, and a line still being typed is not lost.
 # Ideas has the focus first, as it has for a person: kitty 0.49.1 ignores `action --match` and acts on the active pane.
-closes() { rc focus-window --match title:^Ideas$; xdotool windowfocus "$WINDOW"; sleep .2; xdotool key ctrl+shift+w
+front() { # the keys of this screen go to Ideas
+    rc focus-window --match title:^Ideas$; xdotool windowfocus "$WINDOW"
+    for _ in {1..60}; do
+        if rc ls | python3 -c 'import json,sys
+sys.exit(not any(w["title"]=="Ideas" and w["is_active"] and t["is_active"] and o["is_focused"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"]))'; then return; fi
+        sleep .05
+    done; fail 'Ideas does not have the keyboard'
+}
+closes() { front; xdotool key ctrl+shift+w
     for _ in {1..40}; do [ -n "$(windows ideas)" ] || return 0; sleep .08; done; fail "the close key did not close Ideas at once: $1"; }
 WINDOW=$(xdotool search --pid "$KPID" | head -1)
 key a; rc send-text --match title:^Ideas$ 'Half a thought'; expect 'Half a thought'; closes 'while typing'
@@ -168,7 +176,7 @@ key x x x; got second '\033[200~1) One 2) Two\033[201~' 'ticked ideas as one lin
 key g; active "$CODEX" 'Go there'; got second '' 'the key that goes there was typed'
 
 step 'no key and no button held in Ideas reaches an agent'
-xdotool windowfocus "$WINDOW"; sleep .2
+front
 TICKED='\033[200~1) One 2) Two\033[201~'
 back; xdotool key Up Up; xdotool keydown Tab; expect 'Enter Put in prompt'
 xdotool keydown Return; sleep .1; xdotool keyup Tab; sleep 1.5     # Enter held, and another key let go meanwhile

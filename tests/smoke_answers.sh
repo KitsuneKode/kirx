@@ -55,12 +55,14 @@ X() { DISPLAY=$DISP xdotool "$@"; }
 K() { kitty @ --to "$SOCK" "$@"; }
 kirx() { "${E[@]}" "$HOME_DIR/bin/kirx" "$@" 2>&1; }
 for _ in $(seq 60); do W=$(X search --onlyvisible --class kmx-ans 2>/dev/null | head -1); [ -n "$W" ] && break; sleep .1; done
-X windowmove "$W" 0 0 windowsize "$W" $((${SIZE%x*} - 10)) $((${SIZE#*x} - 10)); sleep .3; X windowsize "$W" "${SIZE%x*}" "${SIZE#*x}" mousemove 5 $((${SIZE#*x} - 5)); X windowfocus "$W" 2>/dev/null
+until_() { local n=$1; shift; for _ in $(seq "$n"); do "$@" >/dev/null 2>&1 && return 0; sleep .15; done; return 1; }
+cells() { K ls | python3 -c 'import json,sys; print(*next((w["columns"], w["lines"]) for t in json.load(sys.stdin)[0]["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"]))'; }
+CELLS=$(cells); resized() { [ "$(cells)" != "$CELLS" ]; }
+X windowmove "$W" 0 0 windowsize "$W" $((${SIZE%x*} - 100)) $((${SIZE#*x} - 100)); until_ 40 resized || fail "kitty did not take another size"; X windowsize "$W" "${SIZE%x*}" "${SIZE#*x}" mousemove 5 $((${SIZE#*x} - 5)); X windowfocus "$W" 2>/dev/null
 WID=$(K ls | python3 -c 'import sys,json; print(next(w["id"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if any("claude" in " ".join(p["cmdline"]) for p in w["foreground_processes"])))')
 KEY=w$KPID.$WID
 pane() { K get-text --match "id:$WID" 2>/dev/null; }
 card() { K get-text --match cmdline:palette-kit 2>/dev/null; }
-until_() { local n=$1; shift; for _ in $(seq "$n"); do "$@" >/dev/null 2>&1 && return 0; sleep .15; done; return 1; }
 in_pane() { pane | grep -qF -- "$1"; }
 in_card() { card | grep -qF -- "$1"; }
 logged() { grep -qxF -- "$1" "$T/fake/log"; }
@@ -72,22 +74,30 @@ idle() { [ "$(field state)" != waiting ]; }
 field() { kirx answer "$KEY" --json | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['$1'] if '$1' != 'request' else d['request']['id'])"; }
 unread() { kirx inbox --json | python3 -c "import json,sys; sys.exit(0 if any('$1' in e.get('body','') and e['status']=='unread' for e in json.load(sys.stdin)['events']) else 1)"; }
 pick() { open_ || fail "the card is gone before Enter: $*"; X key Return; }          # an Enter must never reach the agent because the card had closed
+# A picture cannot be read back: only there, and only to look at it, does time stand in for what would be on screen (`see`, `pause`).
+pause() { [ -z "$SHOT" ] || sleep "$1"; }
+settled() { sleep .7; }         # the card takes no answer for its first 0.6 s (SETTLE_S). Counted from a page that is already on screen, so a slow machine only makes it longer
 see() { [ -n "$SHOT" ] && { sleep "${2:-1.3}"; return 0; }; until_ 40 in_card "$1" || fail "the card does not show: $1"; }
 snap() { [ -z "$SHOT" ] || { mkdir -p "$SHOT"; DISPLAY=$DISP import -window "$W" "$SHOT/$THEME-${SIZE%x*}-$1.png"; }; }
-away() { K focus-tab --match title:notes; sleep .4; }
+unwatched() { ! looking && { [ ! -d "$STATE/asks" ] || [ "$(cat "$STATE/asks/.looking-$KPID")" != "$WID" ]; }; }       # kitty's word, and what it tells the hooks
+away() { K focus-tab --match title:notes; until_ 40 unwatched || fail "the agent's pane is still the one in front"; }
+typed_bytes() { python3 -c 'import json,sys; sys.exit(0 if sys.argv[1].encode().decode("unicode_escape") in "".join(r[1] for r in map(json.loads, open(sys.argv[2])) if r[0]=="key") else 1)' "$1" "$T/fake/log"; }      # over all reads: one paste can arrive in several
+counted() { [ "$(pane | grep -oE '^✻ [0-9]+' | tr -dc 0-9)" -ge 20 ]; }
 about() {   # the activity page, then Tab on its first row: this agent
   K kitten --match "title:^sh$ or recent:0" "$HOME_DIR/python/modal-kit.py" activity >/dev/null 2>&1; until_ 40 open_ || fail "no card"
-  see "Fix the sync test"; [ -z "$SHOT" ] || sleep 1; X key Tab; see "Go to its pane"; }
+  see "Fix the sync test"; pause 1; X key Tab; see "Go to its pane"; }
 
 # 1. a reply goes to the prompt, and is not sent
 until_ 80 offers reply_id || fail "no reply is offered at the agent's prompt ($(kirx answer "$KEY"))"
 about; snap finished; X key Down; pick "reply"; see "Type your reply"; snap reply-empty
 X type --delay 12 "Good. Now run the linter on the changed files, fix what it finds, and tell me which rule was broken most often"; see "most often"; snap reply-typed
-X key Return; until_ 40 closed || fail "the card stayed open: $(printf 'a second try' | kirx answer "$KEY" text - --stay); $(kirx answer "$KEY" --json)"
+X keydown Return; until_ 40 in_pane "most often" || fail "the reply is not in the prompt"; sleep 1          # longer than a key takes to repeat (0.66 s): each repeat would send
+open_ || fail "the agent's pane came to the front under a held Enter"; grep -q '"sent"' "$T/fake/log" && fail "a held Enter sent the reply"
+X keyup Return; until_ 40 closed || fail "the card stayed open: $(printf 'a second try' | kirx answer "$KEY" text - --stay); $(kirx answer "$KEY" --json)"
 until_ 40 in_pane "most often" || fail "the reply is not in the prompt"
 until_ 20 looking || fail "the reply did not take you to its pane"
 grep -q '"sent"' "$T/fake/log" && fail "the reply was sent"
-grep -qF '\u001b[200~Good. Now run the linter' "$T/fake/log" || fail "the reply was not one paste"
+typed_bytes '\x1b[200~Good. Now run the linter' || fail "the reply was not one paste"
 echo "  ok   a reply from the card is in the prompt, unsent, and its pane is in front"
 away; out=$(printf 'and the docs' | kirx answer "$KEY" text -); [ $? = 3 ] && [[ $out == *"already text"* ]] || fail "a draft was mixed with other words ($out)"
 X key Return; until_ 20 grep -q '"sent"' "$T/fake/log" || fail "CONTROL: an Enter at the prompt was not seen, so nothing above proves it was not sent"
@@ -100,7 +110,7 @@ echo "  ok   a menu kirX does not know, below an old prompt, takes no words"
 
 # 2. without the hook: a menu takes a deny that names its request, and nothing else; the card offers the hook
 away; echo "ask rm -rf build" >> "$T/fake/do"; until_ 60 logged '["menu", "rm -rf build"]' || fail "no menu"
-keys=$(grep -c '"key"' "$T/fake/log"); sleep 2.5
+keys=$(grep -c '"key"' "$T/fake/log"); until_ 60 counted || fail "the counter above the menu does not run"
 until_ 40 offers menu_id || fail "no deny is offered at a menu"; menu=$(field menu_id)
 for how in "allow" "allow --request-id $menu" "deny" "deny --request-id 0123456789abcdef" "text go on"; do
   # shellcheck disable=SC2086  # two words on purpose
@@ -119,15 +129,15 @@ until_ 40 unread "rm -rf dist" || fail "the inbox has no unread event for the se
 about; see "rm -rf dist"; see "Deny"; see "Allow and deny from here" 3; snap request-no-hook; X key Down Down; pick "allow and deny from here"; see "$H/.claude/settings.json"; see "Add the hook"; snap hook
 [ "$(sha256sum < "$H/.claude/settings.json")" = "$BEFORE" ] || fail "the settings changed before the yes"
 printf '{"theme": "light"}' > "$H/.claude/settings.json"; BEFORE=$(sha256sum < "$H/.claude/settings.json")          # the agent writes it while you read
-sleep .8; pick "add the hook to a file that changed"; see "The file changed meanwhile" .9; snap hook-again
+settled; pick "add the hook to a file that changed"; see "The file changed meanwhile" .9; snap hook-again
 [ "$(sha256sum < "$H/.claude/settings.json")" = "$BEFORE" ] || fail "a yes for other words changed the settings"
-sleep .8; pick "add the hook"
+settled; pick "add the hook"
 until_ 60 grep -q "mux-ask claude" "$H/.claude/settings.json" || fail "the yes did not add the hook"
 see "No restart"; snap hook-added
 cat "$H"/.claude/settings.json.bak-* | sha256sum | grep -qF "${BEFORE%% *}" || fail "no exact backup"
 X key Escape; until_ 40 closed || fail "one Esc did not close the card"
 echo "  ok   one yes on the card adds the hook beside an exact backup"
-keys=$(grep -c '"key"' "$T/fake/log"); about; see "Deny"; sleep .7; X key Down; pick "deny on the card"
+keys=$(grep -c '"key"' "$T/fake/log"); about; see "Deny"; settled; X key Down; pick "deny on the card"
 until_ 40 in_pane "The menu took '\\x1b'" || fail "Deny on the card did not cancel the menu"
 see "Cancelled with Escape" .8; snap cancelled
 [ "$(grep -c '"key"' "$T/fake/log")" = $((keys + 1)) ] && tail -n 1 "$T/fake/log" | grep -qF "u001b" || fail "Deny on the card typed something other than one Escape"
@@ -138,7 +148,7 @@ echo "  ok   Deny on the card cancels a menu no hook holds, with one Escape"
 echo "ask npm run deploy -- --region eu-west-1" >> "$T/fake/do"; until_ 60 offers request || fail "the hook did not hold the request"
 first=$(field request)
 about; see "Run: npm run deploy -- --region eu-west-1"; see "in $H/code/web"; see "Allow"; snap request
-sleep .7; X key Down; pick "allow"; until_ 40 logged '["decision", "allow"]' || fail "Allow on the card did not reach the agent"
+settled; X key Down; pick "allow"; until_ 40 logged '["decision", "allow"]' || fail "Allow on the card did not reach the agent"
 see "Sent to Claude"; snap allowed; X key Escape; until_ 40 closed
 echo "ask git push" >> "$T/fake/do"; until_ 60 offers request || fail "the second request was not held"
 out=$(kirx answer "$KEY" allow --request-id "$first"); [ $? = 3 ] || fail "the first request's id decided the second ($out)"
@@ -146,21 +156,35 @@ kirx answer "$KEY" deny --request-id "$(field request)" | grep -q "Sent to the p
 until_ 40 logged '["decision", "deny"]' || fail "the deny did not reach the agent"
 echo "  ok   the card allows and kirx denies the exact request; an older id decides nothing"
 # a button held down on Allow while another request takes the place of the one you read: the new one is not decided by letting go
-allow_at() {        # the middle of the Allow row in this window, by where the pick is drawn, with the help line below it (pictures) or by what the footer says under the pointer (text)
-  local y b
+allow_at() {        # AT: the middle of the Allow row in this window, by its line in the card's text, or in a picture by where the pick is drawn
+  local row x y b
   if [ -n "$SHOT" ]; then
-    DISPLAY=$DISP import -window "$W" "$T/a.png"; X key Down; sleep .5; DISPLAY=$DISP import -window "$W" "$T/b.png"
+    DISPLAY=$DISP import -window "$W" "$T/a.png"; X key Down; pause .5; DISPLAY=$DISP import -window "$W" "$T/b.png"
     IFS='x+' read -r _ b _ y < <(convert "$T/a.png" "$T/b.png" -compose difference -composite -threshold 2% -format '%@' info:); AT="$((${SIZE%x*} / 2)) $((y + b * 2 / 5))"
   else
-    for y in $(seq 60 8 $((${SIZE#*x} - 60))); do X mousemove $((${SIZE%x*} * 6 / 10)) "$y"; sleep .06; in_card "permission hook" && { AT="$((${SIZE%x*} * 6 / 10)) $((y + 6))"; return; }; done
-    fail "the pointer never found the Allow row"
+    cat > "$T/place.py" <<'PY'
+from kittens.tui.handler import result_handler
+def main(args): return ""
+@result_handler(no_ui=True)
+def handle_result(args, answer, wid, boss):
+    w = next(w for w in boss.all_windows if "palette-kit" in " ".join(w.child.cmdline or w.child.argv))
+    g, title = w.geometry, w.geometry.ynum - w.screen.lines       # a title bar takes the first row
+    wide, high = (g.right - g.left) // g.xnum, (g.bottom - g.top) // g.ynum
+    return f"{g.left + (g.right - g.left) // 2} {g.top + title * high} {high}"
+PY
+    row=$(card | grep -nE '(^|[^a-z])Allow( |$)' | tail -1 | cut -d: -f1); [ -n "$row" ] || fail "the card has no Allow row"
+    read -r x y H < <(K kitten "$T/place.py"); AT="$x $((y + (row - 1) * H + H / 2))"
   fi; }
+on_allow() { in_card "permission hook"; }
+off_allow() { ! on_allow; }
+over_allow() { X mousemove $AT; until_ 40 on_allow || { [ -n "$SHOT" ] && pause .5; } || fail "the pointer is not on the Allow row"; }        # shellcheck disable=SC2086
+aside() { X mousemove ${AT% *} $((${AT#* } - ${H:-40})); until_ 40 off_allow || fail "the pointer did not leave the Allow row"; }               # the row above it. What was pressed before is taken by now: one queue
 decisions() { grep -c '"decision"' "$T/fake/log"; }
 another() { offers request && [ "$(field request)" != "$first" ]; }
 echo "ask make lint" >> "$T/fake/do"; until_ 60 offers request || fail "the request for the mouse was not held"; first=$(field request)
-about; see "Run: make lint"; allow_at; read -r mx my <<< "$AT"; X mousemove "$mx" "$my"; sleep .7; X mousedown 1; sleep .3; snap held-down
+about; see "Run: make lint"; allow_at; over_allow; settled; X mousedown 1; aside; over_allow; snap held-down          # aside and back: by then the press has been taken
 kirx answer "$KEY" deny --request-id "$first" >/dev/null; echo "ask make test" >> "$T/fake/do"; until_ 60 another || fail "no second request"; had=$(decisions)
-see "Run: make test"; sleep 1; snap held-replaced; X mouseup 1; sleep 1.2; snap let-go
+see "Run: make test"; settled; snap held-replaced; X mouseup 1; aside; snap let-go; over_allow
 [ "$(decisions)" = "$had" ] && offers request || fail "letting go of a button held since the request before decided this one"
 open_ || fail "letting go closed the card"
 one_more() { [ "$(decisions)" = $((had + 1)) ]; }
