@@ -112,12 +112,11 @@ class Surface(_Owned):
     mark_dirty = flush
 
     def write_to_png(self, out) -> None:
-        room = min(32_000_000, 4 * self._w * self._h + self._h + 4096)
-        buf = ct.create_string_buffer(room)
-        n = _lib.encode(self._pixels, self._w, self._h, buf, room)
-        if not n:
-            raise PaintError("the picture could not be packed")
-        out.write(buf[:n])
+        try:
+            png = kittymux_sharedlib.encode_png(_lib.encode, self._pixels, self._w, self._h)
+        except ValueError:
+            raise PaintError("the picture could not be packed") from None
+        out.write(png)
 
 
 def surface(w: int, h: int) -> Surface:

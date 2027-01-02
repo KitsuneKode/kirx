@@ -20,6 +20,15 @@ from pictures import read_png  # noqa: E402
 
 @unittest.skipUnless(cards and cards.available(), "no painter, or no encoder")
 class EncodedPicture(unittest.TestCase):
+    def test_rust_writer_starts_small_even_for_a_large_surface(self):
+        if dp.PAINTER != "rust":
+            self.skipTest("Rust writer only")
+        import io
+        surface = dp.Surface(1024, 512)
+        with patch.object(ctypes, "create_string_buffer", wraps=ctypes.create_string_buffer) as allocate:
+            surface.write_to_png(io.BytesIO())
+        self.assertLessEqual(max(call.args[0] for call in allocate.call_args_list), 256 << 10)
+
     def test_small_pictures_share_the_bounded_encoder_and_keep_a_fallback(self):
         import kittymux_cardpx as cp
         import kittymux_askpx as ask
