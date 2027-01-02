@@ -154,7 +154,8 @@ def nobody():
                 with open(f"{PROC}/{pid}/cmdline", "rb") as f:
                     if pid != os.getpid() and kittymux_agents.agent_in(f.read().decode(errors="replace").rstrip("\0").split("\0")):
                         return "an agent started this. An agent cannot allow its own request"
-                parent = _tty(pid, parent=True)
+                # A card is a copy of a waiting program that may have ended since; it knows the kitty it belongs to (kittymux_warm._card).
+                parent = os.getppid() if pid == os.getpid() else _tty(pid, parent=True)
                 try:
                     kitty = os.path.basename(os.readlink(f"{PROC}/{parent}/exe")).removesuffix(" (deleted)") in ("kitty", ".kitty-wrapped")
                 except OSError:

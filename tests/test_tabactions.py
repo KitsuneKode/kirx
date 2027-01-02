@@ -16,6 +16,9 @@ class Win:
 
 
 class Tab(list):
+    def tab_manager_ref(self):
+        return None  # no undo storage in this fixture
+
     def __init__(self, tid, wins):
         super().__init__(Win(w) for w in wins)
         self.id = tid
@@ -45,7 +48,7 @@ class TabActionsTest(unittest.TestCase):
     """The right-click card's actions (2026-11-20: on the rail a right-click only peeked; mouse users had no rename, split,
     mute or close)."""
 
-    def test_only_the_four_actions_do_anything(self):
+    def test_unknown_actions_do_nothing(self):
         boss = Boss([Tab(3, [30])])
         self.assertFalse(A.run(boss, "explode", 3))
         self.assertEqual(boss.calls, [])
@@ -65,9 +68,9 @@ class TabActionsTest(unittest.TestCase):
 
     def test_close_uses_the_close_cross_rule(self):
         boss = Boss([Tab(4, [40])])
-        with patch("kittymux_pxbar.close_tab") as close:
+        with patch("kittymux_ask.ask_close") as close:
             self.assertTrue(A.run(boss, "close", 4))
-        close.assert_called_once_with(boss, 4, again="right-click it and choose Close")
+        close.assert_called_once_with(boss, [4], again="right-click it and choose Close", menu=True)
 
     def test_mute_mutes_the_whole_tab_then_unmutes_it(self):
         boss = Boss([Tab(3, [30, 31])])
@@ -111,6 +114,25 @@ class CardOverItsOwnTabTest(unittest.TestCase):
         A.run(boss, "rename", 5)
         self.assertEqual([c for c in boss.calls if c[0] == "combine"],
                          [("combine", "launch --location=vsplit --cwd=current", 51), ("combine", "set_tab_title", 51)])
+
+
+class PaneMenuClose(unittest.TestCase):
+    def test_close_keeps_the_clicked_pane_even_with_a_different_tab_active(self):
+        from unittest.mock import Mock
+        tab = Tab(2, [3, 4])
+        boss = Boss([Tab(1, [1]), tab])
+        boss.run_kitten_with_metadata = Mock()
+        tab[1].tabref = lambda: tab
+        args = ["--row-pane", "4", "--row-window", "1"]
+        action = {"tab": 2, "do": "close"}
+        A.run_menu(boss, action, args, 1)
+        self.assertIs(boss.run_kitten_with_metadata.call_args.kwargs["window"], tab[1])
+        self.assertEqual(boss.run_kitten_with_metadata.call_args.kwargs["args"][0], "window")
+        tab.os_window_id = 2
+        A.run_menu(boss, action, args, 1)
+        del boss.window_id_map[4]
+        A.run_menu(boss, action, args, 1)
+        boss.run_kitten_with_metadata.assert_called_once()
 
 
 if __name__ == "__main__":

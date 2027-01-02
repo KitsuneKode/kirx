@@ -18,7 +18,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-upgrade.XXXXXX")
 CFG=$T/cfg STATE=$T/state TREE=$T/tree SOCK=unix:$T/sock
 mkdir -p "$CFG" "$STATE" "$TREE" "$T/new" && chmod 700 "$STATE"
 XPID="" KPID=""
-cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
+# shellcheck source=tests/others.sh
+source "$HOME_DIR/tests/others.sh"
+others_before
+cleanup() {
+  local status=$?
+  if [ -n "$KPID" ]; then stop_test_kitty "$KPID" || status=1; fi
+  [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+  rm -rf "$T"
+  others_same || status=1
+  exit "$status"
+}
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; grep -E "tab_bar|Traceback|Error" "$T/kitty.log" 2>/dev/null | sed 's/^/  | /' | tail -8; exit 1; }
 
@@ -37,9 +47,10 @@ printf 'allow_remote_control socket-only\ninclude %s/kittymux.conf\nwatcher %s/p
   "$TREE" "$TREE" "$TREE" > "$CFG/kitty.conf"
 printf 'new_tab api\nlaunch\nnew_tab claude\nlaunch bash -c %s\nnew_tab notes\nlaunch\nfocus_tab 0\n' "'exec -a claude sleep 300'" > "$T/session.kitty"
 
-for n in $(seq 121 150); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
-Xvfb "$DISP" -screen 0 1300x820x24 >/dev/null 2>&1 & XPID=$!
-sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
+bash "$HOME_DIR/tests/xvfb.sh" -screen 0 1300x820x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep .1; done
+[ -s "$T/display" ] || { echo "SKIP: Xvfb would not start"; exit 0; }
+DISP=:$(cat "$T/display")
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
   KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_SOCKET_DIRS=$T KITTYMUX_NOTIFY=0 \
   kitty -o linux_display_server=x11 --class kmx-upgrade --listen-on "$SOCK" --session "$T/session.kitty" >"$T/kitty.log" 2>&1 & KPID=$!

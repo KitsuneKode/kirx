@@ -137,6 +137,10 @@ sleep .2; kill -9 "$HOLD"; wait "$HOLD" 2>/dev/null || true
 board & A=$!; board & B=$!; wait "$A" "$B"
 [ "$(windows ideas | wc -w)" = 1 ] || fail "panels: $(windows ideas)"
 expect 'No agent is open in this project'
+rc action --match title:^Ideas$ close_window; for _ in {1..40}; do [ -n "$(windows ideas)" ] || break; sleep .08; done
+[ -z "$(windows ideas)" ] || fail 'the panel did not close'
+board && [ "$(windows ideas | wc -w)" = 1 ] || fail 'Ideas did not open again while undo close still keeps the closed panel'
+expect 'No agent is open in this project'
 CLAUDE=$(agent claude first project 'Review the checkout flow'); CODEX=$(agent codex second project 'Fix tests')
 agent claude foreign other Elsewhere >/dev/null
 # The title is beside the action or under it, by the font's width. Unit tests pin both; BOARD_FONT=7 gives the wide one.

@@ -39,7 +39,9 @@ A setting held by an environment variable says so and cannot be changed in the c
 | `notify`, `notify-done`, `bell`, `notify-private` | See [Notifications and inbox](/docs/users/notifications-and-inbox). | On, on, on, off |
 | `sudo`, `loginprompt`, `pkgprompt` | A notification when a plain terminal waits for a password or a yes. | On |
 | `rex-links` | Open localhost web links in remote Rex panes through a local forward. | On |
-| `autosave`, `journal`, `changes`, `closeguard`, `socketlink` | Safety: saved layouts, the session record, what an agent changed, a question before a busy agent closes, a link for old scripts. | On |
+| `autosave`, `journal`, `changes`, `socketlink` | Safety: saved layouts, the session record, what an agent changed, a link for old scripts. | On |
+| `closeguard` | **Ask before closing.** Automatic asks when an agent is working or needs you, when a program is running, and when a run or a command finished that you have not seen. Always asks every time. Never leaves it to kitty's own setting. | Automatic |
+| `undo-close` | **Undo close.** How long a closed tab or pane keeps running, out of sight, so that it can come back: `30s`, `1m`, `5m` or `off`. | 30 seconds |
 | `attention`, `resume-auto`, `relay`, `usage-live`, `trail`, `rex-persist`, `rex-autoreattach` | Opt-in. Each says in one sentence what it does. | Off |
 
 kirX had more looks to choose from before. Now it has one, so `hue`, `collide`, `folder`, `motion`, `deckpx`, `pxcover`, `pxcard`, `card-padding`, `sheet` and `hover` do nothing. The commands still answer and say what took their place. Your old settings files stay where they are.
@@ -52,7 +54,7 @@ New installations request pane cards automatically on the left sidebar. They nee
 
 Click a header to focus its pane. Double-click to zoom or restore it in the splits layout. Drag the header to move the pane.
 
-When there’s room, the focused header has five buttons. From left to right they split right, split below, float the pane, zoom and close. Release outside a button to cancel. If the close guard asks about a busy agent, click Close again to confirm.
+When there’s room, the focused header has five buttons. From left to right they split right, split below, float the pane, zoom and close. Release outside a button to cancel. If it asks first, click **Close** in the card.
 
 A stronger outline shows which pane has focus. Its colour comes from your foreground. To use your theme’s active border instead, run `kirx settings on card-focus-color`. The colour can brighten or darken for contrast.
 
