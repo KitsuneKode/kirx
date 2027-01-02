@@ -224,6 +224,24 @@ def typing(pane):
     return f"{statistics.median(took):.1f} ms (95 %: {sorted(took)[37]:.1f})"
 
 
+def rhythm(pane):
+    """The same for somebody who types a key each 80 ms and does not wait."""
+    keys, typed, seen = "abcdefghijklmnopqrstuvwxyz", {}, {}
+    start, pane.said = time.monotonic(), ""
+    while len(seen) < len(keys) and time.monotonic() < start + 20:
+        if len(typed) < len(keys) and time.monotonic() >= start + len(typed) * .08:
+            key = keys[len(typed)]
+            typed[key] = time.monotonic()
+            pane.type(key)
+        pane.said = ""
+        pane.read(.01)
+        seen.update({key: time.monotonic() for key in pane.said if key in typed and key not in seen})
+    took = sorted((seen[key] - typed[key]) * 1000 for key in seen)
+    if len(took) < len(keys):
+        fail("keys were lost", sorted(seen))
+    return f"{statistics.median(took):.0f} ms (the slowest: {took[-1]:.0f})"
+
+
 def measure(ms, passed, S):
     shutil.copy(LAB + "/there/program.sh", os.path.expanduser("~/program.sh"))
     sh("rex", "new", "near", "--timeout", "40s", "--json", "--shell", "none", "--", "sh", os.path.expanduser("~/program.sh"), check=True)
@@ -232,9 +250,10 @@ def measure(ms, passed, S):
     start = time.monotonic()
     sh("rex", "-S", HOST, "ls", check=True)
     print(f"  Rex's own way, `rex -S ssh:// ls`: {time.monotonic() - start:.2f} s, every time")
-    first = Pane("attach", "-S", HOST, "lab")
+    start, first = time.monotonic(), Pane("attach", "-S", HOST, "lab")
     first.see("Connecting to studio")
-    print(f"  the first pane, {ms} ms away: {first.see('prompt>', 40):.2f} s after its first words")
+    first.see("prompt>", 40)
+    print(f"  the first pane, {ms} ms away: {time.monotonic() - start:.2f} s")
     block = next(iter(S.rows(HOST)["blocks"]))
     times = []
     for _ in range(3):
@@ -243,6 +262,26 @@ def measure(ms, passed, S):
         times.append(time.monotonic() - start)
         os.kill(pane.pid, signal.SIGTERM)
     print(f"  one more pane: {statistics.median(times):.2f} s")
+    print(f"  a key: {typing(first)}. One each 80 ms: {rhythm(first)}")
+    keep = [int(p.split("/")[2]) for p in glob.glob("/proc/[0-9]*/cmdline")
+            if (line := open(p, "rb").read()) and (b"rexkeep" in line or b"kirx-rex/" in line and b".ssh" in line)]
+
+    def cpu():
+        return sum(sum(map(int, open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[11:13])) for p in keep) * 10
+    memory = {open(f"/proc/{p}/comm").read().strip(): int(re.search(r"Pss:\s+(\d+)", open(f"/proc/{p}/smaps_rollup").read())[1]) / 1024 for p in keep}
+    print("  the link:", ", ".join(f"{n} {m:.1f} MB" for n, m in memory.items()))
+    if ms <= 100:
+        before, sent = cpu(), passed[0]
+        time.sleep(30)
+        print(f"  30 idle seconds: {cpu() - before} ms of CPU, {passed[0] - sent} bytes")
+    for words, advance in (("the next day", False), ("opened in advance", True)):
+        S.let_go(HOST)
+        if advance:
+            S.open_link(HOST, early=True)
+            until("the list", lambda: S.rows(HOST).get("views"))
+        start, pane = time.monotonic(), Pane("attach", "-S", HOST, "lab")
+        pane.see("prompt>", 40)
+        print(f"  the first pane, {words}: {time.monotonic() - start:.2f} s")
     import kittymux_rexclient as RC
     session, times = S.rows(HOST)["blocks"][block], []
     for _ in range(3):                                  # what `kirx rex new-tab` does before its tab is there
@@ -252,16 +291,6 @@ def measure(ms, passed, S):
         control.ws.close()
         times.append(time.monotonic() - start)
     print(f"  a new tab there, until it exists: {statistics.median(times):.2f} s")
-    print(f"  a key: {typing(first)}")
-    keep = [int(p.split("/")[2]) for p in glob.glob("/proc/[0-9]*/cmdline")
-            if (line := open(p, "rb").read()) and (b"rexkeep" in line or b"kirx-rex/" in line and b".ssh" in line)]
-
-    def cpu():
-        return sum(sum(map(int, open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[11:13])) for p in keep) * 10
-    memory = {open(f"/proc/{p}/comm").read().strip(): int(re.search(r"Pss:\s+(\d+)", open(f"/proc/{p}/smaps_rollup").read())[1]) / 1024 for p in keep}
-    before, sent = cpu(), passed[0]
-    time.sleep(30)
-    print(f"  the link: {', '.join(f'{n} {m:.1f} MB' for n, m in memory.items())}. 30 idle seconds: {cpu() - before} ms of CPU, {passed[0] - sent} bytes")
     S.let_go(HOST)
 
 
