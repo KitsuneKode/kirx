@@ -352,6 +352,27 @@ class ServerTests(unittest.TestCase):
             variables["kirx_exit"] = "7"
             self.assertEqual(self.call("wait_exit", key=KEY), {"key": KEY, "timed_out": False, "exit_status": 7})
 
+    def test_wait_detects_two_transitions_in_one_timestamp(self):
+        second = int(time.time())
+        def publish(state, elapsed):
+            mcp.snap.publish(str(self.root), 1234, [dict(AGENT, state=state)], second + elapsed)
+            return self.call("tabs")["agents"][0]
+
+        working = publish("working", .01)
+        done = publish("done", .04)
+        self.assertEqual(working["since"], done["since"])
+        cursor = {"revision": working["revision"]} if "revision" in working else {"since": working["since"]}
+        self.assertFalse(self.call("wait_state", key=KEY, timeout=0, **cursor)["timed_out"])
+        self.assertGreater(done["revision"], working["revision"])
+        self.assertEqual(publish("done", .05)["revision"], done["revision"])
+        self.assertTrue(self.call("wait_state", key=KEY, revision=done["revision"], timeout=0)["timed_out"])
+        working_again = publish("working", .045)
+        result = self.call("wait_state", key=KEY, revision=working["revision"], timeout=0)
+        self.assertFalse(result["timed_out"])
+        self.assertGreater(result["agent"]["revision"], done["revision"])
+        self.assertEqual(working_again, result["agent"])
+        self.refused("wait_state", key=KEY, revision=True, timeout=0)
+
     def test_wait_state_and_since(self):
         self.assertFalse(self.call("wait_state", key=KEY, states=["waiting"])["timed_out"])
         self.assertFalse(self.call("wait_state", key=KEY, since=41)["timed_out"])

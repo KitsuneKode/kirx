@@ -23,7 +23,7 @@ NAME = "agents.json"
 RANK = ("limited", "waiting", "error", "working", "done", "idle")
 COUNTS = ("working", "waiting", "done", "idle", "limited", "error")
 _AGENT = re.compile(r"[a-z][a-z0-9-]{0,30}")
-_FIELDS = ("key", "kitty_pid", "window_id", "agent", "brand", "source", "state", "since",
+_FIELDS = ("key", "kitty_pid", "window_id", "agent", "brand", "source", "state", "since", "revision",
            "title", "tab_title", "cwd", "project", "session", "question", "progress",
            "limit_reset", "error", "action", "muted", "account", "reply_id", "menu_id", "menu_fp", "published_at")
 HEARTBEAT_S = 10.0     # a kitty with rows rewrites at least this often, so its rows' published_at stays fresh
@@ -148,6 +148,7 @@ def _row(kitty_pid: int, spec: dict, home: str) -> dict | None:
         "source": "agent",
         "state": state,
         "since": None,
+        "revision": None,
         "title": title,
         "tab_title": _text(spec.get("tab_title") or "", 80),
         "cwd": cwd,
@@ -209,8 +210,14 @@ def _keep(row: dict, kitty_pid: int, alive, now: float | None = None) -> bool:
 
 
 def _apply_since(row: dict, previous: dict, now: float) -> None:
-    old = previous.get(row["key"])
-    since = old.get("since") if isinstance(old, dict) and old.get("state") == row["state"] else None
+    old = previous.get(row["key"], {})
+    same = old.get("state") == row["state"]
+    revision = old.get("revision")
+    if type(revision) is not int or revision < 1:
+        # Start a new series for a reappearing pane or an older publisher.
+        revision = max(1, int(now * 1_000_000))
+    row["revision"] = revision if same else revision + 1
+    since = old.get("since") if same else None
     if isinstance(since, (int, float)) and not isinstance(since, bool):
         row["since"] = since
     else:

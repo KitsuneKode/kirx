@@ -81,11 +81,11 @@ Use `kirx_tabs` to find a pane key such as `w1234.7`. You can use the tools alon
 
 | Tool | Arguments and result |
 | --- | --- |
-| `kirx_tabs` | Returns up to 100 tabs with pane `keys` and 100 live agent rows, including `state` and `since`. |
+| `kirx_tabs` | Returns up to 100 tabs with pane `keys` and 100 live agent rows, including `state`, `revision` and `since`. |
 | `kirx_inbox` | Returns unread `events` in snapshot order. The default `limit` is 20 and the cap is 50. A hook event carries a public `hook_id` in the snapshot. MCP offers a `request_id` only for that same live request and keeps private bodies empty. `decisions` says how: allow and deny when a hook holds it, deny alone when it is a menu on screen. |
 | `kirx_read_pane` | Give a `key`. Returns the tail of the visible screen as `text`. The default `max_lines` is 60. The caps are 200 lines and 32,768 characters. |
 | `kirx_wait_exit` | Give the `key` from `kirx open --json` and an optional timeout (10 seconds by default, up to 30). Read `exit_status` when `timed_out` is false. A closed pane has no retained status. |
-| `kirx_wait_state` | Give a `key` and a list of `states`, a previous `since` timestamp, or both. Returns when any state matches or the timestamp changes. Choose from `working`, `waiting`, `done`, `error`, `limited` and `idle`. The `timeout` defaults to 10 seconds and stops at 30. Check `timed_out` before acting. Other calls can continue during a wait. Cancel it with `notifications/cancelled` and the original `requestId`. |
+| `kirx_wait_state` | Give a `key` and the last `revision` from that pane. The number rises whenever its published state changes, even twice within a tenth of a second. You can also supply a list of `states` or the older rounded `since` timestamp. The wait ends when any condition matches. Choose from `working`, `waiting`, `done`, `error`, `limited` and `idle`. The `timeout` defaults to 10 seconds and stops at 30. Check `timed_out` before acting. Other calls can continue during a wait. Cancel it with `notifications/cancelled` and the original `requestId`. |
 
 ### Confirm a permission decision
 

@@ -117,7 +117,7 @@ def agents(root):
         stamp = row.get("published_at", 0)
         if (type(pid) is int and type(wid) is int and row.get("key") == f"w{pid}.{wid}"
                 and type(stamp) in (int, float) and abs(now - stamp) <= snap.STALE_S and snap._alive(pid)):
-            yield fields(row, "key kitty_pid window_id agent state since title muted")
+            yield fields(row, "key kitty_pid window_id agent state since revision title muted")
 
 
 def live_tabs(root):
@@ -217,13 +217,15 @@ def screen(key, max_lines=60):
     return {"key": key, "text": "\n".join(lines[-min(max_lines, 200):])[-MAX_TEXT:]}
 
 
-def wait_state(root, key, states=(), since=None, timeout=10, *, cancelled=None):
-    if not states and since is None:
-        raise Unavailable("Supply states or a since timestamp.")
+def wait_state(root, key, states=(), since=None, timeout=10, *, revision=None, cancelled=None):
+    if not states and since is None and revision is None:
+        raise Unavailable("Supply states, a revision or a since timestamp.")
     deadline = time.monotonic() + min(timeout, 30)
     while True:
         row = next((r for r in agents(root) if r["key"] == key), None)
-        if row and (row.get("state") in states or (since is not None and "since" in row and row["since"] != since)):
+        if row and (row.get("state") in states
+                    or (revision is not None and type(row.get("revision")) is int and row["revision"] > revision)
+                    or (since is not None and "since" in row and row["since"] != since)):
             return {"agent": row, "timed_out": False}
         if not wait_tick(deadline, cancelled):
             return {"agent": row, "timed_out": True}
@@ -310,9 +312,9 @@ TOOLS = {
                        {"key": KEY, "max_lines": {"type": "integer", "minimum": 1, "maximum": 200, "default": 60}}, ["key"]),
     "kirx_wait_exit": (wait_exit, "Wait for the program in a kirx open pane to exit.",
                        {"key": KEY, "timeout": {"type": "number", "minimum": 0, "maximum": 30, "default": 10}}, ["key"]),
-    "kirx_wait_state": (wait_state, "Wait for any listed state or a change from the supplied since timestamp.",
+    "kirx_wait_state": (wait_state, "Wait for any listed state, a newer revision or a change from the supplied since timestamp.",
                         {"key": KEY, "states": {"type": "array", "items": {"type": "string", "enum": list(STATES)}},
-                         "since": {"type": "number"}, "timeout": {"type": "number", "minimum": 0, "maximum": 30, "default": 10}},
+                         "revision": {"type": "integer", "minimum": 0}, "since": {"type": "number"}, "timeout": {"type": "number", "minimum": 0, "maximum": 30, "default": 10}},
                         ["key"]),
     "kirx_answer": (decide, "Requires local human confirmation for every decision. Supply the event's request_id and one of its decisions. Without a permission hook only deny is possible. Never retry.",
                     {"key": KEY, "decision": {"type": "string", "enum": ["allow", "deny"]},
