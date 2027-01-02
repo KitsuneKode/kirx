@@ -20,7 +20,7 @@ import kittymux_ui as U  # noqa: E402
 
 try:
     import kittymux_cardpx as CP  # noqa: E402
-    from test_barpx import decode_png
+    from pictures import decode_png
 except (ImportError, ValueError):
     CP = None
 

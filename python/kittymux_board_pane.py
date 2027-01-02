@@ -7,7 +7,7 @@ from contextlib import suppress
 from pathlib import Path
 
 import kittymux_place
-from kittymux_board import AGENTS, Ideas, Snapshot, Target, cells, draw, image, location, project, recovered, selection
+from kittymux_board import AGENTS, Ideas, Snapshot, Target, cells, image, location, picture, project, recovered, selection
 
 CHECKLIST = 0x008 | 0x080 | 0x100 | 0x200 | 0x400 | 0x800  # closed after writing, moved in, created, deleted, itself deleted or moved
 
@@ -215,18 +215,12 @@ def run():
                 return
             self.last = signature
             out = "\033[?2026h\033[H\033_Ga=d,d=A,q=2;\033\\\033[2J"
-            self.pixels = False
-            if pictures:
-                try:
-                    import kittymux_cardpx as card
-                    scale = card.scale_for(size.cell_height)
-                    if size.width >= 260*scale and size.height >= 240*scale:
-                        png, self.hits = draw(view, size.width, size.height, scale, self.pal)
-                        out += "".join(image(png))
-                        self.pixels = True
-                except (ImportError, ValueError):
-                    pass
-            if not self.pixels:
+            drawn = picture(view, size, self.pal) if pictures else None
+            self.pixels = bool(drawn)
+            if drawn:
+                png, self.hits = drawn
+                out += "".join(image(png))
+            else:
                 text, self.hits = cells(view, size.cols, size.rows, wcswidth)
                 out += text
             self.write(out + "\033[?2026l")

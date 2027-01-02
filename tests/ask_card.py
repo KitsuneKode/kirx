@@ -64,6 +64,20 @@ def watched(act, quiet=.3):
     return [p for t, p in seen if t < at], [p for t, p in seen if t >= at], at
 
 
+def leaving(name, act):
+    """Every picture from `act` until the pane has the keyboard again and looks as it did, and stays so. On a busy machine the closing swap
+    comes long after the key, and after swaps that change nothing: waiting for a silence of a quarter second was once too short."""
+    frames.unlink(missing_ok=True), frames.touch()
+    record.touch()
+    at = act()
+    until(f"{name}: the focus did not come back", lambda: active() == wid)
+    after = lambda: [p for t, p in swaps() if t >= at]                                   # noqa: E731
+    until(f"{name}: something stayed on the pane", lambda: (seen := after()) and not box(seen[-1].crop(where), rest.crop(where)))
+    settle(.25)
+    record.unlink(missing_ok=True)
+    return after()
+
+
 def strip(label, pictures, bounds):
     """One crop per swap, including the last settled frame before input."""
     l, t, r, b = bounds
@@ -119,17 +133,19 @@ print(f"ok  one finished picture over the live pane ({len(during)} swaps)")
 # every way to say no leaves the tab, gives the keyboard back and takes the card off without a trace
 for name, act in (("n", lambda: key("n")), ("Escape", lambda: key("Escape")), ("ctrl+c", lambda: key("ctrl+c")),
                   ("click Cancel", lambda: (move(*button(where, "no")), click())[1]), ("click outside", lambda: click())):
-    until("the question is not open", lambda: active() != wid)
-    _, after, _ = watched(act, .25)
+    after = leaving(name, act)
     if name == "Escape":
         strip("close", [shown, *after], where)
-        assert all(same(p, shown) or same(p, rest) for p in after), "flash on Escape"
-    until(f"{name}: the focus did not come back", lambda: active() == wid)
+    if "click" not in name:                                       # a click also lights its button
+        assert all(same(p, shown) or same(p, rest) for p in after), f"flash on {name}"
+    assert not box(after[-1].crop(where), rest.crop(where)), f"{name}: the question came back"
     assert tab in tabs(), f"{name} closed the tab"
     move(*REST)
-    settle(.15)
-    assert after and same(after[-1], rest) or not box(after[-1].crop(where), rest.crop(where)), f"{name}: something stayed on the pane"
+    frames.unlink(missing_ok=True), frames.touch()
+    record.touch()
     key("F8")
+    until("the question did not come back as it was", lambda: active() != wid and (seen := list(swaps())) and same(seen[-1][1], shown))
+    record.unlink(missing_ok=True)
 print("ok  n, Escape, ctrl+c, Cancel and a click outside keep the tab")
 
 # hover, arrows, other keys: nothing is decided
@@ -263,17 +279,24 @@ move(*REST)
 wid, tab = new_tab()
 
 # the menu lies over the strip where the sidebar hides the pane headers' pixels: closing it must never show them, not for one frame
+last = lambda: (seen := list(swaps())) and seen[-1][1]                                # noqa: E731
 for turn in range(8):
     frames.unlink(missing_ok=True), frames.touch()
-    move(*middle())
-    settle(.15)
     record.touch()
-    drawn(lambda: click(3), .15)
-    at = drawn(lambda: key("Escape"), .2)
+    move(*middle())
+    until("the row did not answer the pointer", last)
+    settle(.15)
+    row = last()
+    click(3)
+    until("the menu did not open", lambda: box(row, last()))
+    settle(.15)
+    menu, at = last(), key("Escape")
+    until("the menu did not close", lambda: box(menu, last()))                       # a busy machine shows the same picture again first
+    settle(.25)
     record.unlink()
     seen = list(swaps())
-    menu, closed = [p for t, p in seen if t < at][-1], seen[-1][1]
-    assert box(menu, closed), "the menu did not close"
+    closed = seen[-1][1]
+    assert not box(row, closed), f"closing the menu left something (turn {turn}), at {box(row, closed)}"
     wrong = [p for t, p in seen if t >= at and not same(p, menu) and not same(p, closed)]
     if wrong:
         wrong[0].convert("RGB").save(out / f"{theme}-menu-close-wrong.png")

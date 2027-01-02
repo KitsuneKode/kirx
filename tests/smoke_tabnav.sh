@@ -5,11 +5,11 @@
 #   bash tests/smoke_tabnav.sh                        # expect: PASS
 #   SMOKE_TABNAV_CONTROL=1 bash tests/smoke_tabnav.sh # control, kitty's own next_tab (the maps left out): expect FAIL
 # Its own Xvfb, kitty, socket and state dir; it ends by checking that no other kitty was touched. Needs Xvfb, xdotool, kitty, git,
-# python3 with cairo/pango/rsvg (gi); else SKIP.
+# python3 and a painter (cairo with pango and rsvg, or native/paint built); else SKIP.
 set -u
 HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in Xvfb xdotool kitty git python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
-python3 -c "import cairo, gi; gi.require_version('Pango', '1.0'); gi.require_version('Rsvg', '2.0')" 2>/dev/null || { echo "SKIP: cairo/pango/rsvg not installed"; exit 0; }
+PYTHONPATH=$HOME_DIR/python python3 -c "import kittymux_paint" 2>/dev/null || { echo "SKIP: no painter: neither cairo, pango and rsvg nor kirX's own library"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-tabnav.XXXXXX"); CFG=$T/cfg STATE=$T/state SOCK=unix:$T/sock
 mkdir -p "$CFG" "$STATE" "$T/apple" "$T/berry" && chmod 700 "$STATE"
 for r in apple berry; do git -C "$T/$r" init -q && git -C "$T/$r" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m init; done

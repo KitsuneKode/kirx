@@ -21,7 +21,7 @@ def shaders(root):
             lines = layout.gated_conf(version, state, slangc=True).splitlines()
             files = next(line for line in lines if line.startswith("custom_shaders ")).split()[1:]
             if name not in {Path(f).stem for f in files}:
-                sys.exit(f"{root} would not load {name}: is native/cards-encode built there?")
+                sys.exit(f"{root} would not load {name}: is its native/paint (or native/cards-encode) built?")
             pipeline = slang.merge_pipelines([slang.parse_pipeline(f) for f in files])
             vert, frag, _ = slang.build_custom_shader_pipeline_glsl(pipeline, cache_dir=str(Path.cwd() / "cache"))
         Path(name + ".vert").write_text(vert)
@@ -44,7 +44,6 @@ def images(root):
     import kittymux_atlas as atlas
     import kittymux_theme as theme
     import kittymux_paint as paint
-    from kittymux_paint import cairo
 
     w, h, side, scale = 2560, 1600, 320, 4 / 3
     pal = theme.from_colors(dict(background=0x0D1117, foreground=0xE6EDF3, color4=0x4C9DF3))
@@ -58,8 +57,8 @@ def images(root):
             rect = cards.card((x, y, x + dx, y + dy), bounds, scale)
             panes.append((i + 1, rect, i == 0, "Claude Code", "~/code/web", "claude"))
         packing = atlas.plan(side, h, w, scale, scale, count)
-        sf = cairo.ImageSurface(cairo.FORMAT_ARGB32, side, h)
-        cr = cairo.Context(sf)
+        sf = paint.Surface(side, h)
+        cr = paint.Canvas(sf)
         cr.set_source_rgba(*paint.rgb(pal.bar))
         cr.paint()
         data = cards.encode(sf, (scale, packing, panes, pal.bg, 1.0, w, None), pal, paint.Resources(), h, scale, {})

@@ -6,21 +6,13 @@ cd "$(dirname "$0")/.."
 for dep in Xvfb xdotool xprop git import compare python3 gcc cargo slangc; do
     command -v "$dep" >/dev/null || { echo "SKIP: $dep not installed"; exit 0; }
 done
-cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml
-others() {
-    for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do
-        if [[ -S $s ]]; then
-            timeout 3 kitty @ --to "unix:$s" ls | python3 -c 'import sys,json; print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))'
-        fi
-    done
-}
-before=$(others)
+cargo build --locked --release --manifest-path native/paint/Cargo.toml
+. tests/others.sh; others_before
 out=${1:-$(mktemp -d)}
 frames=$(mktemp)
 tripwire() {
     rm -f "$frames" "$out/record-frames"
-    [[ $(others) == "$before" ]] || { echo 'FAIL: other kitty window counts changed'; exit 1; }
-    echo 'ok  other kitty window counts unchanged'
+    others_same || exit 1
 }
 trap tripwire EXIT
 export KMX_ABOVE=$PWD/tests/fuzz_ui.py KMX_ABOVE_FRAMES=$frames

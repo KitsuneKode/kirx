@@ -1,6 +1,5 @@
 """Lossless sidebar and metadata pixels consumed by the cards shader."""
 import ctypes
-import io
 import os
 import sys
 import unittest
@@ -16,14 +15,15 @@ try:
     import kittymux_theme as th
 except (ImportError, ValueError):
     cards = None
+from pictures import read_png  # noqa: E402
 
 
-@unittest.skipUnless(cards and cards.available(), "cairo or the encoder is missing")
+@unittest.skipUnless(cards and cards.available(), "no painter, or no encoder")
 class EncodedPicture(unittest.TestCase):
     def test_exact_atlas_and_antialiasing_after_png_decode(self):
         # Include all 256 alpha values and more than a palette's worth of colours.
         width, height = 320, 720
-        side = dp.cairo.ImageSurface(dp.cairo.FORMAT_ARGB32, width, height)
+        side = dp.Surface(width, height)
         side.get_data()[width * 40:width * 40 + 2048] = bytes(
             v for a in (False, True) for n in range(256)
             for v in (0, n // 2, n, n if a else 255))
@@ -41,7 +41,7 @@ class EncodedPicture(unittest.TestCase):
                 pal = th.from_colors({"background": bg, "foreground": fg})
                 scene = (4 / 3, plan(width, height, 1280, 4/3, 4/3, 2), panes, bg, opacity, 1280, None)
                 png = cards.encode(side, scene, pal, dp.Resources(), height, 4 / 3, {})
-                image = dp.cairo.ImageSurface.create_from_png(io.BytesIO(png))
+                image = read_png(png)
                 decoded = bytes(image.get_data())
                 for y in range(height):
                     row = slice(y * width * 4, (y + 1) * width * 4)
@@ -51,11 +51,11 @@ class EncodedPicture(unittest.TestCase):
         pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
         panes = [(1, (240, 0, 420, 300), False, "Shell", "", ""),
                  (2, (240, 300, 420, 600), True, "Shell", "", "")]
-        side = dp.cairo.ImageSurface(dp.cairo.FORMAT_ARGB32, 240, 600)
+        side = dp.Surface(240, 600)
         hits = {}
         png = cards.encode(side, (1, plan(240, 600, 420, 1, 1, 2), panes, pal.bg, .85, 420, None), pal, dp.Resources(), 600, 1, hits)
         self.assertFalse(hits[2][2])
-        image = dp.cairo.ImageSurface.create_from_png(io.BytesIO(png))
+        image = read_png(png)
         # Blue carries the active index, green flags a header with no buttons.
         b, g, r, a = image.get_data()[36:40]
         self.assertEqual(round(th._lin(b) * 15), 2)
@@ -65,10 +65,10 @@ class EncodedPicture(unittest.TestCase):
         pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
         w, h = 36, 1050
         a = plan(w, h, 1200, 1, 1, 8)
-        side = dp.cairo.ImageSurface(dp.cairo.FORMAT_ARGB32, w, h)
+        side = dp.Surface(w, h)
         panes = [(i, (w, 95*i, 990, 95*i + 90), i == 0, "Review", "src", "") for i in range(8)]
         png = cards.encode(side, (1, a, panes, pal.bg, 1, 1200, None), pal, dp.Resources(), h, 1, {})
-        im = dp.cairo.ImageSurface.create_from_png(io.BytesIO(png))
+        im = read_png(png)
         for i, want in [(0, 2872), (39, 755), (40, a.title), (41, a.strip), (42, a.buttons)]:
             row, col = divmod(i, w - 4)
             off = row * im.get_stride() + 4 * (col + 4)
@@ -80,9 +80,9 @@ class EncodedPicture(unittest.TestCase):
 
         width, height = 99, 1001
         a = plan(width, height, 1600, 4/3, 1.375, 8)
-        side = dp.cairo.ImageSurface(dp.cairo.FORMAT_ARGB32, width, height)
-        titles = dp.cairo.ImageSurface(dp.cairo.FORMAT_A8, a.title, 8 * a.strip)
-        buttons = dp.cairo.ImageSurface(dp.cairo.FORMAT_A8, a.buttons, a.strip)
+        side = dp.Surface(width, height)
+        titles = dp.Coverage(a.title, 8 * a.strip)
+        buttons = dp.Coverage(a.buttons, a.strip)
         for mask in (titles, buttons):
             data = mask.get_data()
             data[:] = bytes(i % 256 for i in range(len(data)))
@@ -117,7 +117,7 @@ class EncodedPicture(unittest.TestCase):
             return cards.encode(surface, scene, pal, dp.Resources(), height, scale, {})
 
         out = B.render(G.group(rows), pal, width / scale, height / scale, scale=scale, alpha=0.85, encode=encode)
-        im = dp.cairo.ImageSurface.create_from_png(io.BytesIO(out.png))
+        im = read_png(out.png)
         data, stride = im.get_data(), im.get_stride()
 
         def px(x, y):
