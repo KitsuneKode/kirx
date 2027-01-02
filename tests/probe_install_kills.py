@@ -104,7 +104,7 @@ def sweep(op):
                     if op == "uninstall" or remove:
                         assert invoke(case, "uninstall") == 0
                         assert case.conf.read_bytes() == original
-                        assert not (case.cfg / ".kirx-install.json").exists()
+                        assert (case.cfg / ".kirx-install.json").read_bytes() == b'{"files": {}}'
                         assert not any(case.cfg.glob("*.py"))
                         assert not os.path.lexists(case.bin / "kirx")
                         assert invoke(case, 1) == 0

@@ -28,9 +28,10 @@ from typing import NamedTuple
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "python"))
 import kittymux_wmfocus  # noqa: E402
+from kittymux_notices import ASKS  # noqa: E402
 
 TIMEOUT = 30            # seconds; also what bounds the lifetime of this process
-EXPIRE_MS = 20000
+EXPIRE_MS = 20000       # the popup of a notice that asks nothing of you; one that does stays (0) until it is withdrawn
 _HINT = re.compile(r"[A-Za-z0-9._-]{1,80}")
 _STATES = frozenset({"working", "waiting", "limited", "error", "done", "idle"})
 _SOURCES = frozenset({"agent", "tool"})
@@ -70,6 +71,7 @@ class Note(NamedTuple):
     body: str
     event: str
     hints: list
+    expire: int
 
 
 def parse(argv: list[str]) -> Note | None:
@@ -88,11 +90,12 @@ def parse(argv: list[str]) -> Note | None:
         _hint("state", state, _STATES),
         _hint("source", source, _SOURCES),
     ) if h]
-    return Note(socket, window_id, kitty_pid, urgency, category, icon, title, body, event if _HINT.fullmatch(event) else "", hints)
+    return Note(socket, window_id, kitty_pid, urgency, category, icon, title, body, event if _HINT.fullmatch(event) else "", hints,
+                0 if state in ASKS else EXPIRE_MS)
 
 
 def command(note: Note, with_action: bool, *extra: str) -> list[str]:
-    cmd = ["notify-send", "-a", "kittymux", "-i", safe_icon(note.icon), "-u", note.urgency, "-c", note.category, "-t", str(EXPIRE_MS),
+    cmd = ["notify-send", "-a", "kittymux", "-i", safe_icon(note.icon), "-u", note.urgency, "-c", note.category, "-t", str(note.expire),
            "-h", f"string:x-kittymux-pid:{note.pid}", "-h", f"string:x-kittymux-window:{note.window}"]
     for hint in note.hints:
         cmd += ["-h", hint]

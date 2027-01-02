@@ -8,11 +8,10 @@ With PyGObject the helper speaks D-Bus: it replaces and withdraws notices, and l
 service it can reach, `notify-send` shows a notice whose life the desktop controls.
 """
 import json
+import signal
 import socket
 import subprocess
 import threading
-
-from kittymux_notices import ASKS
 
 NAME, PATH = "org.freedesktop.Notifications", "/org/freedesktop/Notifications"
 START_S = 10          # for the service to answer, its start by D-Bus included
@@ -21,10 +20,13 @@ LATE = "the notification service did not answer in time"
 
 
 class Plain:
-    """notify-send, one waiting process per notice (it can report Jump, not withdraw)."""
+    """notify-send, one waiting process per pane. SIGINT ends it, and since libnotify 0.8 also takes its notice back.
+
+    `asked` names the notice a pane may have. A worker for any other one ends: clear() stops those it can see, and a worker that
+    started meanwhile checks `asked` after it registered."""
 
     def __init__(self, kit, channel):
-        self.kit, self.channel, self.procs, self.asked = kit, channel, {}, {}
+        self.kit, self.channel, self.procs, self.asked = kit, channel, {}, {}        # procs: {n: (window id, process)}
 
     def tell(self, wid, n, **what):
         try:
@@ -46,6 +48,7 @@ class Plain:
                 return
 
     def show(self, n, argv):
+        self.clear(argv[2])
         self.asked[argv[2]] = n
         threading.Thread(target=self.wait, args=(n, argv), daemon=True).start()
 
@@ -55,14 +58,14 @@ class Plain:
             return self.tell(wid, n, shown=False, why="bad arguments")
         why = "no notification service, and notify-send is not installed"
         for action in (True, False) if note.socket else (False,):    # an old libnotify knows neither --action nor --print-id
-            if self.asked.get(wid) != n:
-                return self.tell(wid, n, shown=False, why="it was over before it was shown")
             try:
                 proc = subprocess.Popen(self.kit.command(note, action, *(["--print-id"] if action else [])),
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
             except OSError:
                 break
-            self.procs[wid] = proc
+            self.procs[n] = wid, proc
+            if self.asked.get(wid) != n:
+                proc.send_signal(signal.SIGINT)
             late = threading.Timer(START_S, proc.kill)
             late.start()
             told = proc.stdout.readline().strip() if action else ""      # its id: the service took it
@@ -73,9 +76,8 @@ class Plain:
                 self.tell(wid, n, shown=True)
                 answer = proc.stdout.read().strip() if action else ""
                 proc.wait()
-                if self.procs.get(wid) is proc:
-                    self.procs.pop(wid, None)
-                    self.tell(wid, n, gone="jumped" if answer == "jump" else "closed")
+                self.procs.pop(n, None)
+                self.tell(wid, n, gone="jumped" if answer == "jump" else "closed")
                 if answer == "jump":
                     self.kit.follow(note)
                 return
@@ -83,13 +85,15 @@ class Plain:
                 why = LATE
                 break
             why = "notify-send failed"
+        self.procs.pop(n, None)
         self.tell(wid, n, shown=False, why=why)
 
-    def clear(self, wid):
+    def clear(self, wid=None):
+        """This pane's workers, or all."""
         self.asked.pop(wid, None)
-        proc = self.procs.pop(wid, None)
-        if proc and proc.poll() is None:
-            proc.kill()
+        for owner, proc in list(self.procs.values()):
+            if wid in (None, owner):
+                proc.send_signal(signal.SIGINT)
 
     def run(self):
         for packet in self.packets():
@@ -99,12 +103,12 @@ class Plain:
                 self.show(packet["n"], packet["show"])
             else:
                 self.clear(packet["clear"])
-        for wid in list(self.procs):
-            self.clear(wid)
+        self.clear()
 
 
 class Pane:
-    """One pane's notice. `want` is the newest (n, note) not yet handed over; `off` withdraws. One call to the service at a time."""
+    """One pane's notice, kept while it is up (`id`) or a call to the service is in flight (`busy`). One call at a time: what comes
+    meanwhile waits in `want`, the newest (n, argv) not yet handed over, or `off`, withdraw it. Desk.pump alone acts on these."""
 
     def __init__(self, wid):
         self.wid, self.id, self.owner, self.timer = wid, 0, "", 0
@@ -135,8 +139,7 @@ class Desk(Plain):
 
     def run(self):
         self.loop.run()
-        for wid in list(self.procs):
-            super().clear(wid)
+        self.clear()
         if not self.bus.is_closed():
             self.bus.flush_sync()
 
@@ -170,7 +173,7 @@ class Desk(Plain):
         return [note for note in notes if note and note.event in done]
 
     def inbox_changed(self, *_):
-        shown = [p for p in self.panes.values() if p.note and not p.want and (p.id or p.busy)]
+        shown = [p for p in self.panes.values() if not (p.want or p.off)]
         done = self.read(*(p.note for p in shown))
         for pane in shown:
             if pane.note in done:
@@ -179,23 +182,37 @@ class Desk(Plain):
                 self.pump(pane)
 
     def pump(self, pane):
+        """The pane's next step, after every change. Only here does a deadline start, a worker stop and an entry go."""
         if pane.busy:
             return                                                  # the reply comes back here
+        if pane.timer:
+            self.GLib.source_remove(pane.timer)
+            pane.timer = 0
+        if pane.want or pane.off:
+            self.clear(pane.wid)                                    # a notify-send of this pane
         if pane.want:
-            (pane.n, pane.argv), pane.want = pane.want, None
+            (pane.n, pane.argv), pane.want, pane.off = pane.want, None, False
             pane.note = self.kit.parse(pane.argv)
-            if pane.note is None:
-                self.tell(pane.wid, pane.n, shown=False, why="bad arguments")
-                pane.off = True
-            elif self.read(pane.note):
-                self.tell(pane.wid, pane.n, shown=False, why="it was answered first")
-                pane.off = True
-            else:
-                super().clear(pane.wid)
+            if pane.note and not self.read(pane.note):
                 return self.notify(pane)
-        if pane.off:
-            self.withdraw(pane)
-            super().clear(pane.wid)
+            self.tell(pane.wid, pane.n, shown=False, why="it was answered first" if pane.note else "bad arguments")
+            pane.off = True
+        if pane.off and pane.id:
+            self.bus.call(pane.owner, PATH, NAME, "CloseNotification", self.GLib.Variant("(u)", (pane.id,)), None,
+                          self.Gio.DBusCallFlags.NO_AUTO_START, 1000, None, None)
+            pane.id = 0
+        if not pane.id:
+            self.panes.pop(pane.wid, None)
+        elif pane.note.expire:                                      # it asks nothing of you
+            pane.timer = self.GLib.timeout_add_seconds(SHOWN_S, self.end, pane, "expired")
+
+    def end(self, pane, how):
+        """The notice on screen is over, unless a newer one is on its way to take its place."""
+        if not pane.busy:
+            self.tell(pane.wid, pane.n, gone=how)
+            pane.off = True
+            self.pump(pane)
+        return False
 
     def notify(self, pane):
         note, V = pane.note, self.GLib.Variant
@@ -205,7 +222,7 @@ class Desk(Plain):
             _, key, value = hint.split(":")
             hints[key] = V("s", value)
         body = V("(susssasa{sv}i)", ("kittymux", pane.id, self.kit.safe_icon(note.icon), note.title, note.body,
-                                     ["jump", "Jump to it"] if note.socket else [], hints, self.kit.EXPIRE_MS))
+                                     ["jump", "Jump to it"] if note.socket else [], hints, note.expire))
         # An id belongs to the connection that gave it. A new notice goes to the name, so D-Bus starts a service that is not running.
         message = self.Gio.DBusMessage.new_method_call(pane.owner if pane.id else NAME, PATH, NAME, "Notify")
         message.set_body(body)
@@ -231,32 +248,13 @@ class Desk(Plain):
             why = LATE
         if not why:
             self.tell(pane.wid, pane.n, shown=True)
-            self.expire(pane)
         elif why != "none":
             self.tell(pane.wid, pane.n, shown=False, why=why)
+            pane.off = True                                       # what it was to replace is old news
         elif not (pane.want or pane.off):
             self.show(pane.n, pane.argv)
         self.pump(pane)
         self.rest()
-
-    def expire(self, pane):
-        if pane.timer:
-            self.GLib.source_remove(pane.timer)
-            pane.timer = 0
-        if pane.id and pane.argv[12] not in ASKS:
-            def late():
-                pane.timer = 0
-                self.tell(pane.wid, pane.n, gone="expired")
-                self.withdraw(pane)
-                return False
-            pane.timer = self.GLib.timeout_add_seconds(SHOWN_S, late)
-
-    def withdraw(self, pane):
-        pane.off, (old, pane.id) = False, (pane.id, 0)
-        self.expire(pane)
-        if old:
-            self.bus.call(pane.owner, PATH, NAME, "CloseNotification", self.GLib.Variant("(u)", (old,)), None,
-                          self.Gio.DBusCallFlags.NO_AUTO_START, 1000, None, None)
 
     def signal(self, bus, sender, path, iface, name, params, *_):
         args = params.unpack()
@@ -265,24 +263,20 @@ class Desk(Plain):
             return
         if name == "NotificationClosed":
             pane.id = 0
-            self.expire(pane)
-            if not pane.busy:
-                self.tell(pane.wid, pane.n, gone="closed")
+            self.end(pane, "closed")
         elif name == "ActionInvoked" and args[1] == "jump" and pane.note.socket:
-            self.tell(pane.wid, pane.n, gone="jumped")
-            self.withdraw(pane)
             threading.Thread(target=self.kit.follow, args=(pane.note,)).start()    # kitty may answer slowly; the next notice must not wait
+            self.end(pane, "jumped")
 
     def owner_changed(self, bus, sender, path, iface, name, params, *_):
-        for pane in self.panes.values():
+        for pane in list(self.panes.values()):
             if pane.id and pane.owner == params.unpack()[1]:
                 pane.id = 0                                        # the service took its notices with it, and its ids start over
-                self.expire(pane)
-                if not pane.busy:
-                    self.tell(pane.wid, pane.n, gone="closed")
+                self.end(pane, "closed")
 
 
 def serve(kit, fd=0):
+    signal.signal(signal.SIGINT, signal.SIG_DFL)          # also if kitty ignores it: a notify-send inherits this
     channel = socket.socket(fileno=fd)
     try:
         helper = Desk(kit, channel)

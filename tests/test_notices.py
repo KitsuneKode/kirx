@@ -1,9 +1,14 @@
 """Desktop notices: when one may go, who may have one, and that only an accepted one is called sent."""
+import importlib.machinery
+import importlib.util
 import json
 import os
+import signal
 import socket
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -224,6 +229,17 @@ class Clearing(Base):
                 other.is_focused = True
                 self.scan()
 
+    def test_a_newer_working_report_counts_while_the_screen_kept_saying_busy(self):
+        w = self.pane()
+        self.hook(w, "working")
+        self.scan(times=3)
+        self.ask(w)
+        self.scan(times=3)
+        self.assertEqual(self.up(), {"1": "waiting"})        # neither the busy line nor the older report is an answer
+        self.hook(w, "working")
+        self.scan()
+        self.assertEqual((self.up(), self.rt["verdicts"]["1"]["state"]), ({}, "working"))
+
     def test_an_old_done_hook_does_not_clear_a_newer_request(self):
         w = self.pane(agent="qwen")
         self.scan()
@@ -341,16 +357,174 @@ class Channel(Base):
         self.assertEqual(self.up(), {})
 
 
-class Lifetime(unittest.TestCase):
+def load_notify():
+    loader = importlib.machinery.SourceFileLoader("mux_notify_under_test", str(Path(__file__).resolve().parents[1] / "bin/mux-notify"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def argv(wid, state="waiting"):
+    return ["mux-notify", "unix:/nonexistent", wid, "1", "normal", "im", "kitty", "t", "b", "", "claude", "claude", state, "agent"]
+
+
+class Desktop(unittest.TestCase):
+    """The real helper against a stand-in bus: one call in flight per pane, and the test decides when and how it is answered."""
+
+    def setUp(self):
+        import kittymux_noticed as noticed
+        self.kit, self.said, self.calls, self.closed, self.timers = load_notify(), [], [], [], {}
+        desk = self.desk = noticed.Desk.__new__(noticed.Desk)
+        noticed.Plain.__init__(desk, self.kit, Mock())
+        desk.panes, desk.ending, desk.loop = {}, False, Mock()
+        desk.read = lambda *notes: []
+        desk.tell = lambda wid, n, **what: self.said.append((wid, n, what))
+        ticks = iter(range(1, 1000))
+
+        def arm(_seconds, call, *args):
+            self.timers[tick := next(ticks)] = lambda: call(*args)
+            return tick
+        desk.GLib = types.SimpleNamespace(Variant=lambda _type, value: value, Error=TimeoutError, timeout_add_seconds=arm,
+                                          source_remove=self.timers.pop)
+        desk.Gio = Mock(DBusMessageType=types.SimpleNamespace(ERROR="error"))
+        desk.Gio.DBusMessage.new_method_call.side_effect = lambda *_: Mock(set_body=lambda body: self.calls.append(body))
+        desk.bus = Mock()
+        desk.bus.call.side_effect = lambda _owner, _path, _name, _method, args, *_: self.closed.append(args[0])
+
+    def packet(self, **what):
+        self.desk.packets = lambda _flags: iter([what])
+        self.desk.receive()
+
+    def show(self, n, wid="7", state="waiting"):
+        self.packet(n=n, show=argv(wid, state))
+
+    def reply(self, nid=0, error="", wid="7"):
+        """The service answers the pane's call: with the notice's id, an error, or nothing in time."""
+        reply = Mock(get_message_type=lambda: "error" if error else "ok", get_error_name=lambda: error, get_sender=lambda: ":1.5")
+        reply.get_body().unpack.return_value = (nid,)
+        bus = self.desk.bus
+        bus.send_message_with_reply_finish = Mock(return_value=reply, side_effect=None if nid or error else TimeoutError)
+        self.desk.replied(bus, None, self.desk.panes[wid])
+
+    def signal(self, name, *args):
+        self.desk.signal(None, ":1.5", "", "", name, Mock(unpack=lambda: args))
+
+    def expire(self):
+        tick, late = self.timers.popitem()
+        self.timers[tick] = late                         # GLib drops the source itself once the callback has returned False
+        late()
+        self.timers.pop(tick, None)
+
     def test_only_a_notice_that_asks_nothing_runs_out(self):
         """The notice of an agent that still asks stays in the desktop's list until there is evidence, however long you are away."""
-        import kittymux_noticed as helper
-        for state, timers in (("waiting", 0), ("limited", 0), ("done", 1), ("error", 1)):
-            desk, pane = helper.Desk.__new__(helper.Desk), helper.Pane("7")
-            desk.GLib, pane.id = Mock(), 5
-            pane.argv = ["mux-notify", "", "7", "1", "normal", "im", "kitty", "t", "b", "", "claude", "claude", state, "agent"]
-            desk.expire(pane)
-            self.assertEqual(desk.GLib.timeout_add_seconds.call_count, timers, state)
+        for n, (state, expire) in enumerate((("waiting", 0), ("limited", 0), ("done", 20000), ("error", 20000)), 1):
+            self.show(n, state=state)
+            self.assertEqual(self.calls[-1][-1], expire, state)
+            self.reply(5)
+            self.assertEqual(len(self.timers), bool(expire), state)
+            send = self.kit.command(self.kit.parse(argv("7", state)), True)
+            self.assertEqual(send[send.index("-t") + 1], str(expire))
+
+    def test_an_expiry_never_takes_the_replacement(self):
+        self.show(1, state="done")
+        self.reply(5)
+        self.assertEqual(len(self.timers), 1)
+        self.show(2, state="error")
+        self.assertEqual(self.timers, {})                # in flight: there is no deadline that could close id 5
+        self.reply(5)
+        self.assertEqual((self.closed, len(self.timers)), ([], 1))
+        self.expire()
+        self.assertEqual((self.closed, self.said[-1]), ([5], ("7", 2, {"gone": "expired"})))
+        self.assertEqual((self.desk.panes, self.timers), ({}, {}))
+
+    def test_a_refused_replacement_leaves_nothing_behind(self):
+        for error in ("org.example.Refused", ""):        # refused, or no answer in time
+            self.show(1, state="done")
+            self.reply(5)
+            self.show(2)
+            self.reply(error=error)
+            self.assertIs(self.said[-1][2]["shown"], False)
+            self.assertEqual((self.closed, self.desk.panes, self.timers), ([5], {}, {}))
+            self.closed.clear()
+
+    def test_every_way_out_forgets_the_pane(self):
+        ways = (lambda: self.packet(clear="7"), lambda: self.signal("NotificationClosed", 5, 2), lambda: self.signal("ActionInvoked", 5, "jump"),
+                lambda: self.desk.owner_changed(None, "", "", "", "", Mock(unpack=lambda: ("", ":1.5", ""))))
+        with patch.object(self.kit, "follow"):
+            for n, way in enumerate(ways * 5, 1):
+                self.show(n, state="done" if n % 2 else "waiting")
+                self.reply(5)
+                self.assertEqual(list(self.desk.panes), ["7"])
+                way()
+                self.assertEqual((self.desk.panes, self.timers), ({}, {}))
+
+    def test_what_arrives_during_a_call_waits_for_the_reply(self):
+        self.show(1)
+        self.show(2)
+        self.show(3)
+        self.reply(5)
+        self.assertEqual(len(self.calls), 2)             # the newest only, in place of the first
+        self.assertEqual(self.calls[-1][1], 5)
+        self.signal("NotificationClosed", 5, 2)          # the first one was dismissed: not the third
+        self.assertNotIn("gone", str(self.said))
+        self.reply(6)
+        self.assertEqual((self.said[-1], self.closed), (("7", 3, {"shown": True}), []))
+        self.show(4)
+        self.packet(clear="7")
+        self.reply(6)
+        self.assertEqual((self.closed, self.desk.panes), ([6], {}))
+
+
+class Workers(unittest.TestCase):
+    """Without PyGObject: real notify-send stand-ins, which wait like `notify-send --wait`."""
+
+    def setUp(self):
+        import kittymux_noticed as noticed
+        # A background shell job ignores SIGINT and its children inherit that. serve() sees to it in the real helper.
+        self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, signal.default_int_handler))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        stub = Path(tmp.name, "notify-send")
+        stub.write_text("#!/bin/sh\necho 7\nexec sleep 30\n")
+        stub.chmod(0o700)
+        path = patch.dict(os.environ, PATH=f"{tmp.name}:{os.environ['PATH']}")
+        path.start()
+        self.addCleanup(path.stop)
+        self.helper = noticed.Plain(load_notify(), Mock())
+        self.said, self.started = [], []
+        self.helper.tell = lambda wid, n, **what: self.said.append((n, what))
+        popen = noticed.subprocess.Popen
+        spy = patch.object(noticed.subprocess, "Popen", lambda *a, **kw: self.started.append(popen(*a, **kw)) or self.started[-1])
+        spy.start()
+        self.addCleanup(spy.stop)
+        self.addCleanup(lambda: [p.kill() for p in self.started])
+
+    def until(self, test):
+        end = time.monotonic() + 8
+        while not test():
+            self.assertLess(time.monotonic(), end, (self.said, self.started))
+            time.sleep(.005)
+
+    def running(self):
+        return [p for p in self.started if p.poll() is None]
+
+    def test_a_pane_has_one_worker_and_a_clear_ends_it(self):
+        for n in (1, 2, 3):
+            self.helper.show(n, argv("7"))
+            self.until(lambda: (n, {"shown": True}) in self.said)
+        self.helper.show(4, argv("8"))
+        self.until(lambda: (4, {"shown": True}) in self.said and len(self.running()) == 2)
+        self.helper.clear("7")
+        self.until(lambda: len(self.running()) == 1)
+        self.helper.clear()
+        self.until(lambda: not self.running() and not self.helper.procs)
+
+    def test_a_worker_that_starts_after_its_clear_ends_too(self):
+        with patch.object(threading, "Thread"):
+            self.helper.show(1, argv("7"))
+        self.helper.clear("7")
+        self.helper.wait(1, argv("7"))
+        self.assertEqual((len(self.started), self.running(), self.helper.procs), (1, [], {}))
 
 
 if __name__ == "__main__":

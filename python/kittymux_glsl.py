@@ -6,6 +6,7 @@ import struct
 
 DIR = Path(__file__).resolve().parents[1] / "assets/shaders"
 NAMES = ("kittymux-pxbar", "kittymux-pxbar-cards")
+MAX_BYTES = 1 << 20                     # a cache is about 70 KB, and enable() runs on kitty's main thread
 RGB = ("HL_R", "HL_G", "HL_B")
 
 
@@ -61,7 +62,11 @@ def enable(directory):
     saved = getattr(saved, "_kirx_original", saved)
     cache = {}
     for name in NAMES:
-        data = json.loads((directory / (name + ".glsl.json")).read_text())
+        with open(directory / (name + ".glsl.json"), "rb") as f:
+            raw = f.read(MAX_BYTES + 1)
+        if len(raw) > MAX_BYTES:
+            return False
+        data = json.loads(raw)
         if tuple(data[0]) != tuple(version):
             return False
         group = slang.parse_pipeline(str(directory / (name + ".pipeline")))["groups"][0]

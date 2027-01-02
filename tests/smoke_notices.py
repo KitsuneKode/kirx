@@ -34,6 +34,7 @@ class Rig:
 
     def stop(self):
         self.service.terminate()
+        self.service.send_signal(signal.SIGCONT)            # if it was stopped: it ends before it reads anything
         self.service.wait()
 
     def seen(self, *names):
@@ -162,6 +163,7 @@ def exercise(d):
     r.live.discard("14")
     r.until(lambda: r.gone(14), "a closed window kept its notice")
     assert r.up(11, "next") and r.up(15, "Allow 15?")
+    assert {e["window"]: e["expire"] for e in r.seen("Notify") if e["window"] in ("11", "15")} == {"11": 20000, "15": 0}
     print(f"PASS replace, answer, focus and close, one helper for 5 panes ({pss / 1024:.0f} MiB)")
 
     # A notice dismissed, answered or jumped from while the next one is on its way: the next one stays.
@@ -210,12 +212,15 @@ def exercise(d):
     vars(scan._RT).pop("notices")
     r.until(lambda: not r.helper(), "EOF did not end the helper")
 
-    # A helper that is killed is not "sent", and the next notice gets a new one.
+    # A helper that is killed is not "sent", and the next notice gets a new one. The service is stopped meanwhile: it cannot accept first.
+    r.service.send_signal(signal.SIGSTOP)
     r.say(501, "permission", "Allow one?")
     r.until(r.helper, "no helper started")
     os.kill(r.helper()[0], signal.SIGKILL)
     r.until(lambda: r.outcomes.get("501"), "a killed helper went unnoticed")
-    assert r.outcomes["501"][0].startswith("error:"), r.outcomes
+    assert r.outcomes["501"] == ["error: the notice helper stopped before it was shown"], r.outcomes
+    r.stop()
+    r.start()
     r.say(501, "question", "Which two?")
     r.until(lambda: r.up(501, "Which two?"), "no new helper")
     scan._ack_window("501")
@@ -238,11 +243,14 @@ def main():
         (d / "bus.conf").write_text(BUS.format(d=d))
         for var in ("DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "KITTY_LISTEN_ON", "KITTY_WINDOW_ID", "KITTY_PID", "KITTYMUX_TARGET", "PYTHONPATH"):
             os.environ.pop(var, None)
-        os.environ.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={d}/bus", KITTYMUX_STATE=f"{d}/state", KITTYMUX_SOCKET_DIRS=tmp, KITTYMUX_NOTIFY="1",
+        os.environ.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={d}/bus", KITTYMUX_STATE=f"{d}/state", KITTYMUX_SOCKET_DIRS=tmp, KITTYMUX_NOTIFY="1", KITTYMUX_NOTIFY_PRIVATE="0",
                           GIO_USE_VFS="local", XDG_RUNTIME_DIR=tmp, XDG_DATA_DIRS=tmp, XDG_DATA_HOME=tmp, PATH=f"{d}/bin")
         bus = subprocess.Popen([DAEMON, f"--config-file={d}/bus.conf", "--nofork", "--nopidfile"])
         try:
+            end = time.monotonic() + 10
             while not (d / "bus").exists():
+                if bus.poll() is not None or time.monotonic() > end:
+                    raise SystemExit(f"FAIL: dbus-daemon did not start (exit status {bus.poll()})")
                 time.sleep(.01)
             exercise(d)
         finally:

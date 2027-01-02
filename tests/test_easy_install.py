@@ -54,6 +54,17 @@ class Install(unittest.TestCase):
         self.call(self.cmd, "uninstall", "--yes")
         self.assertEqual(self.conf.read_text(), "font_size 13\n")
 
+    def test_doctor_follows_includes(self):
+        self.call(ROOT / "install.sh")
+        (self.cfg / "active.conf").write_bytes(self.conf.read_bytes())
+        self.conf.write_text("include active.conf\n")
+        report = self.call(self.cmd, "doctor")
+        self.assertIn("Keys and sidebar linked.", report)
+        self.assertNotIn("check kitty.conf", report)
+        (self.cfg / "active.conf").write_text("# include kittymux.conf, kittymux_layout.py\n"
+                                              f"include {self.cfg}/kittymux-keys.conf\n")
+        self.assertNotEqual(subprocess.run([self.cmd, "doctor"], env=self.env, capture_output=True).returncode, 0)
+
     def test_user_choices_and_config_edits_win(self):
         self.conf.write_text("allow_remote_control no\ntab_bar_edge top\n")
         self.call(ROOT / "install.sh")

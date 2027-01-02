@@ -6,7 +6,6 @@ stop_kitty() {
 }
 
 start_kitty() {
-    trap 'stop_kitty; rm -rf "$HOME"' EXIT
     export KITTYMUX_LEGACY_SOCKET_DIR="$HOME/run" KITTYMUX_REX_ENDPOINT="unix://$HOME/no-rex.sock"
     export SLANGC="$HOME/no-compiler" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa
     bash tests/xvfb.sh -screen 0 1240x800x24 3>"$HOME/display" >"$HOME/x.log" 2>&1 & xpid=$!

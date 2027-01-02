@@ -27,7 +27,7 @@ def call(_bus, _sender, _path, _iface, method, params, reply):
         new = args[1] if args[1] in shown else last + 1
         last = max(last, new)
         shown.add(new)
-        log(m="Notify", id=new, replaces=args[1], title=args[3], body=args[4], actions=args[5], window=args[6].get("x-kittymux-window"))
+        log(m="Notify", id=new, replaces=args[1], title=args[3], body=args[4], actions=args[5], expire=args[7], window=args[6].get("x-kittymux-window"))
         reply.return_value(GLib.Variant("(u)", (new,)))
     elif method == "CloseNotification":
         known = args[0] in shown
