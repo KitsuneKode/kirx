@@ -167,6 +167,29 @@ def classify_screen(text: str) -> tuple[str, str]:
     return "", ""
 
 
+_COMPOSER = {"claude": "❯", "codex": "›"}
+_RULE_RE = re.compile(r"^──.*──$")                      # a name can sit in it
+
+
+def composer(agent: str, text: str, cols: int = 80) -> bool:
+    """Whether the box you type in is on screen, drawn as that agent draws it: Claude's line between two rules, Codex's with a blank line on each
+    side and one footer line under it. A menu marks its choice with the same sign, and an old message keeps it, so the sign alone proves nothing.
+    Anything else is False: shell mode, a list, a draft with its own line breaks, an agent not listed. A draft may run on where the line was full."""
+    if agent not in _COMPOSER or classify_screen(text)[0] == "waiting":
+        return False
+    lines = [line.rstrip(" \t\xa0") for line in (text or "").rstrip().split("\n")]
+    at = next((i for i in range(len(lines) - 1, 0, -1) if lines[i].startswith(_COMPOSER[agent])), 0)
+    # "1) " is how Ideas numbers what it pastes. Menus write "1. ".
+    if not at or (_OPTION_RE.match(lines[at]) and not lines[at][1:].lstrip(" \xa0").startswith("1) ")):
+        return False
+    end = at + 1
+    while cols >= 40 and end < len(lines) and lines[end].startswith("  ") and _cells(lines[end - 1]) + 1 + _cells(lines[end].split()[0]) >= cols - 4:
+        end += 1
+    if agent == "claude":
+        return bool(_RULE_RE.match(lines[at - 1]) and end < len(lines) and _RULE_RE.match(lines[end]))
+    return not lines[at - 1] and len(lines) == end + 2 and not lines[end] and lines[end + 1].startswith("  ")
+
+
 _EDGE_RE = re.compile(r"^[\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*[─━═][\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*$")   # a rule or a box's top/bottom: chrome as wide as the pane
 
 

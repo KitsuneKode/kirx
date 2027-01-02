@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
@@ -332,7 +333,7 @@ class IdeasTests(unittest.TestCase):
         path.symlink_to(self.root / "real.md")
         said = [cli("list").stderr]
         for code in (errno.EACCES, errno.ENOSPC, errno.EIO):
-            with patch("os.replace", side_effect=OSError(code, "raw words")), self.assertRaises(ValueError) as why:
+            with patch.object(B, "rename", side_effect=OSError(code, "raw words")), self.assertRaises(ValueError) as why:
                 B.change(self.path, "add", text="Plan")
             said.append(str(why.exception))
         self.path.write_text("")
@@ -355,45 +356,59 @@ class IdeasTests(unittest.TestCase):
             self.assertEqual((asked, model.offer, model.note), (then, None, ""))
         self.assertEqual(B.read(self.path).ideas, (B.Idea("Plan"),))
 
-    def put(self, state, *, seen=True, bracketed=True, covered=False, agent="claude", text="One", board=None):
+    def put(self, state, *, seen=True, bracketed=True, covered=False, agent="claude", chosen="claude", screen=None, text="One", board=None, go=False):
         from types import SimpleNamespace as N
         from unittest.mock import Mock, patch
         import kittymux_scan as scan
-        dest = S.Target(1, "claude")
+        dest = S.Target(1, chosen)
+        rule = "─" * 60
+        drawn = f"● Hello\n{rule}\n❯ half typed\n{rule}\n  ? for shortcuts" if screen is None else screen
         group = N(active_window_id=9 if covered else 1)
-        w = N(id=1, screen=N(in_bracketed_paste_mode=bracketed), tabref=lambda: N(windows=N(group_for_window=lambda w: group)),
+        w = N(id=1, screen=N(in_bracketed_paste_mode=bracketed, columns=60, as_text_non_visual=lambda add, *a: add(drawn)),
+              tabref=lambda: N(windows=N(group_for_window=lambda w: group)),
               scroll_end=Mock(), paste_text=Mock(), write_to_child=Mock(), actions_on_focus_change=[], actions_on_close=[], actions_on_removal=[])
-        boss = N(window_id_map={1: w}, set_active_window=Mock())
+        boss = N(window_id_map={1: w}, set_active_window=Mock(), active_window=board)
         look = lambda w: seen and scan._RT.verdicts.update({"1": {"state": state, "ts_scan": S.time.monotonic()}})
         with patch.object(S, "target", return_value=S.Target(1, agent) if agent else None), patch.object(scan, "poke", look), \
                 patch.object(scan._RT, "verdicts", {"1": {"state": "idle", "ts_scan": S.time.monotonic() - 1}}):
-            word = S.put(boss, "project", dest, text, board)
+            word = S.go(boss, "project", dest, board) if go else S.put(boss, "project", dest, text, board)
         # kitty leaves a window with any of these out of a saved session.
         self.assertEqual((w.actions_on_focus_change, w.actions_on_close, w.actions_on_removal), ([], [], []))
         w.write_to_child.assert_not_called()
         return word, [c.args[0] for c in w.paste_text.call_args_list], boss.set_active_window.called
 
-    def test_put_pastes_once_goes_there_and_never_presses_enter(self):
+    def test_put_pastes_once_and_never_presses_enter(self):
         for state in ("idle", "done", "working", "error"):
-            self.assertEqual(self.put(state), ("put", ["One"], True))
+            self.assertEqual(self.put(state), ("put", ["One"], False))
 
     def test_the_same_press_pastes_again_only_after_you_came_back(self):
         from types import SimpleNamespace as N
-        board = N(last_focused_at=5.0)
+        board = N(last_focused_at=5.0, is_focused=True)
         words = [self.put("idle", board=board)[0], self.put("idle", board=board), self.put("idle", board=board, text="Two")[0]]
         board.last_focused_at = 9.0
         words += [self.put("idle", board=board, text="Two")[0]]
-        self.assertEqual(words, ["put", ("already", [], True), "put", "put"])
+        self.assertEqual(words, ["put", ("already", [], False), "put", "put"])
 
     def test_put_holds_back_when_it_should(self):
         for state in ("waiting", "limited"):
             self.assertEqual(self.put(state), (state, [], False))
-            self.assertEqual(self.put(state, text=""), ("went", [], True))
+            self.assertEqual(self.put(state, text=""), ("went", [], False))
         for agent in (None, "codex"):
             self.assertEqual(self.put("idle", agent=agent), ("gone", [], False))
         for unsure in (dict(seen=False), dict(bracketed=False), dict(covered=True)):
-            self.assertEqual(self.put("idle", **unsure), ("look", [], True))
-        self.assertEqual(self.put(""), ("look", [], True))
+            self.assertEqual(self.put("idle", **unsure), ("look", [], False))
+        self.assertEqual(self.put(""), ("look", [], False))
+
+    def test_it_takes_you_there_only_while_you_are_still_on_the_board(self):
+        from types import SimpleNamespace as N
+        for left in ({}, {"last_focused_at": 9.0}, {"is_focused": False}):
+            board = N(last_focused_at=5.0, is_focused=True)
+            self.put("idle", board=board)
+            vars(board).update(left)
+            self.assertEqual(self.put("idle", board=board, go=True), ("stayed" if left else "went", [], not left))
+        self.assertEqual(self.put("idle", board=board, go=True, agent=None)[0], "stayed")
+        self.put("idle", board=board)
+        self.assertEqual(self.put("idle", board=board, go=True, agent=None), ("closed", [], False))
 
     def test_keys_and_titles_at_thirty_columns(self):
         B.change(self.path, "add", text="Plan")
@@ -435,3 +450,188 @@ class IdeasTests(unittest.TestCase):
         left, right = ink("Add a save button " * 8)
         self.assertGreater(left, 150)
         self.assertLess(right, 90)
+
+
+class LastCheckTests(unittest.TestCase):
+    """Six faults an independent reader found in the finished panel. Each fails on the code it read."""
+    setUp = IdeasTests.setUp
+    press = IdeasTests.put
+
+    def other_writer(self, *texts):
+        """Another program appends these lines, one each time a save has read the file and not yet replaced it."""
+        import tempfile as real
+        from unittest.mock import patch
+        make, waiting = real.NamedTemporaryFile, list(texts)
+
+        def between(*args, **kwargs):
+            if waiting:
+                with self.path.open("a") as out:
+                    out.write(waiting.pop(0))
+            return make(*args, **kwargs)
+        return patch.object(real, "NamedTemporaryFile", between)
+
+    def test_a_line_added_during_a_save_is_kept_and_so_is_ours(self):
+        start = B.change(self.path, "add", text="One")
+        B.change(self.path, "add", text="Two")
+        with self.other_writer("- [ ] From vim\n", "a note\n"):
+            B.change(self.path, "edit", 0, "One better")
+        self.assertEqual(self.path.read_text(), "- [ ] One better\n- [ ] Two\n- [ ] From vim\na note\n")
+        with self.other_writer("- [ ] Again\n"):
+            B.change(self.path, "add", text="Mine")
+        self.assertEqual([i.text for i in B.read(self.path).ideas], ["One better", "Two", "From vim", "Mine", "Again"])
+        self.assertEqual([p.name for p in self.root.iterdir() if "tmp" in p.name or "copy" in p.name], [])
+        self.assertEqual(len(start.ideas), 1)
+
+    def test_a_file_made_during_the_first_save_is_kept(self):
+        with self.other_writer("- [ ] Theirs\n"):
+            B.change(self.path, "add", text="Mine")
+        self.assertEqual([i.text for i in B.read(self.path).ideas], ["Theirs", "Mine"])
+
+    def test_a_file_rewritten_during_a_save_is_never_lost(self):
+        from unittest.mock import patch
+        make, step = tempfile.NamedTemporaryFile, B.rename
+
+        def rewrite(text):
+            (self.root / "theirs").write_text(text)
+            os.rename(self.root / "theirs", self.path)
+
+        def saving(texts, action, *args, when=lambda n: True, swap=step):
+            """Another editor saves a whole new file before these swaps."""
+            count = [0]
+
+            def rename(*a):
+                count[0] += 1
+                if texts and when(count[0]):
+                    rewrite(texts.pop(0))
+                return swap(*a)
+            with patch.object(B, "rename", rename):
+                return B.change(self.path, action, *args)
+
+        def gone(*args):
+            raise OSError(B.errno.EINVAL, "")
+        for swap in (step, gone):           # also on a file system that cannot swap
+            self.path.write_text("- [ ] One\n- [ ] Two\n")
+            saving(["- [ ] New\n- [ ] One\n- [ ] Two b\n"], "tick", 0, swap=swap)
+            self.assertEqual(self.path.read_text(), "- [ ] New\n- [x] One\n- [ ] Two b\n")
+            with self.assertRaises(B.Changed):
+                saving(["- [ ] New\n"], "delete", 1, swap=swap)
+            self.assertEqual(self.path.read_text(), "- [ ] New\n")
+        # Saved twice at the worst moments: one version is the list and the other is beside it, by name.
+        with self.assertRaises(ValueError) as why:
+            saving(["- [ ] Second\n", "- [ ] Third\n"], "add", 0, "Mine")
+        kept = next(p for p in self.root.iterdir() if p.name.startswith("ideas-"))
+        self.assertIn(kept.name, str(why.exception))
+        self.assertEqual((self.path.read_text(), kept.read_text()), ("- [ ] Second\n", "- [ ] Third\n"))
+
+    def test_a_program_still_writing_is_waited_for(self):
+        import threading
+        self.path.write_text("- [ ] One\n")
+        slow = self.path.open("a")
+        slow.write("- [ ] Slow\n")
+        timer = threading.Timer(.1, slow.close)
+        timer.start()
+        B.change(self.path, "add", text="Mine")
+        timer.join()
+        self.assertEqual([i.text for i in B.read(self.path).ideas], ["One", "Mine", "Slow"])
+        with self.path.open("a"), self.assertRaises(ValueError) as why:
+            B.change(self.path, "add", text="More")
+        self.assertEqual(str(why.exception), "Another program is writing to Ideas. Nothing was saved")
+        self.assertEqual([i.text for i in B.read(self.path).ideas], ["One", "Mine", "Slow"])
+
+    def test_programs_that_append_all_the_time_lose_nothing(self):
+        script = 'i=0; while [ $i -lt 400 ]; do echo "- [ ] $2 $i" >> "$1"; i=$((i+1)); done'
+        self.path.touch()
+        others = [subprocess.Popen(["sh", "-c", script, "sh", str(self.path), name]) for name in ("left", "right")]
+        mine = 0
+        while any(p.poll() is None for p in others) or mine < 40:
+            B.change(self.path, "add", text=f"mine {mine}")
+            mine += 1
+        want = {f"{name} {i}" for name in ("left", "right") for i in range(400)} | {f"mine {i}" for i in range(mine)}
+        found = [i.text for i in B.read(self.path).ideas]
+        self.assertEqual((want - set(found), len(found)), (set(), len(want)))
+
+    def test_a_lock_that_is_a_link_cannot_empty_the_list(self):
+        B.change(self.path, "add", text="Plan")
+        before = self.path.read_bytes()
+        folder = B.location(self.root, B.project(self.root)).parent
+        folder.mkdir(parents=True)
+        (folder / "ideas.md").write_bytes(before)
+        env = dict(os.environ, KITTYMUX_STATE=str(self.root), KITTY_WINDOW_ID="1")
+        script = ("import sys; sys.path.insert(0, sys.argv[1]); import kittymux_board as B, kirx_cli.sockets as K;"
+                  "K._own_kitty_socket = lambda: 'unix:/nowhere'; sys.exit(B.command(['ideas']))")
+        for make in (lambda lock: lock.symlink_to("ideas.md"), os.mkfifo):
+            lock = folder / "open.lock"
+            make(lock)
+            ran = subprocess.run([sys.executable, "-c", script, str(ROOT / "python")], cwd=self.root, env=env, text=True,
+                                 capture_output=True, timeout=20)
+            self.assertEqual((folder / "ideas.md").read_bytes(), before)
+            self.assertEqual(ran.stderr.strip(), "Could not open Ideas. Its lock file is a link or not a file")
+            lock.unlink()
+        self.path.with_suffix(".lock").unlink()
+        self.path.with_suffix(".lock").symlink_to("ideas.md")
+        with self.assertRaises(ValueError):
+            B.change(self.path, "add", text="More")
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_another_agent_in_the_same_pane_is_not_the_one_you_chose(self):
+        import pty
+        from types import SimpleNamespace as N
+        root = B.project(self.root)
+        seen = []
+        for _ in range(2):
+            pid, fd = pty.fork()
+            if not pid:
+                os.chdir(self.root)
+                os.execv("/bin/sh", ["claude"])
+            found = None
+            for _ in range(200):
+                found = found or S.target(N(id=1, child=N(child_fd=fd)), root) or time.sleep(.02)
+            self.assertEqual(found, S.target(N(id=1, child=N(child_fd=fd)), root))
+            seen.append(found)
+            os.close(fd)
+            os.waitpid(pid, 0)
+        self.assertEqual([(t.window, t.agent) for t in seen], [(1, "claude")] * 2)
+        self.assertNotEqual(*seen)
+
+    def test_only_a_prompt_you_can_type_in_gets_a_paste(self):
+        rule = "─" * 60
+        yes = {"claude": [f"● Hello\n{rule}\n❯ \n{rule}\n  ? for shortcuts", f"{rule}\n❯ half typed\n{rule}\n  ⏸ plan mode on\n",
+                          f"{rule}\n❯ 1) One 2) Two\n{rule}\n  model", f"── a name {rule}\n❯\xa0\n{rule}",
+                          f"✻ Undulating… (2s · ↓ 1k tokens)\n{rule}\n❯ {'word ' * 11}\n  and the rest of it\n{rule}\n  main"],
+               "codex": ["● Hello\n\n› Ask Codex to do anything\n\n  default · /work\n\n", "• Working (3s • esc to interrupt)\n\n› draft\n\n  default",
+                         "› old words\n\n• Done\n\n› \n\n  default"]}
+        no = {"claude": [f"{rule}\n Which layout?\n ❯ 1. Grid\n   2. List", f"{rule}\n❯ 1. Grid\n  2. List\n{rule}\n  3. Chat", "Pick\n❯ Grid\n  List",
+                         f"{rule}\n❯ Grid\n  List\n{rule}", "❯ an old message\n\n● Pick a layout\n    Grid\n    List", f"{rule}\n! ls\n{rule}", "", "$ "],
+              "codex": ["Pick a layout\n\n› 1. Grid\n  2. List\n\n  enter selects", "› an old message\n\n• Pick\n    Grid\n    List",
+                        "› Grid\n  List\n\n  enter selects", "› 2. List\n\n  enter selects", "› only an old message", ""]}
+        for want, screens in ((("put", ["One"]), yes), (("look", []), no)):
+            for agent in screens:
+                for screen in screens[agent]:
+                    with self.subTest(agent=agent, screen=screen):
+                        self.assertEqual(self.press("idle", agent=agent, chosen=agent, screen=screen)[:2], want)
+
+    def test_one_letter_or_a_number_could_answer_a_menu(self):
+        for text in ("y", "1", "42"):
+            self.path.write_text(f"- [ ] {text}\n")
+            with self.assertRaises(ValueError):
+                B.paste(B.read(self.path), 0)
+
+    def test_every_line_fits_and_every_click_lands_on_its_own_agent(self):
+        for n in range(40):
+            B.change(self.path, "add", text=f"Idea {n} with a few words")
+        targets = (B.Target(1, "claude"), B.Target(2, "codex"))
+        for offer in (None, (targets[1], "waiting")):
+            for button in (-1, 1):
+                model = B.Ideas(self.path, B.read(self.path), targets, button=button, offer=offer, titles={1: "Checkout", 2: "Tests"})
+                for cols in range(10, 42):
+                    for lines in (8, 14, 24, 50):
+                        with self.subTest(cols=cols, lines=lines, offer=bool(offer), button=button):
+                            text, hits = B.cells(model.view(), cols, lines, len)
+                            rows = text.split("\r\n")
+                            self.assertLessEqual(max(map(len, rows)), cols)
+                            self.assertLessEqual(len(rows), lines)
+                            self.assertTrue(all(h.y < len(rows) for h in hits))
+                            self.assertTrue(rows[0].endswith("[a Add]"))
+                            if cols >= 12 and not offer:
+                                for hit in (h for h in hits if h.key == "send" and "Tests" not in rows[h.y] and "Checkout" not in rows[h.y]):
+                                    self.assertIn(("Cl", "Co")[hit.index], rows[hit.y])

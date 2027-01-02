@@ -33,6 +33,7 @@ def program(argv):
 class Target(NamedTuple):
     window: int
     agent: str
+    process: str = ""       # its pid and start time: another agent in the same pane is not the one you chose
 
     def label(self):
         return AGENTS[self.agent][0]
@@ -40,11 +41,13 @@ class Target(NamedTuple):
 
 def target(window, root):
     try:
-        proc = Path("/proc", str(os.tcgetpgrp(window.child.child_fd)))
+        pid = os.tcgetpgrp(window.child.child_fd)
+        proc = Path("/proc", str(pid))
+        started = (proc / "stat").read_text(errors="replace").rpartition(")")[2].split()[19]
         agent = program(os.fsdecode((proc / "cmdline").read_bytes()).split("\0"))
         if agent and project(os.readlink(proc / "cwd")) == root:
-            return Target(window.id, agent)
-    except OSError:
+            return Target(window.id, agent, f"{pid}.{started}")
+    except (OSError, IndexError):
         pass
 
 
@@ -78,27 +81,50 @@ def state(window):
     return verdict.get("state", "") if verdict.get("ts_scan", 0) >= now else ""
 
 
+def attention(board):
+    return board.is_focused, board.last_focused_at
+
+
 def put(boss, root, dest, text="", board=None):
-    """Paste `text` and go to the pane. Without `text`, only go there. Returns one word for the panel."""
+    """Paste `text`, at the press. Returns one word for the panel. `go` shows the pane afterwards. Without `text`, only note the press."""
+    import kittymux_scan
+    import kittymux_state
     window = boss.window_id_map.get(dest.window)
-    if not window or target(window, root) != dest:
+    if not window:
         return "gone"
-    answer = "went"
-    if text:
-        now = state(window)
-        if now in ("waiting", "limited"):
-            return now
-        # Something laid over the pane, or an agent that does not take pastes yet, would read the words as keys.
-        covered = window.tabref().windows.group_for_window(window).active_window_id != window.id
-        answer = "put" if now and not covered and window.screen.in_bracketed_paste_mode else "look"
-        # The same press again, before you left the board and came back, only takes you there.
-        press = dest, text, getattr(board, "last_focused_at", None)
-        if answer == "put" and press[2] is not None and getattr(board, "_ideas_press", None) == press:
-            answer = "already"
-        if answer == "put":
-            if board:
-                board._ideas_press = press
-            window.scroll_end()
-            window.paste_text(text)
+    now, ready = state(window) if text else "", False
+    if now:
+        # Something laid over the pane, or a screen without the agent's own prompt, would read the words as keys.
+        ready = (window.tabref().windows.group_for_window(window).active_window_id == window.id and window.screen.in_bracketed_paste_mode
+                 and kittymux_state.composer(dest.agent, kittymux_scan._screen_text(window), window.screen.columns))
+    # Last, with nothing between it and the paste but this function.
+    if target(window, root) != dest:
+        return "gone"
+    if now in ("waiting", "limited"):
+        return now
+    if board:
+        board._ideas_seen = attention(board)
+    if not text:
+        return "went"
+    if not ready:
+        return "look"
+    # The same press again, before you left the board and came back, only takes you there.
+    press = dest, text, getattr(board, "last_focused_at", None)
+    if press[2] is not None and getattr(board, "_ideas_press", None) == press:
+        return "already"
+    if board:
+        board._ideas_press = press
+    window.scroll_end()
+    window.paste_text(text)
+    return "put"
+
+
+def go(boss, root, dest, board):
+    """Show the pane, unless you left the board since the press: focus never moves from where you went."""
+    window = boss.window_id_map.get(dest.window)
+    if boss.active_window is not board or getattr(board, "_ideas_seen", None) != attention(board):
+        return "stayed"
+    if not window or target(window, root) != dest:
+        return "closed"
     boss.set_active_window(window, switch_os_window_if_needed=True)
-    return answer
+    return "went"

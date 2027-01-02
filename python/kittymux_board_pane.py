@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import kittymux_place
-from kittymux_board import Ideas, Snapshot, Target, cells, draw, image, location, project
+from kittymux_board import Ideas, Snapshot, Target, cells, draw, image, location, project, selection
 
 CHECKLIST = 0x008 | 0x080 | 0x100 | 0x200 | 0x400 | 0x800  # closed after writing, moved in, created, deleted, itself deleted or moved
 
@@ -87,6 +88,7 @@ def run():
 
 
 QUIET, HELD = .25, 1  # seconds without a key, and how long a key may take to start repeating
+ANSWER = 2.5  # seconds kitty has to act on a press: less than the panel waits for its answer
 
 
 def mount(model, state, remote, win, request, picture=draw, text_view=cells):
@@ -103,13 +105,14 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
 
     class Pane(Handler):
         mouse_tracking = MouseTracking.buttons_only
-        pending = last = discovery = previous = fd = folder = settling = wanted = None
-        hits = ()
+        pending = last = discovery = previous = fd = folder = settling = going = None
+        hits = shown = ()
         pixels = False
         unread = ""
+        unseen = False      # another program changed which ideas a press means, and that is not painted yet
 
         def initialize(self):
-            self.write("\033[?25l")
+            self.write("\033[?25l\033[?7l")     # no cursor, and a line too long is cut: one that wraps would move every row under it
             self.tabs = None
             self.follow()
             self.refresh()
@@ -138,18 +141,29 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
                 self.schedule()
 
         def reload(self):
+            chosen = selection(model.snapshot, model.current)
             try:
                 model.reload()
+                self.unseen |= chosen != selection(model.snapshot, model.current)
                 if self.unread:
                     model.note = self.unread = ""
             except ValueError as exc:
                 model.note = self.unread = str(exc)
 
-        # One press pastes once. The paste waits until the key is up and quiet, because it takes the person to the
-        # agent, where a held or doubled Enter would send the text. What arrives on the way is the same press.
+        # The paste goes at the press. Only the move to the agent waits, until the key is up and quiet: there, a held or
+        # doubled Enter would send the text. Until then keys are the same press, and Escape or leaving the panel cancels the move.
         def put(self, dest, *what):
-            self.wanted = dest, what
+            # A press means the agent and the ideas that were on screen, not what the panel learned about since.
+            word = ("gone" if what and dest not in self.shown else "changed" if what and self.unseen else
+                    self.deliver("put", dest, *what))
+            if word == "gone":
+                self.agents()
+            model.answer(dest, word)
+            self.going = dest if word in ("put", "already", "look", "went") else None
             self.settle(HELD)
+
+        def deliver(self, action, dest, *what):
+            return request(action, json.dumps(dest), str(time.monotonic() + ANSWER), *map(str, what))
 
         def settle(self, delay):
             if self.settling:
@@ -158,13 +172,10 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
 
         def settled(self):
             self.settling = None
-            if self.wanted:
-                (dest, what), self.wanted = self.wanted, None
-                word = request("put" if what else "go", json.dumps(dest), *map(str, what))
-                if word == "gone":
-                    self.agents()
-                model.answer(dest, word)
-                self.settle(QUIET)
+            dest, self.going = self.going, None
+            if dest and self.deliver("go", dest) == "closed":
+                self.agents()
+                model.answer(dest, "closed")
                 self.schedule()
 
         def on_kitty_cmd_response(self, response):
@@ -238,7 +249,7 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
                 self.pending = self.asyncio_loop.call_later(1 / 60, self.paint)
 
         def paint(self):
-            self.pending = None
+            self.pending, self.shown, self.unseen = None, model.targets, False
             size, view = self.screen_size, model.view()
             pictures = os.environ.get("KITTYMUX_NO_PIXELS") != "1" and kittymux_switches.enabled("pxbar", state)
             signature = (size, view, self.pal, pictures)
@@ -285,6 +296,8 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
 
         def on_key_event(self, event, in_bracketed_paste=False):
             if self.settling:
+                if event.type == EventType.PRESS and event.key.lower() == "escape":
+                    self.going = None
                 self.settle(QUIET if event.type == EventType.RELEASE else HELD)
                 return
             if event.type == EventType.RELEASE:

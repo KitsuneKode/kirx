@@ -1,6 +1,7 @@
 """Synchronous no-UI board commands inside the owning kitty."""
 import json
 import sys
+import time
 from pathlib import Path
 
 from kittens.tui.handler import result_handler
@@ -36,13 +37,16 @@ def handle_result(args, answer, target_window_id, boss):
                 title = getattr(tab, "effective_title", "") or w.title
                 pairs.append((dest, kittymux_place.clean(w.title if title == "Ideas" else title)))
         return json.dumps(pairs)
-    if args[1] == "go":
-        return delivery.put(boss, root, board.Target(*json.loads(args[3])))
-    if args[1] == "put":
+    if args[1] in ("put", "go") and time.monotonic() < float(args[4]):      # kitty was busy and the panel gave up: too late to act
+        dest, owner = board.Target(*json.loads(args[3])), boss.window_id_map.get(target_window_id)
+        if args[1] == "go":
+            return delivery.go(boss, root, dest, owner)
+        if len(args) == 5:
+            return delivery.put(boss, root, dest, board=owner)
         try:
             snapshot = board.read(board.location(kittymux_layout.state_dir(), root))
-            if snapshot.revision() == args[4] and (text := board.paste(snapshot, int(args[5]))):
-                return delivery.put(boss, root, board.Target(*json.loads(args[3])), text, boss.window_id_map.get(target_window_id))
+            if snapshot.revision() == args[5] and (text := board.paste(snapshot, int(args[6]))):
+                return delivery.put(boss, root, dest, text, owner)
         except ValueError:
             pass
         return "changed"

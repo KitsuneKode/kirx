@@ -22,6 +22,8 @@ def draw():
     if state == "question":
         lines += ["─" * 20, " Bash command", "   rm -rf build", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "",
                   " Esc to cancel · Tab to amend"]
+    elif state == "menu":       # a question kirX has never seen
+        lines += ["─" * 20, " Pick a layout for the page", " ❯ 1. Grid", "   2. List"]
     elif claude:
         lines += ["─" * 20, "❯ " + draft, "─" * 20, "  synthetic-model · 42% context · main*", "  " + FOOT.get(state, "? for shortcuts")]
     else:

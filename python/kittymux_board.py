@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import ctypes
 import errno
 import fcntl
 import hashlib
@@ -14,7 +15,8 @@ import re
 import stat
 import sys
 import tempfile
-from contextlib import suppress
+import time
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
@@ -26,6 +28,8 @@ MAX_FILE = 1024 * 1024
 MAX_PASTE = 32768
 DONE = " <!-- done -->"
 CHECK = re.compile(r"^- \[([ xX])\] (.*)$")
+NEW, SWAP = 1, 2        # renameat2's flags
+BAD_LOCK = "Its lock file is a link or not a file"
 START = ("import sys,os;sys.path.insert(0,sys.argv[1]);from kittymux_board_pane import run;"
          "run();sys.stdout.flush();os._exit(0)")
 
@@ -111,6 +115,101 @@ def follow(old, new, index):
     return here[1][here[0].index(index)] if len(here[0]) == len(here[1]) else None
 
 
+@contextmanager
+def locked(path):
+    """One kirX at a time. The lock goes with the process, also when that is killed. Never through a link, and nothing in it is touched."""
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.EISDIR):
+            raise ValueError(BAD_LOCK) from None
+        raise
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(BAD_LOCK)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def rename(a, b, flag):
+    """Linux renameat2, one step that no other program fits into. NEW: only when there is no `b`. SWAP: `a` and `b` change places."""
+    call = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if call is None:
+        raise OSError(errno.ENOSYS, "")
+    if call(-100, os.fsencode(a), -100, os.fsencode(b), flag):
+        raise OSError(ctypes.get_errno(), "")
+
+
+def finished(path):
+    """Wait until no program has this file open for writing. False when one keeps it open. A file system that cannot say counts as True."""
+    for _ in range(50):
+        try:
+            with open(path, "rb") as f:
+                fcntl.fcntl(f, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+                return True
+        except AttributeError:
+            return True
+        except OSError as exc:
+            if exc.errno != errno.EAGAIN:
+                return True
+        time.sleep(.01)
+    return False
+
+
+def replace(path, before, raw):
+    """Put `raw` where the file holds exactly `before`. The swap hands back what was really there, so nothing another program wrote is lost:
+    lines it added go after ours, and for any other change its file is put back and this returns False."""
+    try:
+        mode = stat.S_IMODE(os.lstat(path).st_mode)
+        # Replacing a file needs only its folder. Ask for the file's own permission, and keep it.
+        if not os.access(path, os.W_OK):
+            raise PermissionError(errno.EACCES, "")
+    except FileNotFoundError:
+        if before:
+            return False
+        mode = None
+    ours = False            # our change is in the file already, and lines of another program are still to be added
+    while True:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".ideas.md.", suffix=".tmp", delete=False) as out:
+            tmp = Path(out.name)
+            out.write(raw)
+            os.fchmod(out.fileno(), 0o600 if mode is None else mode)
+        try:
+            try:
+                rename(tmp, path, NEW if mode is None else SWAP)
+            except OSError as exc:
+                if exc.errno in (errno.EEXIST, errno.ENOENT) and not ours:
+                    return False
+                if exc.errno not in (errno.ENOSYS, errno.EINVAL):
+                    raise
+                # No such step here (an old file system, macOS): look once more, then replace.
+                if b"".join(read(path).lines) != before:
+                    return False
+                os.replace(tmp, path)
+                return True
+            if mode is None:
+                return True
+            quiet = finished(tmp)
+            there = None if tmp.is_symlink() else tmp.read_bytes()
+            if quiet and there == before:
+                return True
+            if quiet and there and there.startswith(before) and before[-1:] in (b"", b"\n"):
+                before, raw, ours = raw, raw + there[len(before):], True
+                continue
+            rename(tmp, path, SWAP)
+            if ours or tmp.read_bytes() != raw:
+                keep = path.with_name("ideas-" + tmp.name.split(".")[3] + ".md")
+                os.rename(tmp, keep)
+                raise ValueError(f"Two programs wrote Ideas at once. One version is in {keep.name}")
+            if not quiet:
+                raise ValueError("Another program is writing to Ideas. Nothing was saved")
+            return False
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
 def change(*args, **kwargs):
     try:
         return _change(*args, **kwargs)
@@ -121,68 +220,66 @@ def change(*args, **kwargs):
 
 
 def _change(path, action, index=0, text="", expected=None):
-    """A stable side lock covers reread through replace. Never replay a displayed index after a reorder."""
+    """Our own lock keeps kirX writers apart. Another program does not know it: when one wrote meanwhile, make the same one change to its text."""
     path.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
-    with os.fdopen(os.open(path.with_suffix(".lock"), os.O_WRONLY | os.O_CREAT, 0o600), "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        old = read(path)
-        # Replacing a file needs only its folder. Ask for the file's own permission, and keep it.
-        mode = 0o600
-        if path.exists():
-            mode = stat.S_IMODE(path.stat().st_mode)
-            if not os.access(path, os.W_OK):
-                raise PermissionError(errno.EACCES, "")
-        if action != "add" and expected is not None and old != expected:
-            raise Changed("List changed. Review and try again")
-        lines = list(old.lines)
-        if action in ("add", "restore"):
-            sep = next((ending(line) for line in lines if ending(line)), b"\n")
-            at = len(lines) if action == "add" else min(index, len(lines))
-            record = Idea(checked(text)).line().encode() + sep if action == "add" else text
-            if at and not ending(lines[at - 1]):
-                lines[at - 1] += sep
-            if at < len(lines) and not ending(record):
-                record += sep
-            lines.insert(at, record)
-        elif not 0 <= index < len(old.ideas):
-            raise ValueError("Choose an idea by its list number")
-        else:
-            item, at = old.ideas[index], old.indices[index]
-            sep = ending(lines[at])
-            if action == "delete":
-                del lines[at]
-            elif action in ("up", "down"):
-                other = index + (1 if action == "down" else -1)
-                if 0 <= other < len(old.ideas):
-                    to = old.indices[other]
-                    other_sep = ending(lines[to])
-                    lines[to], lines[at] = (lines[at].removesuffix(sep) + other_sep,
-                                            lines[to].removesuffix(other_sep) + sep)
-            elif action == "edit":
-                lines[at] = item._replace(text=checked(text)).line().encode() + sep
-            elif action == "tick":
-                lines[at] = Idea(item.text, not item.ticked and not item.done).line().encode() + sep
-            elif action == "done":
-                lines[at] = Idea(item.text, done=True).line().encode() + sep
-            else:
-                raise ValueError("Unknown action")
-        raw = b"".join(lines)
-        if len(raw) > MAX_FILE:
-            raise ValueError("Ideas file is full")
-        # Only our private namespace, under the writer lock. A killed writer
-        # cannot run its finally block.
+    with locked(path.with_suffix(".lock")):
+        # Only our private namespace, under the writer lock. A killed writer cannot run its finally block.
         for orphan in path.parent.glob(".ideas.md.*.tmp"):
             if orphan.is_file():
                 orphan.unlink(missing_ok=True)
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".ideas.md.", suffix=".tmp", delete=False) as tmp:
-            try:
-                tmp.write(raw)
-                os.fchmod(tmp.fileno(), mode)
-                tmp.flush()
-                os.replace(tmp.name, path)
-            finally:
-                Path(tmp.name).unlink(missing_ok=True)
-        return read(path)
+        old = read(path)
+        if action != "add" and expected is not None and old != expected:
+            raise Changed("List changed. Review and try again")
+        for _ in range(100):
+            raw = changed(old, action, index, text)
+            if len(raw) > MAX_FILE:
+                raise ValueError("Ideas file is full")
+            if replace(path, b"".join(old.lines), raw):
+                return read(path)
+            new = read(path)
+            if action not in ("add", "restore"):
+                index = follow(old, new, index)
+            if index is None:
+                break
+            old = new
+        raise Changed("List changed. Review and try again")
+
+
+def changed(old, action, index, text):
+    """The file's bytes after one change. Lines kirX cannot read stay as they are."""
+    lines = list(old.lines)
+    if action in ("add", "restore"):
+        sep = next((ending(line) for line in lines if ending(line)), b"\n")
+        at = len(lines) if action == "add" else min(index, len(lines))
+        record = Idea(checked(text)).line().encode() + sep if action == "add" else text
+        if at and not ending(lines[at - 1]):
+            lines[at - 1] += sep
+        if at < len(lines) and not ending(record):
+            record += sep
+        lines.insert(at, record)
+        return b"".join(lines)
+    if not 0 <= index < len(old.ideas):
+        raise ValueError("Choose an idea by its list number")
+    item, at = old.ideas[index], old.indices[index]
+    sep = ending(lines[at])
+    if action == "delete":
+        del lines[at]
+    elif action in ("up", "down"):
+        other = index + (1 if action == "down" else -1)
+        if 0 <= other < len(old.ideas):
+            to = old.indices[other]
+            other_sep = ending(lines[to])
+            lines[to], lines[at] = (lines[at].removesuffix(sep) + other_sep,
+                                    lines[to].removesuffix(other_sep) + sep)
+    elif action == "edit":
+        lines[at] = item._replace(text=checked(text)).line().encode() + sep
+    elif action == "tick":
+        lines[at] = Idea(item.text, not item.ticked and not item.done).line().encode() + sep
+    elif action == "done":
+        lines[at] = Idea(item.text, done=True).line().encode() + sep
+    else:
+        raise ValueError("Unknown action")
+    return b"".join(lines)
 
 
 def selection(snapshot, current):
@@ -195,6 +292,8 @@ def selection(snapshot, current):
 
 def paste(snapshot, current=-1):
     items = [checked(i.text) for i in selection(snapshot, current)]
+    if len(items) == 1 and (len(items[0]) < 2 or items[0].isdigit()):
+        raise ValueError("Write a few words. One letter or a number could answer a menu")
     body = items[0] if len(items) == 1 else " ".join(f"{n}) {t}" for n, t in enumerate(items, 1))
     if len(body.encode()) > MAX_PASTE:
         raise ValueError("Tick fewer ideas")
@@ -202,7 +301,7 @@ def paste(snapshot, current=-1):
 
 
 def open_panel():
-    """One process at a time looks for the panel and opens it. The lock goes with the process, also when that is killed."""
+    """One process at a time looks for the panel and opens it."""
     from kirx_cli.common import STATE
     from kirx_cli.sockets import _own_kitty_socket, _run
     win, sock = os.environ.get("KITTY_WINDOW_ID", ""), _own_kitty_socket()
@@ -213,8 +312,7 @@ def open_panel():
     kit = str(Path(__file__).with_name("board-kit.py"))
     folder = location(STATE, root).parent
     folder.mkdir(mode=0o700, exist_ok=True, parents=True)
-    with open(folder / "open.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with locked(folder / "open.lock"):
         rc, found = _run(["kitty", "@", "--to", sock, "kitten", "--match", "id:" + win, kit, "find", root])
         if rc:
             print("Could not check for an open Ideas pane", file=sys.stderr)
@@ -243,6 +341,9 @@ def command(argv):
             parser.error("choose list, add, tick or done")
         try:
             return open_panel()
+        except ValueError as exc:
+            print(f"Could not open Ideas. {exc}", file=sys.stderr)
+            return 1
         except OSError:
             print("Could not open Ideas. kirX cannot write to its state folder", file=sys.stderr)
             return 1
@@ -285,7 +386,8 @@ ASKS = {"waiting": "{0} is asking you something", "limited": "{0} has reached it
 SAYS = {"put": "In {0}'s prompt. Press Enter there to send", "went": "",
         "already": "Already in {0}'s prompt. Press Enter there to send",
         "look": "Could not tell if {0} is ready. Nothing was pasted",
-        "gone": "{0} is no longer in that pane. Nothing was pasted",
+        "gone": "That {0} has closed. Nothing was pasted",
+        "closed": "That {0} has closed",
         "changed": "The list changed. Nothing was pasted",
         "": "kitty did not answer. Look at {0}'s prompt before you try again"}
 
@@ -368,7 +470,7 @@ class Ideas:
                     self.note or help_text, (self.draft + "│") if self.editing else "")
 
     def answer(self, dest, word):
-        """What became of a paste. kitty took the person there unless it was refused."""
+        """What became of a paste."""
         self.offer = (dest, word) if word in ASKS else None
         self.note = "" if self.offer else SAYS.get(word, SAYS[""]).format(dest.label())
 
@@ -398,12 +500,20 @@ class Ideas:
             if at is None:
                 break
             try:
-                self.snapshot, self.current = change(self.path, "edit", at, self.draft, latest), at
+                self.snapshot = change(self.path, "edit", at, self.draft, latest)
+                self.current = self.find(self.draft.strip(), at)
                 return
             except Changed:
                 continue
         self.snapshot = change(self.path, "add", text=self.draft)
         self.current = len(self.snapshot.ideas) - 1
+
+    def find(self, text, at):
+        """Where that idea is now: at `at`, unless another program's lines moved it."""
+        items = self.snapshot.ideas
+        if at < len(items) and items[at].text == text:
+            return at
+        return next((i for i, item in enumerate(items) if item.text == text), min(at, max(0, len(items) - 1)))
 
     def _act(self, key, send, index):
         items = self.snapshot.ideas
@@ -436,7 +546,6 @@ class Ideas:
                 self.note = "Choose a pane with Tab" if matches else "No matching agent in this project"
             else:
                 paste(self.snapshot, self.current)  # check the size before asking kitty
-                self.note = f"Putting it in {matches[0].label()}'s prompt"
                 send(matches[0], self.snapshot.revision(), self.current)
         elif key in ("left", "right", "tab") and self.targets and selection(self.snapshot, self.current):
             self.button = (self.button + (-1 if key == "left" else 1)) % len(self.targets)
@@ -469,8 +578,8 @@ class Ideas:
                 at = before.indices[self.current]
                 self.deleted = (at, before.lines[at])
                 self.note = "Deleted. u to undo"
-            self.current = min(max(0, len(self.snapshot.ideas) - 1),
-                               max(0, self.current + (key == "J") - (key == "K")))
+            to = min(max(0, len(self.snapshot.ideas) - 1), max(0, self.current + (key == "J") - (key == "K")))
+            self.current = to if key == "d" else self.find(items[self.current].text, to)
 
 
 class Hit(NamedTuple):
@@ -519,18 +628,18 @@ def wrap(text, limit, width, rows=2):
 
 
 def footer(view, limit, width):
-    """Keys stay whole: a narrow pane gets a second row, never half a key. Sentences wrap between words."""
+    """A narrow pane gets more rows, and a key wider than the pane wraps between words. No row is wider than `limit`."""
     keys = view.footer.split("    ")
     if len(keys) == 1:
         return wrap(view.footer, limit, width, 3)
     if width(view.footer) <= limit:
         return [view.footer]
-    rows = [keys[0]]
+    rows = wrap(keys[0], limit, width)
     for key in keys[1:]:
         if width(rows[-1] + "  " + key) <= limit:
             rows[-1] += "  " + key
         else:
-            rows.append(key)
+            rows.extend(wrap(key, limit, width))
     return rows
 
 
@@ -543,11 +652,12 @@ def cells(view, cols, lines, width):
             hits.append(Hit(0, len(out), cols, 1, key, index))
         out.append(wrap(label, cols, width, 1)[0])
 
-    notes = footer(view, cols, width)
     # The name of the action and its key come first. A title that has no room beside them gets its own row.
     beside = cols - max((width(b.label) + width(b.key) for b in view.buttons), default=0) - 7
     tall = 1 if beside >= 12 else 2
     n = max(1, min(len(view.buttons), lines // 3 // tall)) if view.caption else 0
+    # Count every row before any is given out. What does not fit here is left out: a screen that scrolls puts each click on the wrong row.
+    notes = footer(view, cols, width)[:max(1, lines - n*tall - 3 - bool(view.field))]
     room = max(1, lines - n * (tall if view.buttons else 1) - 1 - len(notes) - bool(view.buttons) - bool(view.field))
     # Grow the viewport around the selection in physical rows. All lines
     # belonging to an idea have the same click target.
@@ -567,7 +677,10 @@ def cells(view, cols, lines, width):
             showing[i] = [prefix + parts[0], *(" " * indent + part for part in parts[1:])]
             remaining -= len(parts)
     right = (position(view, len(showing)) + "  [a Add]").lstrip()
-    row(view.count.ljust(max(0, cols - len(right))) + right, "a")
+    if len(right) > cols:
+        right = "[a Add]"
+    count = view.count if width(view.count) + len(right) < cols else ""
+    row(count.ljust(max(0, cols - len(right))) + right, "a")
     for i in sorted(showing):
         for part in showing[i]:
             row(part, view.rows[i].key, i)
@@ -584,7 +697,8 @@ def cells(view, cols, lines, width):
     if view.buttons:
         row(view.caption)
         for i, btn in visible(view.buttons, view.button, n):
-            label = ("› " if i == view.button else "  ") + btn.label
+            name = btn.label if 3 + width(btn.label) + width(btn.key) <= cols else AGENTS[btn.icon][0]
+            label = ("› " if i == view.button else "  ") + name
             title = wrap(btn.detail, beside if tall == 1 else cols - 4, width, 1)[0]
             if tall == 1:
                 label += "  " + title
@@ -594,7 +708,7 @@ def cells(view, cols, lines, width):
     elif view.caption:
         row(NO_AGENT, "r")
     out.extend(notes)
-    return "\r\n".join(out[:lines]), hits
+    return "\r\n".join(out[:lines]), [h for h in hits if h.y < lines]
 
 
 PAD, INSET, CHECKBOX, GAP, RADIUS = 16, 8, 14, 10, 10

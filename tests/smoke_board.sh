@@ -64,6 +64,11 @@ def handle_result(args, answer, wid, boss):
         import kittymux_scan
         # A period ago, not 0: the clock starts at boot, and a CI machine is minutes old.
         vars(kittymux_scan._RT)["autosave"]["last"] -= kittymux_scan.AUTOSAVE_PERIOD
+    elif args[1] == "place":
+        w = next(w for w in boss.all_windows if w.title == "Ideas")
+        g, title = w.geometry, w.geometry.ynum - w.screen.lines       # a title bar takes the first row
+        wide, high = (g.right - g.left) // g.xnum, (g.bottom - g.top) // g.ynum
+        return f"{g.left} {g.top + title * high} {wide} {high}"
     else:
         for w in boss.all_windows:
             if w.child.argv[0].endswith(("/claude", "/codex")):
@@ -106,6 +111,21 @@ got() { # NAME BYTES WHAT: exactly these bytes reached that agent
     cmp "$T/want" "$T/$1.received" || { od -c "$T/$1.received" | tail -5; fail "$3"; }
     : > "$T/$1.received"
 }
+columns() { rc ls | python3 -c 'import json,sys
+print(*(w["columns"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["title"]=="Ideas"))'; }
+narrow() { # COLUMNS
+    for _ in {1..8}; do
+        [ "$(columns)" != "$1" ] || { sleep .4; return; }
+        rc resize-window --match title:^Ideas$ --axis=horizontal --increment=$(($1 - $(columns))); sleep .3
+    done
+    fail "the panel has $(columns) columns, not $1"
+}
+click() { # WORDS: a real click on the last row that holds them
+    local row x y w h
+    row=$(pane | grep -nF -- "$1" | tail -1 | cut -d: -f1) || true; [ -n "$row" ] || fail "no row says $1"
+    read -r x y w h < <(rc kitten "$T/inside.py" place)
+    xdotool mousemove --window "$WINDOW" $((x + 5*w + w/2)) $((y + (row-1)*h + h/2)) click 1
+}
 agent() { printf idle > "$T/$2"; rc launch --keep-focus --type=tab --tab-title "$4" --cwd "$T/$3" "$T/$1" "$T/$2"; }
 
 step 'two quick opens make one panel'
@@ -137,6 +157,33 @@ xdotool keydown Return; sleep 1.5; xdotool keyup Return   # a held key repeats i
 active "$CLAUDE" 'Enter on the button'
 got first '\033[200~1) One 2) Two\033[201~' 'a held Enter must not reach the agent'
 
+# What the screen showed counts, also when another program ticks an idea just before the key is read.
+LIST=$(find "$T/state/boards" -name ideas.md); PANEL=$(rc ls | python3 -c 'import json,sys
+print(*(w["pid"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["title"]=="Ideas"))')
+back; kill -STOP "$PANEL"; sed -i 's/\[x\] Two/[ ] Two/' "$LIST"; key c; kill -CONT "$PANEL"
+expect 'The list changed. Nothing was pasted'; sleep 1.2; got first '' 'ideas that were not on screen'
+sed -i 's/\[ \] Two/[x] Two/' "$LIST"; expect '2 ticked ideas'
+
+step 'a click lands on the agent you see, at 12 and 30 columns with a long list'
+for n in {1..30}; do echo "- [ ] Filler idea number $n" >> "$LIST"; done
+expect 'Filler idea'
+for cols in 30 12; do
+    narrow "$cols"
+    # Moving brings back the list of keys, the tallest text under the buttons.
+    back; key up up up; expect Space; click Co; active "$CODEX" "a click on Codex at $cols columns"; got second '\033[200~1) One 2) Two\033[201~' "Codex at $cols"
+    back; key up up up; expect Space; click Cl; active "$CLAUDE" "a click on Claude at $cols columns"; got first '\033[200~1) One 2) Two\033[201~' "Claude at $cols"
+done
+narrow 40
+
+step 'the paste goes at the press, and leaving or Escape keeps you where you are'
+back; xdotool keydown x; got second '\033[200~1) One 2) Two\033[201~' 'a key still held has pasted once'
+rc focus-window --match "id:$CLAUDE"; xdotool keyup x; sleep 1.3
+[ "$(windows active)" = "$CLAUDE" ] || fail 'focus moved after you left the panel'
+: > "$T/first.received"                                  # the held key went on to Claude, where you went
+back; xdotool keydown x; sleep .2; xdotool key Escape; xdotool keyup x; sleep 1.3
+[ "$(windows active)" = "$(windows ideas)" ] || fail 'Escape did not keep you in the panel'
+got second '\033[200~1) One 2) Two\033[201~' 'one paste before Escape'
+
 step 'a draft stays, busy and status lines do not block'
 rc send-text --match "id:$CLAUDE" ' half typed '
 got first ' half typed ' draft
@@ -153,17 +200,24 @@ expect 'Claude is asking you something'; expect 'Go to Claude'
 [ "$(windows active)" != "$CLAUDE" ] || fail 'it went without asking'
 sleep .4; key enter; active "$CLAUDE" 'Go to Claude'      # sooner would count as the same press
 mode first keys; sleep 2; back; key c; active "$CLAUDE" 'unknown state'; back; expect 'Could not tell if Claude is ready'
+mode first menu; sleep 2; back; key c; active "$CLAUDE" 'a question kirX does not know'; back; expect 'Could not tell if Claude is ready'
 mode first idle
 rc launch --match "window_id:$CLAUDE" --type=overlay --keep-focus sleep 300 >/dev/null
 key c; sleep 1.2; back; expect 'Could not tell if Claude is ready'
 got first '' 'nothing may reach an agent that is asking, covered or not reading'
 SHELL_PANE=$(rc launch --keep-focus --type=tab --cwd "$T/project" /bin/sh -i)
-printf idle > "$T/third"; rc send-text --match "id:$SHELL_PANE" "$T/claude $T/third\\r"; mode third idle
+printf idle > "$T/third"; printf idle > "$T/fourth"
+rc send-text --match "id:$SHELL_PANE" "$T/claude $T/third; $T/claude $T/fourth\\r"; mode third idle
 rc close-window --match "id:$CLAUDE" ; key r; expect "Put in Claude's prompt"; expect "c "
-printf exit > "$T/third"; sleep .2; key c
+# Another Claude in the same pane is not the one on the button. The panel stands still meanwhile, so that its button is the old one.
+sleep 1.5; kill -STOP "$PANEL"; printf exit > "$T/third"; mode fourth idle; key c; kill -CONT "$PANEL"
+sleep 1.2; got fourth '' 'the next agent in the pane got the idea'; expect 'That Claude has closed. Nothing was pasted'
+key c; active "$SHELL_PANE" 'the new Claude'; got fourth '\033[200~1) One 2) Two\033[201~' 'the new Claude, when asked'
+ideas() { rc get-text --match "id:$SHELL_PANE" | grep -cF '1) One'; }
+SHOWN=$(ideas); back; printf exit > "$T/fourth"; sleep .2; key c
 # The second when the panel saw it go before the key. Lines of a pattern are alternatives.
-expect $'Claude is no longer in that pane. Nothing was pasted\nNo matching agent in this project'
-if grep -Fq '1) One' < <(rc get-text --match "id:$SHELL_PANE"); then fail 'a shell got the idea'; fi
+expect $'That Claude has closed. Nothing was pasted\nNo matching agent in this project'
+[ "$(ideas)" = "$SHOWN" ] || fail 'a shell got the idea'
 
 step 'the panel follows its file, and says what is wrong in words'
 FILE=$(board list --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["path"])')
