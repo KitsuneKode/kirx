@@ -803,6 +803,8 @@ class Attachment(Typing):
             raise Detach()
 
     def wait_for_key(self, notice):
+        if self.control is not None:
+            self.control.typed = Typed()     # the program has ended: no key arrives any more, so none is waited for
         self.ports = None
         self.status = psp.Records()
         self.publish_status()

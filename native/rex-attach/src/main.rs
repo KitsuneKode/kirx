@@ -385,6 +385,9 @@ impl Client {
         Ok(())
     }
     fn wait_key(&mut self, notice: &str) -> Result<()> {
+        if let Some(ctrl) = &mut self.control {
+            ctrl.typed = Default::default(); // the program has ended: no key arrives any more, so none is waited for
+        }
         self.out.clear();
         self.out.disconnected()?;
         self.out

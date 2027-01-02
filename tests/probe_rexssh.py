@@ -4,6 +4,7 @@ made here and thrown away, each its own network and no other: the person's home,
 
     KIRX_REX_ATTACH=python|native python3 tests/probe_rexssh.py [questions|sleep|silence|idle|inbox|kitty]
     ... tests/probe_rexssh.py measure:100      numbers for a machine 100 ms away (there and back)
+    ... tests/probe_rexssh.py typing:450       only what a person who types feels, beside `ssh studio cat`
 
 KMX_TREE=OLD_CHECKOUT runs an older kirX. tests/probe_rexssh_break.py has the ways in which a far machine or a local program may misbehave."""
 import contextlib
@@ -25,6 +26,7 @@ import tempfile
 import termios
 import threading
 import time
+import tty
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LAB, HOST = "/tmp/lab", "ssh://studio"
@@ -64,6 +66,9 @@ class Pane:
     def __init__(self, *args, tree="/tmp/kirx"):
         self.pid, self.fd = pty.fork()
         if not self.pid:
+            if args == (None,):                         # the same program in plain ssh, which sends each key as it comes
+                tty.setraw(0)
+                os.execv("/usr/bin/ssh", ["ssh", "-T", "studio", "echo ready; exec sh program.sh"])
             os.execv(tree + "/bin/kirx", ["kirx", "rex", *args])
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("4H", 24, 100, 0, 0))
         self.said = self.all = ""
@@ -246,6 +251,50 @@ def rhythm(pane):
     return f"{statistics.median(took):.0f} ms (the slowest: {took[-1]:.0f})"
 
 
+def line(pane, pause=0, answer="got "):
+    """A line typed fast, and then Return: ms from Return to the program's answer."""
+    took = []
+    for word in ("alpha", "bravo", "delta", "gamma", "kappa"):
+        for key in word:
+            pane.type(key)
+            time.sleep(.03)
+        time.sleep(pause)
+        pane.said = ""
+        start = time.monotonic()
+        pane.type("\n")
+        pane.see(answer + word, 9)
+        took.append((time.monotonic() - start) * 1000)
+        time.sleep(1)
+    return f"{statistics.median(took):.0f} ms (the slowest: {max(took):.0f})"
+
+
+def typed(there):
+    """The same line in plain ssh, in the pane, and a paste."""
+    plain = Pane(None)
+    plain.see("ready", 20)
+    print(f"  `ssh studio`, a fast line and Return: {line(plain)}", flush=True)
+    pane = Pane("attach", "-S", HOST, "lab")
+    pane.see("prompt>", 40)
+    time.sleep(1)
+    print(f"  the pane, a fast line and Return: {line(pane)}. After a pause of 2 s: {line(pane, 2)}", flush=True)
+    print(f"  one key each 80 ms: {rhythm(pane)}", flush=True)
+    pane.type("last\n\x1c\x1c")                         # and gone. Rex forgets what it has not done when a client leaves
+    os.waitpid(pane.pid, 0)
+    pane = Pane("attach", "-S", HOST, "lab")
+    pane.see("got [a-z]*last", 20)
+    there.run("rex run --timeout 40s -s lab --label paste --shell=none -- sh -c 'stty raw -echo; echo ready; head -c 100000 | cksum; sleep 9'")
+    import kittymux_rexssh as S
+    until("the list", lambda: len(S.rows(HOST).get("blocks", ())) == 2, 20)
+    other = Pane("attach", "-S", HOST, "paste")
+    other.see("ready", 20)
+    text = "".join(f"{i:07d} " for i in range(12500))
+    want = sh("sh", "-c", "head -c 100000 | cksum", input=text).stdout.strip()
+    start = time.monotonic()
+    threading.Thread(target=other.type, args=(text,), daemon=True).start()
+    other.see(want, 60)
+    print(f"  a paste of 100 KB: {time.monotonic() - start:.1f} s, whole and in order")
+
+
 def measure(ms, passed, S):
     shutil.copy(LAB + "/there/program.sh", os.path.expanduser("~/program.sh"))
     sh("rex", "new", "near", "--timeout", "40s", "--json", "--shell", "none", "--", "sh", os.path.expanduser("~/program.sh"), check=True)
@@ -351,7 +400,7 @@ def inside(part):
     if part == "inbox":
         assert not os.listdir(os.environ["XDG_RUNTIME_DIR"]) and not sh_banner()
         assert sh("rex", "--autostart=false", "ls", "--json").returncode != 0
-    there = Machine(SECRET if asking else "", int(ms or 0) if part == "measure" else 100 if part == "kitty" else 0,
+    there = Machine(SECRET if asking else "", int(ms or 0) if part in ("measure", "typing") else 100 if part == "kitty" else 0,
                     config="AllowStreamLocalForwarding no\nMaxSessions 10\n" if stdio else "")
     program = "while printf 'prompt> ' && read -r a; do echo got $a; done"
     if part == "inbox":                                 # an agent that reports about itself
@@ -371,6 +420,8 @@ def inside(part):
 
     if part == "measure":
         return measure(int(ms), there.passed, S)
+    if part == "typing":
+        return typed(there)
     if part == "kitty":
         in_kitty(there, S, stdio)
 
